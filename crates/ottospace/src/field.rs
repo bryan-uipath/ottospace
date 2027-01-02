@@ -186,7 +186,7 @@ impl Workspace {
             // The picker and the palette are never open together.
             "picker" | "palette" => self.picker_field.clone(),
             "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design" | "name"
-            | "packet" | "board" | "rename" => self.inline_field.clone(),
+            | "packet" | "board" | "rename" | "file" => self.inline_field.clone(),
             "inspector" => self.inspector_field.clone(),
             "slot" => self.slot_field.clone(),
             // Drawn beside the composer: each its own.
@@ -382,6 +382,16 @@ impl Workspace {
         placeholder: &'static str,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        self.render_field_saying(of, placeholder.into(), cx)
+    }
+
+    /// As `render_field_of`, its placeholder any text.
+    pub fn render_field_saying(
+        &self,
+        of: &'static str,
+        placeholder: SharedString,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let field = self.model.field_of(of).cloned().unwrap_or_default();
         // The new-task line shows which of its tags are understood.
         let spans = if of == "compose" { self.model.compose_spans() } else { Vec::new() };
@@ -413,7 +423,7 @@ impl Workspace {
                 selection: field.selection(),
                 cursor: field.cursor(),
                 marked: field.marked(),
-                placeholder: placeholder.into(),
+                placeholder,
                 accent: theme::accent(self.model.mode()),
                 // The new-task box has several rows.
                 rows: match of {

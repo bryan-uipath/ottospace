@@ -32,6 +32,7 @@ through history, see what was merged".
 
 1. Built: the branch line and its history; a commit opens on its message.
 2. "Merged as #2055", and newer on main, folded, if the count is not enough.
-3. The city lights on hover; `Before this branch` under a change.
+3. Built: the city lights the commit pointed at, by pointer or keyboard, in the history and under a change.
+4. `Before this branch` under a change.
 
 Later, if missed: one file's history from its building, search, only mine.

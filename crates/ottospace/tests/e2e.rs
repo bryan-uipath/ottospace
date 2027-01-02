@@ -2352,6 +2352,67 @@ fn the_file_explorer_lists_a_checkout_opens_its_files_and_never_follows_a_link()
     assert_eq!(copied["copied"], app.join("src").to_string_lossy().as_ref());
 }
 
+/// In the explorer: `A` and `a` make a folder and a file in it, `r` renames it, dropped files are copied
+/// in beside one of the same name, and Move to Trash takes one away.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_explorer_makes_renames_takes_in_and_trashes_files() {
+    let root = support::temp(&format!("ottospace-e2e-explorer-files-{}", std::process::id()));
+    let app = root.join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    std::fs::write(app.join("shot.png"), "old").unwrap();
+    std::fs::write(root.join("shot.png"), "new").unwrap();
+    let app = app.canonicalize().unwrap();
+    let settings = json!({"repos": [&app], "restore_layout": false}).to_string();
+    let home = user_folder("explorer-files", &settings);
+    let otto = Otto::launch_with(
+        "explorer-files",
+        &[("OTTOSPACE_HOME", home.to_str().unwrap()), ("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")],
+    );
+    let app_path = app.to_string_lossy().into_owned();
+    otto.wait_for("the checkout listed", |o| {
+        (o.call(json!({"cmd": "state"}))["state"]["repos"][0]["path"] == app_path.as_str()).then_some(())
+    });
+    otto.call(json!({"cmd": "open_repo", "path": app_path}));
+    let opened = otto.user_key("cmd-o");
+    let panes = opened["state"]["panes"].as_array().unwrap();
+    let id = panes.iter().find(|p| p["kind"]["type"] == "explorer").expect("an explorer")["id"].as_u64().unwrap();
+    let listed = |rows: &[&str]| {
+        otto.wait_for(&format!("{rows:?} listed"), |o| {
+            let s = o.call(json!({"cmd": "state"}));
+            (s["explorers"][id.to_string()]["paths"] == json!(rows)).then_some(())
+        })
+    };
+    listed(&["shot.png"]);
+    otto.user_key("shift-a");
+    otto.user_key("m o c k s enter");
+    listed(&["mocks", "shot.png"]);
+    assert!(app.join("mocks").is_dir());
+    // It is selected: the file goes in it, and opens beside. The keyboard is given back for the next key.
+    otto.user_key("a");
+    otto.user_key("a . m d enter");
+    listed(&["mocks", "mocks/a.md", "shot.png"]);
+    otto.call(json!({"cmd": "focus", "pane": id}));
+    otto.user_key("r");
+    otto.user_key("cmd-a b . m d enter");
+    listed(&["mocks", "mocks/b.md", "shot.png"]);
+    assert!(app.join("mocks/b.md").is_file() && !app.join("mocks/a.md").exists());
+    otto.call(json!({"cmd": "compose_drop", "paths": [root.join("shot.png")], "pane": id}));
+    listed(&["mocks", "mocks/b.md", "shot 2.png", "shot.png"]);
+    let read = |name: &str| std::fs::read_to_string(app.join(name)).unwrap();
+    assert_eq!((read("shot.png"), read("shot 2.png")), ("old".into(), "new".into()));
+    let row = at(otto.control(&format!("explorer-row:{id}:3")), 0.5, 0.5);
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": row[0], "y": row[1], "as": "user"}));
+    }
+    let menu = otto.drawn()["row_menu"].clone();
+    let trash = menu["items"].as_array().unwrap().iter().position(|i| i["item"] == "trash").expect("Move to Trash");
+    otto.user_click(at(rect(&menu["items"][trash]["rect"]), 0.5, 0.5));
+    listed(&["mocks", "mocks/b.md", "shot 2.png"]);
+    assert!(!app.join("shot.png").exists());
+}
+
 /// ⌘O in the new-task box placed at an empty tab's foot is the tab's File explorer
 /// row: the explorer fills the tab, the box gives way.
 #[test]
@@ -42013,15 +42074,29 @@ fn config_ts_projects_unfolds_a_folder_and_goes_to_its_task() {
         let rows = otto.wait_for("the rows read again", |o| lines(o, &closed));
         assert_eq!(rows[1]["check"], done);
     }
+    // The header's + has three: its first types a to-do in the list, and asks for the next.
+    otto.user_click(at(otto.control("bar:add"), 0.5, 0.5));
+    otto.wait_for("its menu", |o| o.control_opt("row-menu:2"));
+    otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
+    otto.user_key("b u y space t e a");
+    let typing = otto.user_key("enter").to_string();
+    assert!(!typing.contains("buy tea"), "the user's words");
+    otto.wait_for("the to-do written", |_| {
+        (note() == "- [ ] madeup words\n\n## To do\n\n- [ ] buy tea\n").then_some(())
+    });
+    otto.user_key("escape");
+    let closed = ["heading 0", "row 1", "row 1", "heading 0", "heading 1"];
+    let rows = otto.wait_for("both to-dos", |o| lines(o, &closed));
+    assert_eq!((&rows[1]["actions"], &rows[4]["actions"]), (&json!(2), &json!(6)));
     let began = std::time::Instant::now();
-    otto.user_click(at(rect(&rows[3]["row"]), 0.3, 0.5));
+    otto.user_click(at(rect(&rows[4]["row"]), 0.3, 0.5));
     let open = [&closed[..], &["row 2", "row 2", "task 2"]].concat();
     let rows = otto.wait_for("its files and its task", |o| lines(o, &open));
     eprintln!("unfolded and drawn in {:?}", began.elapsed());
     let state = otto.drawn().to_string();
     assert!(!state.contains("madeup words") && !state.contains("Madeup title"), "the user's words");
     // A file opens in the viewer, the task's row goes to it.
-    otto.user_click(at(rect(&rows[5]["row"]), 0.3, 0.5));
+    otto.user_click(at(rect(&rows[6]["row"]), 0.3, 0.5));
     let file = home.join("notes/projects/madeup-atlas/plan.md").to_string_lossy().into_owned();
     otto.wait_for("the file open", |o| {
         let panes = o.call(json!({"cmd": "state"}))["state"]["panes"].clone();
@@ -42030,12 +42105,28 @@ fn config_ts_projects_unfolds_a_folder_and_goes_to_its_task() {
     // The sidebar closed with it (it is not pinned); what was unfolded still is.
     otto.user_click(at(otto.control("rail:own-1"), 0.5, 0.5));
     let rows = otto.wait_for("the rows still", |o| lines(o, &open));
-    otto.user_click(at(rect(&rows[6]["row"]), 0.5, 0.5));
+    otto.user_click(at(rect(&rows[7]["row"]), 0.5, 0.5));
     otto.wait_for("the task's tab", |o| {
         let state = o.drawn()["state"].clone();
         let active = state["active"].as_u64()? as usize;
         (state["tabs"][active]["space"]["kind"] == "task").then_some(())
     });
+    // Open in a workspace: the project's files, in one of its own; asked again, the same one.
+    for _ in 0..2 {
+        otto.user_click(at(otto.control("rail:own-1"), 0.5, 0.5));
+        let rows = otto.wait_for("the rows again", |o| lines(o, &open));
+        otto.mouse("move", at(rect(&rows[4]["row"]), 0.3, 0.5));
+        otto.user_click(at(otto.wait_for("its menu's button", |o| o.control_opt("own-menu:4")), 0.5, 0.5));
+        otto.user_click(at(otto.wait_for("its menu", |o| o.control_opt("row-menu:2")), 0.5, 0.5));
+        otto.wait_for("its files in a workspace", |o| {
+            let drawn = o.drawn();
+            let state = &drawn["state"];
+            let kind = &state["tabs"][state["active"].as_u64()? as usize]["space"]["kind"];
+            let explorers = drawn["explorers"].as_object()?;
+            let paths: Vec<&Value> = explorers.values().map(|explorer| &explorer["paths"]).collect();
+            (kind == "workbook" && paths == [&json!(["plan.md", "README.md"])]).then_some(())
+        });
+    }
 }
 
 /// The Factories section (`factories` flag): a made-up factory with nothing wrong, and one with a problem that
@@ -45075,6 +45166,8 @@ fn apps_section_design_changes_an_app_in_its_pane_and_keeps_or_undoes_it() {
         b.onclick = () => { b.value = "Pressed"; say(); };
         await taloplex.ready();
         await say();
+        while (!performance.getEntriesByType("paint").length) await new Promise((go) => setTimeout(go, 16));
+        await taloplex.store.set("painted", true);
     </script>"##;
     std::fs::write(dir.join("index.html"), page).unwrap();
     // The builder's stand-in: made-up edits, by the words it is asked.
@@ -45140,6 +45233,11 @@ done
         otto.user_key("enter");
     };
 
+    // Chromium drops a click before a page's first paint.
+    otto.wait_for("the app's first paint", |_| {
+        let text = std::fs::read_to_string(home.join("app-data/made-up-page/store.json")).ok()?;
+        (serde_json::from_str::<Value>(&text).ok()?["painted"] == true).then_some(())
+    });
     let head = otto.control(&format!("header:{pane}"));
     otto.user_click([head[0] + 100., head[1] + head[3] + 110.]);
     otto.user_key("m i n e");
@@ -47960,6 +48058,22 @@ fn the_code_view_has_the_history_while_there_is_no_change() {
     let stands = json!({"branch": "look", "says": "No changes · 1 behind main"});
     let listed = |s: &Value| s["history"] == stands && s["commits"] == 3 && s["page"] == "city";
     until("the history", &listed);
+    // The one pointed at lights its file in the city: the first commit's is new, the next one's edited.
+    let point = |id: &str, kind: &str| {
+        let (_, at) = otto.wait_for(id, |o| o.controls().into_iter().find(|(control, _)| control == id));
+        let p = centre(&json!(at));
+        otto.call(json!({"cmd": "mouse", "action": "move", "x": p[0], "y": p[1], "as": "user"}));
+        otto.wait_for(kind, |o| (o.call(json!({"cmd": "state"}))["city"]["changes"]["lit"][kind] == 1).then_some(()));
+    };
+    point("side-rail:commit-2", "modified");
+    point("side-rail:commit-3", "added");
+    // Scrolled, its row may be gone: the keyboard's, the newest, is lit until the pointer moves.
+    let (_, at) = otto.wait_for("a row", |o| o.controls().into_iter().find(|(id, _)| id == "side-rail:commit-3"));
+    let p = centre(&json!(at));
+    otto.call(json!({"cmd": "mouse", "action": "wheel", "x": p[0], "y": p[1], "dy": -3, "as": "user"}));
+    otto.wait_for("the keyboard's lit", |o| {
+        (o.call(json!({"cmd": "state"}))["city"]["changes"]["lit"]["modified"] == 1).then_some(())
+    });
     press("side-rail:commit-1");
     until("the commit's message", &|s| s["past"] == true && s["brief"] == true && s["page"] == "map");
     otto.user_key("] f");

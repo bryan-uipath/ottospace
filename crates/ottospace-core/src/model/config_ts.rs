@@ -106,6 +106,9 @@ pub enum Step {
     /// runs (`Effect::ConfigTsPress`), its box ticked at once. Its path is theirs: no
     /// client opens it to read the path from the state.
     RowOpen { key: String, axis: Axis },
+    /// The user chose the action at `at` of what the open section's row `key` offers, or with none the section itself: it
+    /// opens or runs, or a line is typed for it first.
+    RowAct { key: Option<String>, at: u8, axis: Axis },
     /// What a press ran (`Effect::ConfigTsPress`) ended.
     Pressed { said: Result<(), String> },
     /// A run of one ended, whatever came of it.
@@ -133,7 +136,7 @@ pub enum Step {
     /// The user's click on the pin at `pin` of the read `read`: its page (`browser`: there), else its file, in
     /// or beside the city's pane.
     PinOpen { folder: String, layer: u16, read: u64, pin: usize, browser: bool, beside: Option<PaneId> },
-    /// The command `title`, which runs, opens a file in the viewer.
+    /// The command `title`, which runs, or a press of the section `title` opens a file in the viewer.
     Open { title: String, path: String },
 }
 
@@ -297,7 +300,8 @@ impl Model {
             | Step::Undo
             | Step::Key { .. }
             | Step::ItemClick { .. }
-            | Step::RowOpen { .. } => (origin != Origin::User).then_some(USERS_ALONE),
+            | Step::RowOpen { .. }
+            | Step::RowAct { .. } => (origin != Origin::User).then_some(USERS_ALONE),
             Step::Read { .. }
             | Step::Ran { .. }
             | Step::Tried { .. }
@@ -567,9 +571,11 @@ impl Model {
                 self.config_ts_built_in =
                     Registered { commands, sections, statuses, layers, lines, ..Registered::default() }
             }
-            Step::SectionRead | Step::SectionRows { .. } | Step::RowOpen { .. } | Step::Pressed { .. } => {
-                self.own_step(step, effects)
-            }
+            Step::SectionRead
+            | Step::SectionRows { .. }
+            | Step::RowOpen { .. }
+            | Step::RowAct { .. }
+            | Step::Pressed { .. } => self.own_step(step, effects),
             Step::ItemRead { .. }
             | Step::ItemSaid { .. }
             | Step::ItemLive { .. }
@@ -586,7 +592,7 @@ impl Model {
             Step::TagsKept { .. } | Step::TagsRead { .. } | Step::TagsSaid { .. } => self.tags_step(step, effects),
             Step::ContextSaid { ask, said } => self.context_said(ask, said, effects),
             // One that ended opens nothing over what the user does by then.
-            Step::Open { title, path } if self.config_ts_calls.contains(&title) => {
+            Step::Open { title, path } if self.config_ts_calls.contains(&title) || self.own_pressing(&title) => {
                 let axis = crate::layout::Axis::Right;
                 let open = Action::OpenFile {
                     path: path.clone(),
@@ -805,7 +811,8 @@ mod tests {
 
     #[test]
     fn a_section_and_a_command_of_one_title_are_two() {
-        let section = OwnSection { title: "A".into(), icon: own_sections::Icon::Book, empty: String::new() };
+        let section =
+            OwnSection { title: "A".into(), icon: own_sections::Icon::Book, empty: String::new(), actions: vec![] };
         let commands = vec![Own { title: "A".into(), key: Some("cmd-ctrl-y".into()) }];
         let both = Registered { commands: commands.clone(), sections: vec![section], ..Registered::default() };
         assert_eq!(changes(&both, &both), "nothing added or removed, changed inside");

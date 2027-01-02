@@ -202,6 +202,8 @@ pub type Ideas = (String, Vec<Project>);
 pub struct Projects {
     /// There is a notes folder to read: the section shows.
     pub on: bool,
+    /// Its path: an explorer may open there. Never in the state.
+    pub dir: Option<String>,
     /// It could not be read: the section says why, in its rows' place.
     pub unread: bool,
     /// The projects as last read, in no order.
@@ -396,6 +398,12 @@ impl Projects {
         resources.truncate(MAX_PROJECTS);
         self.resources = resources;
         self.files = files.into_iter().map(|(dir, files)| (dir, sorted(files))).collect();
+    }
+
+    /// `path` is the notes folder or a folder in it, by its words: the shell checks where it leads.
+    pub fn holds(&self, path: &str) -> bool {
+        let rest = self.dir.as_deref().and_then(|dir| path.strip_prefix(dir.trim_end_matches('/')));
+        rest.is_some_and(|rest| (rest.is_empty() || rest.starts_with('/')) && !rest.split('/').any(|part| part == ".."))
     }
 
     /// The section lists `path`, on show or not: one of its rows, or an entry of an unfolded folder.
@@ -1659,7 +1667,7 @@ mod tests {
             let file = |(name, folder): &(&str, bool)| File { name: name.to_string(), folder: *folder };
             let files = dirs.iter().map(|(dir, files)| (dir.to_string(), files.iter().map(file).collect())).collect();
             let resources = vec![alone("/n/resources/style.md")];
-            m.update(Action::SetNotesFiles { resources, files }.sent_by(Origin::System));
+            m.update(Action::SetNotesFiles { dir: None, resources, files }.sent_by(Origin::System));
         };
         read(&mut m, &[]);
         m.update(Action::ToggleSection { section: Section::Projects });
@@ -1838,7 +1846,7 @@ mod tests {
         m.update(Action::ProjectUnfold { path: top.into() });
         let holds = ["a.md", "b.md", "c.md"].map(|name| File { name: name.into(), folder: false }).to_vec();
         let files = BTreeMap::from([(top.to_string(), holds)]);
-        m.update(Action::SetNotesFiles { resources: vec![], files }.sent_by(Origin::System));
+        m.update(Action::SetNotesFiles { dir: None, resources: vec![], files }.sent_by(Origin::System));
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         let terminal = m.focused.unwrap();
         let open = |m: &mut Model, name: &str, axis| {
@@ -1920,6 +1928,16 @@ mod tests {
             m.put_compose_aside();
             assert_eq!((plus(&mut m, "app").as_deref(), m.compose_line().map(String::as_str)), (place, Some(left)));
             assert_eq!(m.compose_draft().and_then(|draft| draft.project).as_deref(), Some("app"));
+        }
+        // By its name, from a section of `config.ts`: the project, though a repository has that name too.
+        let mut m = new();
+        m.repos.push(repo("app"));
+        m.update(Action::OpenCompose { text: "fix zoom".into() });
+        m.by_user = true;
+        for (name, place) in [("app", Some("web")), ("made-now", None)] {
+            m.tag_new_task(name);
+            let draft = m.compose_draft().unwrap();
+            assert_eq!((draft.project.as_deref(), draft.repo.as_deref()), (Some(name), place));
         }
         // With the box open, as a group's +.
         let mut m = new();

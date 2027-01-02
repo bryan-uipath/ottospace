@@ -2083,6 +2083,17 @@ mod tests {
         })
     }
 
+    #[test]
+    fn a_name_typed_over_the_code_stays_in_zen() {
+        let mut m = with(&[APP]);
+        let (_, ask) = names(&mut m);
+        m.update(Action::Zen.sent_by(Origin::User));
+        assert!(m.in_zen());
+        step(&mut m, Step::Renames { ask, said: Ok("tide".into()) }, Origin::System);
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("swell".into()) }.sent_by(Origin::User));
+        assert!(matches!(m.inline_input, Some(InlineInput::Rename { .. })) && m.in_zen());
+    }
+
     fn named(m: &mut Model, to: &str) -> (PaneId, u64) {
         let (pane, ask) = names(m);
         step(m, Step::Renames { ask, said: Ok("tide".into()) }, Origin::System);

@@ -1,10 +1,10 @@
-// Your to-dos, projects, areas and resources, read from your notes folder. You tick and open here; to add, pin or
+// Your to-dos, projects, areas and resources, read from your notes folder. You tick, add and open here; to pin or
 // archive, use Projects, which it is to take the place of.
-import { closeSync, lstatSync, openSync, readFileSync, readSync, readdirSync, realpathSync } from "node:fs";
+import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
-import { type Entry, type Fact, type Project, type Row, files, projects, section, settings } from "taloplex";
+import { type Entry, type Fact, type Row, type RowAction, type TaskGroup, files, open, projects, section, settings, shell, tasks } from "taloplex";
 
 const DAY = 86_400_000;
 const NOTE_BYTES = 256 * 1024;
@@ -74,6 +74,8 @@ type Note = {
   name: string;
   folder: boolean;
   title: string;
+  /** Its own note: itself, or a folder's readme or index. */
+  note?: string;
   /** When it or a note in it last changed (ms). */
   changed: number;
   icon?: string;
@@ -173,7 +175,7 @@ function notesIn(dir: string, any = false): Note[] {
     const name = folder ? e.name : e.name.replace(/\.md$/i, "");
     const title = !folder || own ? lines.map(([, line]) => heading(line)).find((words) => words !== null) : undefined;
     // A heading of any length is one row's.
-    return { path, name, folder, title: (title || name).slice(0, 120), changed: changed(path, folder), links: any ? [] : linksOf(front), from: dirname(note ?? path), ...frontOf(any ? [] : front) };
+    return { path, name, folder, note: folder ? own && `${path}/${own}` : note, title: (title || name).slice(0, 120), changed: changed(path, folder), links: any ? [] : linksOf(front), from: dirname(note ?? path), ...frontOf(any ? [] : front) };
   });
 }
 
@@ -206,11 +208,14 @@ function dueSays(due: string): Fact & { near: boolean } {
   return { text: thisYear ? `${day.getUTCDate()} ${month}` : `${month} ${day.getUTCFullYear()}`, near: false };
 }
 
-function age(at: number): string {
+function ago(at: number): string {
   const minutes = Math.max(0, Math.floor((Date.now() - at) / 60_000));
-  if (minutes < 1) return "now";
-  return minutes < 60 ? `${minutes}m` : minutes < 1440 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`;
+  if (minutes < 1) return "just now";
+  return `${minutes < 60 ? `${minutes}m` : minutes < 1440 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`} ago`;
 }
+
+/** An open task of a project, and the name of its repository. */
+type Open = { id: number; group: TaskGroup; repo?: string };
 
 /** Your to-do note on this day, by `todo_note`: `weekly/{year}-w{week}.md` → `weekly/2026-w53.md`. */
 function todoNote(dir: string, pattern: string): string {
@@ -237,7 +242,7 @@ function todosIn(text: string): Todo[] {
     const head = heading(line);
     if (head !== null) [under, over] = [/^todos?$/i.test(head.replace(/[^\p{L}\p{N}]/gu, "")) ? "" : head, head];
     const [, mark, words] = BOX.exec(line) ?? [];
-    return words?.trim() ? [{ id: hashed(`${over}\n${words.trim()}`), words: words.trim().slice(0, 500), under, line: at, done: mark !== " " }] : [];
+    return words?.trim() ? [{ id: hashed(`${over}\n${words.trim()}`), words: words.trim(), under, line: at, done: mark !== " " }] : [];
   });
 }
 
@@ -259,43 +264,171 @@ function noteText(dir: string, note: string): string | null {
 }
 
 /** The open to-dos of your to-do note, 500 at most, as rows by the heading they are under: a click ticks one. */
-function todos(dir: string, pattern: string): Map<string, Row[]> {
-  const note = todoNote(dir, pattern);
+function todos(dir: string, note: string): Map<string, Row[]> {
   const text = noteText(dir, note);
   const all = text === null ? [] : todosIn(text);
   const alike = Map.groupBy(all, ({ id }) => id);
   const seen = new Map<string, number>();
   const rows = all.flatMap((todo) => {
-    const { id, words, under, line, done } = todo;
+    const { id, under, line, done } = todo;
+    const words = todo.words.slice(0, 500);
     // One of several of its words is known by its turn, ticked ones too.
     const name = `${under}\n${words}`;
     const turn = (seen.get(name) ?? 0) + 1;
     seen.set(name, turn);
     const same = alike.get(id) ?? [];
     const at: Ticked = { note, line, id, alike: same.length > 1 ? places(same) : null };
-    return done ? [] : [{ under, row: { title: words, key: `${name}\n${turn}`, check: false, press: { run: "tick", with: [at] } } }];
+    return done ? [] : [{
+      under,
+      row: {
+        title: words, key: `${name}\n${turn}`, check: false, press: { run: "tick", with: [at] },
+        actions: [
+          // A title is 500 characters: a longer one is whole under its start.
+          newTask("Start a task…", { text: todo.words === words ? words : `${words.slice(0, 80)}…\n${todo.words.slice(0, 3000)}` }),
+          // One that does not fit the line being typed would lose its end.
+          ...(todo.words === words ? [{ title: "Edit…", press: { run: "reword", with: [at] }, input: { hint: "To do", text: words } }] : []),
+        ],
+      },
+    }];
   });
   const heads = new Map<string, Row[]>();
   for (const { under, row } of rows.slice(0, 500)) heads.set(under, [...(heads.get(under) ?? []), row]);
   return heads;
 }
 
+const newTask = (title: string, of: { project?: string; text?: string }, icon?: "plus"): RowAction => ({
+  title, icon, press: { call: "tasks.new", with: [of] },
+});
+
 /** A to-do as it was read: its note, its line, and where others of its words were. */
 type Ticked = { note: string; line: number; id: string; alike: string | null };
 
-/** Ticks a to-do in its note, or unticks it. */
-async function tick({ note, line, id, alike }: Ticked, done: boolean): Promise<void> {
+/** Changes the line of a to-do in its note, if it still is where it was read. */
+async function change({ note, line, id, alike }: Ticked, to: (line: string, todo: Todo) => string): Promise<void> {
   const dir = await settings.get("notes_dir");
   const was = dir && noteText(dir, note);
-  if (!dir || was === null) throw new Error("your to-do note is not there");
+  if (!dir || was === null) throw new Error("Your to-do note is not there");
   const same = todosIn(was).filter((todo) => todo.id === id);
   // Moved, but the only one of its words under its heading, then as now; else none of those alike moved.
   const todo = alike === null ? same.length === 1 && same[0] : places(same) === alike && same.find((todo) => todo.line === line);
-  if (!todo) throw new Error("that to-do is not where it was in your note: try again");
-  if (todo.done === done) return;
+  if (!todo) throw new Error("That to-do is not where it was in your note: try again");
   const lines = was.split("\n");
-  lines[todo.line] = lines[todo.line].replace(/\[[ xX]\]/, done ? "[x]" : "[ ]");
-  await files.write(realpathSync(note), lines.join("\n"), { was, in: realpathSync(dir) });
+  lines[todo.line] = to(lines[todo.line], todo);
+  const text = fits(lines.join("\n"));
+  if (text !== was) await files.write(realpathSync(note), text, { was, in: realpathSync(dir) });
+}
+
+/** One grown over what is read would show no to-do at all. */
+function fits(text: string): string {
+  if (Buffer.byteLength(text) > NOTE_BYTES) throw new Error("Your to-do note would be over 256 KB");
+  return text;
+}
+
+/** Ticks a to-do, or unticks it. */
+const tick = (at: Ticked, done: boolean) =>
+  change(at, (line, todo) => (todo.done === done ? line : line.replace(/\[[ xX]\]/, done ? "[x]" : "[ ]")));
+
+/** Gives a to-do other words; typed on one line, each run of spaces is one. */
+const reword = (at: Ticked, words: string) =>
+  change(at, (line, todo) => todo.words.replace(/\s+/g, " ") === words ? line : line.replace(/^(\s*\S+[ \t]+\[[ xX]\][ \t]+).*?([ \t]*\r?)$/, (_, before: string, after: string) => before + words + after));
+
+/** `text` with a new to-do after the last line under its to-do heading, which is made if there is none. */
+function withTodo(text: string, words: string): string {
+  const eol = /^[^\n]*\r\n/.test(text) ? "\r\n" : "\n";
+  const item = `- [ ] ${words}${eol}`;
+  if (!text.trim()) return `# To do${eol}${eol}${item}`;
+  const all = text.split(/(?<=\n)/);
+  const heads = parts(text).lines.filter(([, line]) => heading(line) !== null);
+  const own = heads.findIndex(([, line]) => /^todos?$/i.test((heading(line) ?? "").replace(/[^\p{L}\p{N}]/gu, "")));
+  const [from, to] = own < 0 ? [0, all.length] : [heads[own][0], heads[own + 1]?.[0] ?? all.length];
+  // Its section's last line with words: the heading, at least.
+  const last = Math.max(from, all.slice(0, to).findLastIndex((line) => line.trim()));
+  const before = all.slice(0, last + 1).join("");
+  const made = own < 0 ? `${eol}## To do${eol}` : "";
+  // Right after a list's line, else a line apart.
+  const gap = made || !BOX.test(all[last].trimEnd()) ? eol : "";
+  return before + (before.endsWith("\n") ? "" : eol) + made + gap + item + all.slice(last + 1).join("");
+}
+
+/** A new to-do, in your to-do note as it is by then. */
+async function add(words: string): Promise<void> {
+  const dir = await notesDir();
+  const note = todoNote(dir, (await settings.get("todo_note")) ?? "todo.md");
+  const was = noteText(dir, note);
+  const text = fits(withTodo(was ?? "", words));
+  if (todosIn(text).length === todosIn(was ?? "").length) throw new Error("A code block in your to-do note is not closed: a to-do there is code");
+  await files.write(was === null ? realOf(dir, note) : realpathSync(note), text, { was, in: realpathSync(dir) });
+}
+
+async function notesDir(): Promise<string> {
+  const dir = await settings.get("notes_dir");
+  if (!dir || !stat(dir)) throw new Error("Your notes folder is not there");
+  return dir;
+}
+
+/** `path`, which is in `dir`, from the real path of that. */
+const realOf = (dir: string, path: string) => realpathSync(dir) + path.slice(dir.length);
+
+/** `Offline sync` → `offline-sync`. */
+const plainName = (title: string) => title.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).join("-");
+
+/** A new project or area: its folder with a first note, which opens. */
+async function make(kind: "projects" | "areas", title: string): Promise<void> {
+  const [dir, name] = [await notesDir(), plainName(title)];
+  if (!/^\p{L}/u.test(name)) throw new Error("Start the name with a letter: tasks use it as a tag");
+  // Tasks go by the name: one for both kinds.
+  const taken = ["projects", "areas"].flatMap((of) => held(`${dir}/${of}`, Infinity)).some((e) => e.name.replace(/\.md$/i, "").toLowerCase() === name);
+  if (taken) throw new Error("There is a project or area of that name");
+  await first(dir, `${dir}/${kind}/${name}/README.md`, title);
+}
+
+/** A new note of your words, which opens. */
+async function first(dir: string, note: string, title: string): Promise<void> {
+  const path = realOf(dir, note);
+  if (stat(path)) throw new Error("There is a note of that name");
+  await files.write(path, `# ${title}\n\n`, { was: null, in: realpathSync(dir) });
+  await open.file(path);
+}
+
+/** A new note in one of your folders. */
+async function newNote(folder: string, title: string): Promise<void> {
+  const name = plainName(title);
+  if (!name) throw new Error("Give it a name with a letter or a number");
+  await first(await notesDir(), `${folder}/${name}.md`, title);
+}
+
+/** A new folder in one of them, by the name as you typed it. */
+async function newFolder(folder: string, name: string): Promise<void> {
+  const dir = realpathSync(await notesDir());
+  if (/[/:]/.test(name) || name.startsWith(".")) throw new Error("A folder's name has no / or : and starts with no dot");
+  const into = realpathSync(folder);
+  // A link could lead out of your notes.
+  if (!into.startsWith(`${dir}/`)) throw new Error("That folder is not in your notes");
+  if (stat(`${into}/${name}`)) throw new Error("There is something of that name");
+  mkdirSync(`${into}/${name}`);
+}
+
+const reveal = async (path: string) => void (await shell.cmd(`open -R '${path.replaceAll("'", `'\\''`)}'`));
+
+/** Its files, where you can move among them: a project's in a workspace of its own. */
+const explore = (title: string, folder: string, workspace?: string, file?: string): RowAction => ({
+  title, press: { call: "explorer.open", with: [{ folder, workspace, file }] },
+});
+
+/** What a folder of yours offers, a project's own among them. */
+const inFolder = (path: string): RowAction[] => [
+  { title: "New note…", press: { run: "newNote", with: [path] }, input: { hint: "Note title" } },
+  { title: "New folder…", press: { run: "newFolder", with: [path] }, input: { hint: "Folder name" } },
+  { title: "Reveal in Finder", press: { run: "reveal", with: [path] } },
+];
+
+/** What its open tasks are at: `1 needs you +5` on its row, which has little room, and `1 needs you · 2 running · 3 queued`. */
+function inFlight(all: TaskGroup[]): { row: string; all: string } {
+  const count = (...of: TaskGroup[]) => all.filter((group) => of.includes(group)).length;
+  const [needs, runs, waits] = [count("needs_you"), count("running", "sleeping"), count("captured", "on_hold")];
+  const said = [needs && `${needs} need${needs === 1 ? "s" : ""} you`, runs && `${runs} running`, waits && `${waits} queued`].filter(Boolean);
+  const rest = needs + runs + waits - (needs || runs || waits);
+  return { row: `${said[0] ?? ""}${rest ? ` +${rest}` : ""}`, all: said.join(" · ") };
 }
 
 /** A project's link: a page, a folder or a file; dimmed, nothing is there, and a click says so. */
@@ -311,33 +444,55 @@ function linkRow(note: Note, link: string, at: number): Row {
   return { title, key, hover: link, icon: folder ? "folder" : { file: path }, detail: "↗", open: folder ? `${path}/` : path };
 }
 
+const NEW_TODO: RowAction = { title: "New to-do", icon: "plus", press: { run: "add" }, input: { hint: "To do", again: true } };
+const made = (title: string, kind: string, hint: string): RowAction => ({ title, icon: "plus", press: { run: "make", with: [kind] }, input: { hint } });
+const NEW_PROJECT = made("New project…", "projects", "Project name");
+const NEW_AREA = made("New area…", "areas", "Area name");
+
 section("Projects (config.ts)", {
   icon: "folder",
-  empty: "No to-dos, projects, areas or resources yet: Projects adds them",
+  empty: "No to-dos, projects, areas or resources yet",
+  actions: [NEW_TODO, NEW_PROJECT, NEW_AREA],
   run: {
     tick,
+    reword,
+    add,
+    make,
+    newNote,
+    newFolder,
+    reveal,
     gone: () => {
       throw new Error("Nothing is there: change it in the note");
     },
   },
   rows: async ({ unfolded }) => {
-    const [dir, pattern, known] = [await settings.get("notes_dir"), await settings.get("todo_note"), await projects.list()];
+    const [dir, pattern, known, going] = [
+      await settings.get("notes_dir"), await settings.get("todo_note"), await projects.list(), await tasks.list(),
+    ];
     if (!dir || !stat(dir)) throw new Error("your notes folder is not there");
     const { placed, used } = kept();
     const read = [notesIn(`${dir}/projects`), notesIn(`${dir}/areas`)];
     const [all, areas] = read.map((notes) => ordered(notes, placed));
     const resources = ordered(notesIn(`${dir}/resources`, true), placed);
     const tags = new Map(known.map((tag) => [tag.name.toLowerCase(), tag]));
+    const byId = new Map(going.map((task) => [task.id, task]));
     // Of two of one name, the first read has its tasks, wherever it is placed.
     const owners = new Map(read.flat().reverse().map((note) => [note.name.toLowerCase(), note]));
-    const tasksOf = (note: Note) => (owners.get(note.name.toLowerCase()) === note ? (tags.get(note.name.toLowerCase())?.tasks ?? []) : []);
+    const tasksOf = (note: Note): Open[] => {
+      const open = owners.get(note.name.toLowerCase()) === note ? (tags.get(note.name.toLowerCase())?.tasks ?? []) : [];
+      // One snoozed is not in the list of tasks: it waits.
+      return open.map(({ id }) => ({ id, group: byId.get(id)?.group ?? "on_hold", repo: byId.get(id)?.repo?.split("/").pop() }));
+    };
 
+    let note: string | null = null;
     const todo = (): Row[] => {
-      const heads = todos(dir, pattern ?? "todo.md");
+      note = todoNote(dir, pattern ?? "todo.md");
+      const heads = todos(dir, note);
+      if (!stat(note)) note = null;
       const first = heads.get("") ?? [];
       heads.delete("");
       return [...first, ...[...heads].map(([title, rows]): Row => ({
-        title, key: `to do: ${title}`, folded: /backlog|someday|done/i.test(title), rows,
+        title, key: `to do: ${title}`, tone: "dim", folded: /backlog|someday|done/i.test(title), rows,
       }))];
     };
     // A to-do note that does not read hides no project.
@@ -368,40 +523,48 @@ section("Projects (config.ts)", {
         const theirs = agents === null ? null : agents || (e.isDirectory() && e.name === "ai");
         if (!e.isDirectory()) return { ...row, icon: theirs ? "robot" : { file: e.name }, open: path };
         const icon = theirs ? "robot" : "folder";
+        const actions = [explore("Open in explorer", path), ...inFolder(path)];
         // Eight deep at most.
-        if (deep > 7) return { ...row, icon };
-        return { ...row, icon, folded: true, rows: unfolded.includes(path) ? inside(path, deep + 1, theirs) : "later" };
+        if (deep > 7) return { ...row, icon, actions };
+        return { ...row, icon, actions, folded: true, rows: unfolded.includes(path) ? inside(path, deep + 1, theirs) : "later" };
       });
       const more = files.length - shown.length;
       return more ? [...rows, { title: `${more} more: fold another folder to see them`, tone: "dim" }] : rows;
     };
 
-    const row = (note: Note, tasks: Project["tasks"], agents: false | null): Row => {
-      const { path, title, folder, icon, priority, due, links, unread } = note;
+    const row = (note: Note, tasks: Open[], agents: false | null): Row => {
+      const { path, name, title, folder, icon, priority, due, links, unread } = note;
       const [date, pinned] = [due ? dueSays(due) : null, placed.includes(path)];
-      const waiting = tasks.filter(({ needsYou }) => needsYou).length;
+      const waiting = tasks.some(({ group }) => group === "needs_you");
+      const going = inFlight(tasks.map(({ group }) => group));
       const facts: (Fact | false)[] = [
         pinned && { icon: "pin" },
-        !!priority && !(waiting && date?.near) && { text: `P${priority}` },
+        !!priority && !(tasks.length > 0 && date?.near) && { text: `P${priority}` },
         !!date?.near && { text: date.text, tone: date.tone },
-        // What needs you; else a date near or past says enough; else what is open, any date, how long ago it was used.
-        waiting ? { text: `${waiting} need${waiting === 1 ? "s" : ""} you`, tone: "needs_you" }
-        : !date?.near && { text: tasks.length ? `${tasks.length} open` : (date?.text ?? age(Math.max(note.changed, used[path] ?? 0))) },
+        // What is in flight; else any date.
+        tasks.length > 0 ? { text: going.row, tone: waiting ? "needs_you" : undefined }
+        : !!date && !date.near && { text: date.text },
       ];
       const about = [
-        priority && `priority ${priority}`, pinned && "pinned", due && `due ${due}`,
-        unread.length > 0 && `cannot read ${unread.join(", ")}`,
+        going.all, priority && `priority ${priority}`, pinned && "pinned", due && `due ${due}`,
+        unread.length > 0 && `cannot read ${unread.join(", ")}`, `last used ${ago(Math.max(note.changed, used[path] ?? 0))}`,
+      ];
+      const actions: RowAction[] = [
+        ...(agents === null ? [] : [newTask("New task…", { project: name }, "plus")]),
+        ...(folder && note.note ? [{ title: "Open its note", icon: "file" as const, open: note.note }] : []),
+        ...(folder ? [explore("Open in a workspace", path, title, note.note ?? undefined), ...inFolder(path)] : [{ title: "Reveal in Finder", press: { run: "reveal", with: [path] } }]),
       ];
       const rows = (): Entry[] => [
         ...links.map((link, at) => linkRow(note, link, at)),
         ...(folder ? inside(path, 2, agents) : [{ title: path.slice(path.lastIndexOf("/") + 1), key: `${path} note`, icon: { file: path }, open: path }]),
-        ...tasks.map(({ id }) => ({ task: id })),
+        ...tasks.map(({ id, repo }) => ({ task: id, detail: repo })),
       ];
       return {
         title, key: path,
         hover: [about.filter(Boolean).join(" · "), short(path)].filter(Boolean).join("\n"),
         icon: icon ? { emoji: icon } : folder ? "folder" : { file: path },
         facts: facts.filter((fact) => fact !== false),
+        actions,
         ...(folder || tasks.length || links.length ? { folded: true, rows: unfolded.includes(path) ? rows() : "later" } : { open: path }),
       };
     };
@@ -414,12 +577,14 @@ section("Projects (config.ts)", {
     const closed = (title: string, notes: Note[], row: (note: Note) => Row): Row => ({
       title, folded: true, count: notes.length, rows: unfolded.includes(title) ? notes.map(row) : "later",
     });
+    const some = all.length + areas.length + resources.length > 0;
     return [
-      { title: "To do", rows: dos },
-      { title: "Active", rows: all.filter(active).map(withTasks) },
+      { title: "To do", rows: dos, actions: [...(note ? [{ title: "Open its note", icon: "file" as const, open: note }] : []), NEW_TODO] },
+      { title: "Active", rows: all.filter(active).map(withTasks), actions: [NEW_PROJECT] },
       closed("Quiet", all.filter((note) => !active(note)), withTasks),
-      { title: "Areas", rows: areas.map(withTasks) },
+      { title: "Areas", rows: areas.map(withTasks), actions: [NEW_AREA] },
       closed("Resources", resources, (note) => row(note, [], null)),
-    ].filter(({ count, rows }: Row) => count ?? rows?.length);
+    // To do stays, to add to, once there is anything.
+    ].filter(({ title, count, rows }: Row) => (title === "To do" && some) || (count ?? rows?.length));
   },
 });

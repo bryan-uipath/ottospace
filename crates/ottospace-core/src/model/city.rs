@@ -1544,7 +1544,7 @@ impl Model {
         let Some(change) = self.change_at(at).filter(|_| at != At::Curtain) else { return (&[], None) };
         // Not shown, a click on its file still opens its diff (`city_changed`).
         let changes = match self.city_layers.changes {
-            true if at == At::Rail => self.rail_commit().map_or(&change.lit, |commit| &commit.files),
+            true if at == At::Rail => self.rail_lit_commit().map_or(&change.lit, |commit| &commit.files),
             true => change.files(),
             false => &[],
         };

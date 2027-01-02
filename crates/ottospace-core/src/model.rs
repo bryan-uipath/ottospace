@@ -3052,6 +3052,24 @@ pub enum Action {
     ExplorerIgnored {
         pane: PaneId,
     },
+    /// Files and folders dropped from Finder on the folder `dir` of explorer `pane`: copied in. Only the user's.
+    ExplorerDrop {
+        pane: PaneId,
+        dir: String,
+        from: Vec<String>,
+    },
+    /// The shell did an `ExplorerChange`, or `why` not: the folder `dir` changed, `made` is there now, to `open`
+    /// if a new file, and `gone` is not. The shell's alone.
+    ExplorerChanged {
+        pane: PaneId,
+        dir: String,
+        made: Option<String>,
+        gone: Option<String>,
+        open: bool,
+        why: Option<String>,
+    },
+    /// The window came forward: the explorers on show are read again. The shell's alone.
+    ExplorersLook,
     /// ⌃G or Edit on a viewer (default: the focused pane's): drawn markdown's source in its place, or
     /// back (Preview), a diff's after beside it, or the user's editor on a file no viewer takes (`viewer_edit`).
     ViewerEdit {
@@ -4120,8 +4138,9 @@ pub enum Action {
         text: Option<String>,
         report: Option<crate::routines::Report>,
     },
-    /// The resources of the notes folder, and what each unfolded folder holds, by its path. The shell's alone.
+    /// The notes folder's path, its resources, and what each unfolded folder holds, by its path. The shell's alone.
     SetNotesFiles {
+        dir: Option<String>,
         resources: Vec<crate::projects::Project>,
         files: std::collections::BTreeMap<String, Vec<crate::projects::File>>,
     },
@@ -5542,6 +5561,9 @@ impl Action {
             | Action::ExplorerKey { .. }
             | Action::ExplorerClick { .. }
             | Action::ExplorerIgnored { .. }
+            | Action::ExplorerDrop { .. }
+            | Action::ExplorerChanged { .. }
+            | Action::ExplorersLook
             | Action::ReviewOpen { .. }
             | Action::ReviewListed { .. }
             | Action::ReviewHead { .. }
@@ -5692,6 +5714,7 @@ impl Action {
                 | config_ts::Step::SectionRead
                 | config_ts::Step::SectionRows { .. }
                 | config_ts::Step::RowOpen { .. }
+                | config_ts::Step::RowAct { .. }
                 | config_ts::Step::Pressed { .. }
                 | config_ts::Step::ItemSaid { .. }
                 | config_ts::Step::TagsSaid { .. }
@@ -6411,6 +6434,9 @@ impl Action {
             | Action::ExplorerKey { .. }
             | Action::ExplorerClick { .. }
             | Action::ExplorerIgnored { .. }
+            | Action::ExplorerDrop { .. }
+            | Action::ExplorerChanged { .. }
+            | Action::ExplorersLook
             | Action::ViewerEdit { .. }
             | Action::SetFeatures { .. }
             | Action::BugStart { .. }
@@ -7660,6 +7686,12 @@ pub enum Effect {
         pane: PaneId,
         root: String,
         dir: String,
+    },
+    /// Change a file of explorer `pane` (`explorer::Change`): `ExplorerChanged` with what came of it.
+    ExplorerChange {
+        pane: PaneId,
+        root: String,
+        change: crate::explorer::Change,
     },
     /// Read git's marks of the checkout at `root` for explorer `pane`: `ExplorerMarks` with them.
     ExplorerMarks {
@@ -9863,8 +9895,19 @@ impl Model {
             // So does a scroll in another app.
             Action::AppWheel { .. } => Some(crate::app_wheel::USERS_ALONE),
             // What is in an explorer's folders is the shell's to say.
-            Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
+            Action::ExplorerListed { .. }
+            | Action::ExplorerMarks { .. }
+            | Action::ExplorerChanged { .. }
+            | Action::ExplorersLook
+                if origin == Origin::Socket =>
+            {
                 Some(explorer::SHELLS_ALONE)
+            }
+            Action::ExplorerDrop { .. } => Some(explorer::USERS_ALONE),
+            Action::FieldEdit { .. } | Action::InlineSubmit | Action::InlineCancel | Action::InlineLeave
+                if matches!(self.inline_input, Some(InlineInput::File { .. })) =>
+            {
+                Some(explorer::USERS_ALONE)
             }
             Action::ReviewListed { .. } | Action::ReviewHead { .. } if origin == Origin::Socket => {
                 Some(review::SHELLS_ALONE)
@@ -10277,6 +10320,25 @@ impl Model {
             // An app's ⋯ lists what it may do: taken back, it asks again.
             Action::RowMenuChoose { index } if self.applet_line_picked(*index) => {
                 Some(crate::applets::grants::USERS_ALONE)
+            }
+            // What a section of `config.ts` offers runs the user's code, and the line typed for it is theirs.
+            Action::RowMenu { row: crate::row_menu::MenuOf::Own { .. }, .. } => Some(config_ts::USERS_ALONE),
+            Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
+                if (self.row_menu.as_ref())
+                    .is_some_and(|menu| matches!(menu.row, crate::row_menu::MenuOf::Own { .. })) =>
+            {
+                Some(config_ts::USERS_ALONE)
+            }
+            Action::FieldEdit { .. }
+            | Action::InlineSubmit
+            | Action::InlineCancel
+            | Action::InlineLeave
+            | Action::ToggleSection { .. }
+            | Action::CloseSidebar
+            | Action::ListSection { .. }
+                if matches!(self.inline_input, Some(InlineInput::Own { .. })) =>
+            {
+                Some(config_ts::USERS_ALONE)
             }
             // A city's layers menu writes the settings, as `CityLayers`, and a pin's opens a link: the user's alone.
             Action::RowMenu {
@@ -11109,6 +11171,8 @@ impl Model {
             | Action::HostShell { .. }
             | Action::SettingsDispatch { .. } => Some(true),
             Action::AppletNew if !self.compose_applet => Some(true),
+            // One that asks for a line first.
+            Action::ConfigTs(config_ts::Step::RowAct { key, at, .. }) if self.own_types(key.as_deref(), *at) => Some(true),
             _ => None,
         }
     }
@@ -12690,7 +12754,7 @@ impl Model {
             Action::FieldEdit { edit } => match self.field().map(|(of, _)| of) {
                 Some(
                     "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design" | "name"
-                    | "packet" | "board" | "rename",
+                    | "packet" | "board" | "rename" | "own" | "file",
                 ) => {
                     if let Some(input) = &mut self.inline_input {
                         input.text_mut().apply(edit);
@@ -14200,6 +14264,11 @@ impl Model {
             Action::ExplorerKey { key } => self.explorer_key(&key, effects),
             Action::ExplorerClick { pane, row } => self.explorer_click(pane, row, effects),
             Action::ExplorerIgnored { pane } => self.explorer_ignored(pane),
+            Action::ExplorerDrop { pane, dir, from } => self.explorer_drop(pane, dir, from, effects),
+            Action::ExplorerChanged { pane, dir, made, gone, open, why } => {
+                self.explorer_changed(pane, &dir, (made, gone), open, why, effects)
+            }
+            Action::ExplorersLook => self.explorers_look(effects),
             Action::ReviewOpen { root } => self.review_open(root, effects),
             Action::ReviewHead { root, head, listed } => self.review_head(&root, head, listed),
             Action::ReviewListed { root, asked, base, files, cut, head } => {
@@ -14795,7 +14864,8 @@ impl Model {
             | Action::AskTodoWritten { .. }
             | Action::SettingUnwritten { .. }
             | Action::AskIdeaFiled { .. }) => self.ask_bar_act(action, effects),
-            Action::SetNotesFiles { resources, files } => {
+            Action::SetNotesFiles { dir, resources, files } => {
+                self.projects.dir = dir;
                 let selected = self.list_row();
                 self.projects.set_files(resources, files);
                 self.list_back(selected);
@@ -19390,7 +19460,7 @@ impl Model {
             "btw" => self.btw_field(),
             "slot" => self.slot_words(),
             "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design" | "name"
-            | "packet" | "board" | "rename" => {
+            | "packet" | "board" | "rename" | "own" | "file" => {
                 self.inline_input.as_ref().filter(|input| input.name() == of).map(InlineInput::text)
             }
             _ => self.compose.as_ref(),
@@ -19482,6 +19552,10 @@ impl Model {
             Some(Section::Projects) if self.projects_empty() => crate::projects::EMPTY_ROWS,
             Some(Section::Routines) if self.routines.ordered().is_empty() && self.routines.dir.is_some() => 1,
             Some(Section::Apps) if self.applets.listed.is_empty() => 1,
+            // Once a read said there is none.
+            Some(Section::Own(id)) if self.own_lines(id).is_empty() && self.own_read(id) == (None, true) => {
+                self.own_offers(id, None).len()
+            }
             _ => 0,
         }
     }
@@ -21431,6 +21505,9 @@ mod tests {
         Action::ExplorerKey { .. },
         Action::ExplorerClick { .. },
         Action::ExplorerIgnored { .. },
+        Action::ExplorerDrop { .. },
+        Action::ExplorerChanged { .. },
+        Action::ExplorersLook,
         Action::ReviewOpen { .. },
         Action::ReviewListed { .. },
         Action::ReviewHead { .. },
@@ -22280,6 +22357,9 @@ mod tests {
             Action::ExplorerKey { key: "down".into() },
             Action::ExplorerClick { pane: 1, row: 0 },
             Action::ExplorerIgnored { pane: 1 },
+            Action::ExplorerDrop { pane: 1, dir: String::new(), from: vec![] },
+            Action::ExplorerChanged { pane: 1, dir: String::new(), made: None, gone: None, open: false, why: None },
+            Action::ExplorersLook,
             Action::ReviewOpen { root: None },
             Action::ReviewListed { root: "/w".into(), asked: vec![], base: None, files: None, cut: false, head: None },
             Action::ReviewHead { root: "/w".into(), head: Some("1".into()), listed: false },
@@ -22448,7 +22528,7 @@ mod tests {
             Action::SettingUnwritten { key: text(), why: text() },
             Action::TalkStart,
             Action::SetProjects { unread: false, on: true, listed: Vec::new(), areas: Vec::new(), ideas: None },
-            Action::SetNotesFiles { resources: Vec::new(), files: Default::default() },
+            Action::SetNotesFiles { dir: None, resources: Vec::new(), files: Default::default() },
             Action::SetTodos { note: None, listed: Vec::new() },
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
             Action::SetFactories { on: true, listed: Vec::new() },
@@ -24122,9 +24202,15 @@ mod tests {
                     Action::TourOffered { .. } if origin == Origin::System => Some(tour::AGENTS_ALONE),
                     Action::ReviewTour { .. } if origin == Origin::Socket => Some(tour::USERS_ALONE),
                     Action::LayoutSaved { .. } if origin == Origin::Socket => Some(crate::layout_file::SHELLS_ALONE),
-                    Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
+                    Action::ExplorerListed { .. }
+                    | Action::ExplorerMarks { .. }
+                    | Action::ExplorerChanged { .. }
+                    | Action::ExplorersLook
+                        if origin == Origin::Socket =>
+                    {
                         Some(explorer::SHELLS_ALONE)
                     }
+                    Action::ExplorerDrop { .. } => Some(explorer::USERS_ALONE),
                     Action::ReviewListed { .. } | Action::ReviewHead { .. } if origin == Origin::Socket => {
                         Some(review::SHELLS_ALONE)
                     }
@@ -35994,9 +36080,15 @@ mod tests {
                     Action::TourOffered { .. } if origin == Origin::System => Some(tour::AGENTS_ALONE),
                     Action::ReviewTour { .. } if origin == Origin::Socket => Some(tour::USERS_ALONE),
                     Action::LayoutSaved { .. } if origin == Origin::Socket => Some(crate::layout_file::SHELLS_ALONE),
-                    Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
+                    Action::ExplorerListed { .. }
+                    | Action::ExplorerMarks { .. }
+                    | Action::ExplorerChanged { .. }
+                    | Action::ExplorersLook
+                        if origin == Origin::Socket =>
+                    {
                         Some(explorer::SHELLS_ALONE)
                     }
+                    Action::ExplorerDrop { .. } => Some(explorer::USERS_ALONE),
                     Action::ReviewListed { .. } | Action::ReviewHead { .. } if origin == Origin::Socket => {
                         Some(review::SHELLS_ALONE)
                     }

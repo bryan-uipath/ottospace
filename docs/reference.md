@@ -1673,7 +1673,7 @@ else the first pane there showing a file or page. An agent's several summaries s
 ⌘O (⌘⇧O: below), File Explorer in the palette or the View menu, or **Open in explorer** in a Repos row's
 right click opens a pane of the checkout's tree: the tab's checkout, else its space's (a task's
 worktree, a workspace's default). Only a checkout the Repos section lists; elsewhere a notice
-says so.
+says so. A project's **Open in a workspace** ([Projects](#projects), on `config.ts`) shows its folder of your notes the same way, without git's marks.
 
 - Folders first, then files, by name as a person sorts them (`f2` before `f10`); a Codicon by kind
   (folder open or closed, markdown, code, picture, text, link).
@@ -1690,8 +1690,14 @@ says so.
 - Folders are read one at a time, off the main thread, as you open them; at most 5,000 names a
   folder (the header says when there were more). A link is listed (↗) and never followed, nor is
   any folder outside the checkout read.
-- A row's right click: **Open**, **Open below**, **Reveal in Finder** (your click only), **Copy
-  path**; on a folder **Open terminal here**.
+- A row's right click: **Open**, **Open below**, **Rename…**, **Reveal in Finder** (your click only), **Copy
+  path**, **Move to Trash** (asks nothing: Finder can put it back); on a folder **New file…**, **New folder…** and **Open terminal here** too.
+- **New files and folders**: **+** in the header, or a right click past the rows (in the pane's own folder); `a` a file, `A` a
+  folder, in the selected folder (a file's: the one it is in); `r` another name for the selected one. You type the name in
+  the tree; ↵ makes it (a file then opens beside), Esc leaves it. In your notes a name with no ending gets `.md`.
+- **Drop files or folders** from Finder on a folder to copy them in (on a file: into its folder; past the rows: into the pane's own).
+  Nothing is written over: one whose name is taken is numbered, as `shot 2.png`. What another app changed there shows once you come back to Taloplex or to the pane.
+  Only you do any of these, never an agent or a client.
 - **D** on a changed file (`M` or `A`), or **Open diff** in its right
   click: its change since the last commit in the viewer beside, which takes the keyboard. Inline:
   each line's number (a removed line's in the file as it was), `+` and `−` on a green or red tint, colours by
@@ -1744,9 +1750,9 @@ says so.
   answer in it stays a draft.
 - **History** in the code view (⌃⌘C, `side_rail` flag): while the checkout has no change, committed or not, its
   files' place has the branch's name, `No changes · 6 behind main` (as of your last fetch, counted again each
-  minute) and its commits, the newest first: title, pull request (from the subject: nothing is asked of GitHub), area,
-  author where there is more than one, files, age. A merge is one row, with what it brought. 50 are read at a time, more as you
-  scroll. A click, or `j` `k` and ↵, opens one on its message, its files listed and lit in the city; each shows what that commit
+  minute) and its commits, the newest first: title, short hash, pull request (from the subject: nothing is asked of GitHub), area,
+  author where there is more than one, lines added and removed, age. A merge is one row, with what it brought. 50 are read at a time, more as you
+  scroll. The city lights the files of the one under the pointer, or the keyboard's. A click, or `j` `k` and ↵, opens one on its message, its files listed and lit in the city; each shows what that commit
   alone changed. Nothing there is ticked. Esc, or **History** over the files, is back to the list. A file changed meanwhile leaves the commit
   you read open. Not for a task on a machine. Read only.
 - **Review changes** on a Repos row's right click (or **Review Changes**
@@ -2434,8 +2440,16 @@ pane has its path, as any viewer's.
 #### Projects on config.ts
 
 With the `config_ts` flag on, the rail has a second cell, Projects (config.ts): the same list, as [a section yours can be](#a-section-of-your-own), to try
-before it takes this one's place. It shows your to-dos, projects, areas and resources, ticks a to-do, unfolds a folder, opens a file or a note's link and goes to a task. It adds, pins, drags
-and archives nothing yet, has no menus, and leaves out ideas. Its code: `~/.ottospace/node_modules/taloplex/projects.builtins.ts`.
+before it takes this one's place. It shows your to-dos, projects, areas and resources, ticks a to-do, unfolds a folder, opens a file or a note's link and goes to a task. It pins, drags
+and archives nothing yet, and leaves out ideas.
+
+- **New to-do**, **New project…** and **New area…** are in the header's +, each on its heading's + too (and, with nothing yet, as rows). A name makes its
+  folder with a first note, which opens; a to-do's line waits for the next, until an empty ↵ or Esc.
+- A to-do's menu (⋯ on hover, or a right click): **Start a task…**, the new-task box with its words, and **Edit…**.
+- A project's or area's: **New task…** (its + on hover), **Open its note**, **Open in a workspace** (its files in an [explorer](#file-explorer), its note beside them, in a workspace of its own, or where they are open already), **New note…**, **New folder…** and **Reveal in Finder**; a folder in one has **Open in explorer** and the last three.
+- A project's row says what is in flight, in whichever repositories: `1 needs you +5`, and on hover `1 needs you · 2 running · 3 queued` (queued: in Later, on hold or snoozed). Open, each task says its repository.
+
+Its code: `~/.ottospace/node_modules/taloplex/projects.builtins.ts`.
 
 #### To-dos
 
@@ -2824,8 +2838,13 @@ section("Notes", {
   `section("To-dos", { icon: "list", rows, run: { tick: (line, done) => … } })`. The box is ticked at once and the function runs after, one press at a time, 60 s at most each; then the rows are read again. A box you ticked
   stays, struck through, until the section closes, though `rows` leaves it out: another click unticks it. If it throws, the box is as it was and a card says why. Only your press runs it; a quit waits for it, 3 s at most.
 - `facts`: up to three at the row's end, each a `text`, `icon: "pin"` or both, in a `tone` if you like (`warning`, `needs_you`, `error`): `[{ icon: "pin" }, { text: "3d late", tone: "error" }]`.
+- `actions`: what a row or a heading offers, at most 8, in its menu (⋯ on hover, or a right click): each a `title` with `open` or `press`. The first two with an `icon` (`plus`, `file`) show on hover too.
+  With `input: { hint: "Note title" }` a line is typed in the list first, and the function is given it last; `text` starts it, `again: true` asks for the next after ↵. If the function throws, the line is there again.
+  The section's own `actions` are its header's +, and rows while it is empty.
+- `press: { call: "tasks.new", with: [{ project: "atlas", text: "Call back" }] }` opens the new-task box for that project, with that text: no function runs, and you start the task.
+- `press: { call: "explorer.open", with: [{ folder: "/Users/me/notes/projects/atlas", workspace: "Atlas" }] }` shows that folder's files: a checkout Repos lists, or a folder of your notes (`notes_dir`), nothing else. With `workspace`, in a new one of that name, or where it is open already; without, beside what you are in. `file: "/…/README.md"` shows beside it as it opens.
 - `rows: "later"`: the rows are read only once the heading is open. `rows` is given `{ unfolded }`, the `key` (or title) of each heading that is, and runs again as you open one.
-- `{ task: 12 }` in place of a row: that open task, drawn as Projects draws it; a click goes to it.
+- `{ task: 12, detail: "app" }` in place of a row: that open task, drawn as Projects draws it, with `detail` at its end if you like; a click goes to it.
 - `count`: how many a heading says it holds, in place of those there. One with an icon or a fact, as a folder, says none without it.
 
 `rows` runs only while the section is open: as it opens, when the workspace or the file that is on changes, then 10 s after it last ended, 5 s at
@@ -2833,8 +2852,8 @@ most each. Opened again, it is read anew. The rows before stay up meanwhile, and
 nothing, and go if it fails. It may ask what a command may
 (`skills.list()`, `tasks.list()`: your tasks as they are now, each with its machine and times, without those snoozed from their row or by a device; `tasks.conversation(id)`: what was said in one and what its agent called; `repos.list()`, with their worktrees; `agents.list()`: each
 session and what it does now; `cards.list()`: the questions that wait on you; `machines.list()`: this Mac and your workers, with their load; `routines.list()`, read as you ask; `prs.list()`: each repository's pull requests as last read, none with `repos_prs` off; `workspace.current()`: the workspace's `{ name, folder }`, or null; `projects.list()`: each `#` name, with its open tasks;
-`settings.get("notes_dir")` and `settings.get("todo_note")`), but not open a file: `await open.file(path)` is a
-command's, and opens nothing while a box, the palette or the key reference is up. In a command and in what a `press` runs, `files.write(path, text, { was, in: folder })` writes a file in that folder, whole or not at all: only if its text
+`settings.get("notes_dir")` and `settings.get("todo_note")`), but not open a file: `await open.file(path)` is for a
+command or what a `press` runs, and opens nothing while a box, the palette or the key reference is up. In a command and in what a `press` runs, `files.write(path, text, { was, in: folder })` writes a file in that folder, whole or not at all: only if its text
 still is `was` (null: it is not there yet), it has no unsaved text here, and no link is on the way. A built-in section of the same title gives way to yours. The state's `config_ts.sections` never has a word of it.
 
 ### A status bar item of your own

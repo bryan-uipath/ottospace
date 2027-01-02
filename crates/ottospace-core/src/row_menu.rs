@@ -49,6 +49,11 @@ pub const TITLE_USERS: &str = "a file pane's title menu is the user's alone";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Item {
     Rename,
+    /// On an explorer's folder, or its blank part: a new file's name is typed in it, or a folder's.
+    NewFile,
+    NewFolder,
+    /// An explorer's file or folder to the Trash, at once: the user can put it back.
+    Trash,
     /// A linked worktree's directory, after a question (`Confirm::delete`). Its branch stays.
     DeleteWorktree,
     /// A linked worktree `git worktree lock`ed, or unlocked: a locked one is never deleted.
@@ -169,6 +174,8 @@ pub enum Item {
     RepoConfig,
     /// There, a layer of `config.ts`, by its number (`own_layers`).
     OwnLayer(u16),
+    /// One of `MenuOf::Own`'s, by its place.
+    Own(u8),
     /// One of `MenuOf::CityPins`, by its place in the read.
     CityPin(u16),
     /// A notice said before, by its number (`notice::Log`): ↵ copies its words.
@@ -276,6 +283,9 @@ impl Item {
     pub fn name(self) -> &'static str {
         match self {
             Item::Rename => "rename",
+            Item::NewFile => "new_file",
+            Item::NewFolder => "new_folder",
+            Item::Trash => "trash",
             Item::DeleteWorktree => "delete_worktree",
             Item::RemoveMachine => "remove_machine",
             Item::SetUpAgain => "set_up_again",
@@ -357,6 +367,7 @@ impl Item {
             Item::RepoConfig => "repo_config",
             Item::OwnLayer(_) => "own_layer",
             Item::CityPin(_) => "city_pin",
+            Item::Own(_) => "own",
             Item::Notice(_) => "notice",
             Item::Task(_) => "task",
             Item::AgentColour(_) => "agent_colour",
@@ -391,6 +402,9 @@ impl Item {
     pub fn label(self) -> &'static str {
         match self {
             Item::Rename => "Rename",
+            Item::NewFile => "New file…",
+            Item::NewFolder => "New folder…",
+            Item::Trash => "Move to Trash",
             Item::DeleteWorktree => "Delete worktree…",
             Item::RemoveMachine => "Unpair…",
             Item::SetUpAgain => "Set up again…",
@@ -470,6 +484,7 @@ impl Item {
             Item::RepoConfig => "config.ts failed",
             Item::OwnLayer(_) => "Layer of config.ts",
             Item::CityPin(_) => "Pin",
+            Item::Own(_) => "Action of config.ts",
             Item::Notice(_) => "Notice",
             Item::Task(_) => "Task",
             Item::AgentColour(_) => "Colour",
@@ -584,6 +599,13 @@ pub enum MenuOf {
     },
     /// The status bar's bell: the notices said before (`notice::Log`).
     Notices,
+    /// What the row `key` of a section of `config.ts` offers, or with none the section (its header's +), as it was opened:
+    /// closed once it offers other things.
+    Own {
+        id: u16,
+        key: Option<String>,
+        offers: Vec<crate::model::own_sections::Offer>,
+    },
     /// A space's `· 3 ▾` on the top row: its tasks, to put one in front.
     SpaceTasks(Owner),
     /// The top row's ‹: the spaces back, nearest first.
@@ -696,17 +718,35 @@ impl Model {
                 let new = matches!(of, MenuOf::Row(_)).then_some(Item::NewWorktree);
                 return new.into_iter().chain(picks.into_iter().map(Item::RepoLimit)).collect();
             }
-            // A folder; a file; a link (shown, never read through).
+            // The explorer's own folder; one in it; a file; a link (shown, never read through).
+            MenuOf::Explorer(pane, path) if path.is_empty() => match self.explorer(*pane) {
+                Some(_) => &[Item::NewFile, Item::NewFolder, Item::TerminalHere, Item::Reveal, Item::CopyPath],
+                None => &[],
+            },
             MenuOf::Explorer(pane, path) => {
                 let row = self.explorer(*pane).and_then(|e| e.rows().into_iter().find(|row| row.path == *path));
                 match row {
                     Some(row) if row.link => &[Item::CopyPath],
-                    Some(row) if row.dir => &[Item::TerminalHere, Item::Reveal, Item::CopyPath],
+                    Some(row) if row.dir => &[
+                        Item::NewFile,
+                        Item::NewFolder,
+                        Item::TerminalHere,
+                        Item::Rename,
+                        Item::Reveal,
+                        Item::CopyPath,
+                        Item::Trash,
+                    ],
                     // A changed file (`review`): its diff too.
-                    Some(row) if crate::explorer::diffable(&row) => {
-                        &[Item::Open, Item::OpenDiff, Item::OpenBelow, Item::Reveal, Item::CopyPath]
-                    }
-                    Some(_) => &[Item::Open, Item::OpenBelow, Item::Reveal, Item::CopyPath],
+                    Some(row) if crate::explorer::diffable(&row) => &[
+                        Item::Open,
+                        Item::OpenDiff,
+                        Item::OpenBelow,
+                        Item::Rename,
+                        Item::Reveal,
+                        Item::CopyPath,
+                        Item::Trash,
+                    ],
+                    Some(_) => &[Item::Open, Item::OpenBelow, Item::Rename, Item::Reveal, Item::CopyPath, Item::Trash],
                     None => &[],
                 }
             }
@@ -859,6 +899,7 @@ impl Model {
                 let failed = self.repo_layers_failed(dir).map(|_| Item::RepoConfig);
                 return picks.map(Item::CityLayer).chain(own).chain(failed).collect();
             }
+            MenuOf::Own { offers, .. } => return (0..offers.len() as u8).map(Item::Own).collect(),
             MenuOf::CityPins { pins, .. } => return pins.iter().map(|pin| Item::CityPin(*pin as u16)).collect(),
             MenuOf::Notices => return self.notice_log.listed().map(Item::Notice).collect(),
             MenuOf::DesktopApps => return (0..self.desktop.listed.len() as u16).map(Item::DesktopApp).collect(),
@@ -1103,6 +1144,11 @@ impl Model {
                 let all = || pins.iter().filter_map(|pin| on.pins.get(*pin));
                 pin.map(|pin| crate::ax::truncate(&pin.told(all()), MENU_TITLE)).unwrap_or_default()
             }
+            // The user's words: drawn, never in the state.
+            Item::Own(at) => {
+                let MenuOf::Own { offers, .. } = &menu.row else { return String::new() };
+                offers.get(usize::from(at)).map(|offer| offer.title.clone()).unwrap_or_default()
+            }
             Item::Notice(n) => self.notice_log.get(n).map(|past| past.line(&self.zone)).unwrap_or_default(),
             // Its name and level: `Slack · See`.
             Item::DesktopApp(at) => self
@@ -1267,6 +1313,13 @@ impl Model {
                     && (self.empty_folder(*at).and_then(|dir| self.city_layer_on(dir, *layer)))
                         .is_some_and(|on| on.read == *read)
             }
+            MenuOf::Own { id, key, offers } => {
+                let listed = || match key {
+                    Some(key) => self.own_lines(*id).iter().any(|line| line.key == *key),
+                    None => true,
+                };
+                self.sidebar() == Some(Section::Own(*id)) && self.own_offers(*id, key.as_deref()) == offers && listed()
+            }
             MenuOf::DesktopApps | MenuOf::DesktopApp(_) | MenuOf::Notices => true,
             // A link is not the model's: it may be open over whatever drew it.
             MenuOf::Link(..) => true,
@@ -1326,7 +1379,8 @@ impl Model {
         let selected = match row {
             // On the breadcrumb itself, a click's too: the list says where you are.
             MenuOf::Crumb(pane, at) => self.crumb_on(pane, at).or(keys.then_some(0)),
-            _ => (keys || matches!(row, MenuOf::ReposAdd | MenuOf::ProjectsAdd)).then_some(0),
+            _ => (keys || matches!(row, MenuOf::ReposAdd | MenuOf::ProjectsAdd | MenuOf::Own { key: None, .. }))
+                .then_some(0),
         };
         let items = self.menu_items(&row);
         self.row_menu = (!open && listed).then_some(RowMenu { row, selected, dots, items });
@@ -1509,6 +1563,9 @@ impl Model {
             (MenuOf::CityLayers(at), Item::OwnLayer(layer)) => {
                 let folder = self.empty_folder(*at)?.to_string();
                 return Some(Action::ConfigTs(Step::Layer { folder, layer: *layer }));
+            }
+            (MenuOf::Own { key, .. }, Item::Own(at)) => {
+                return Some(Action::ConfigTs(Step::RowAct { key: key.clone(), at: *at, axis: Axis::Right }));
             }
             (MenuOf::CityLayers(at), Item::RepoConfig) => {
                 let (path, _) = self.repo_layers_failed(self.empty_folder(*at)?)?;
