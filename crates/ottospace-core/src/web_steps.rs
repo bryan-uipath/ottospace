@@ -22,6 +22,9 @@ pub const NESTED_MOST: usize = 4;
 /// The most nodes named when a target is more than one.
 pub const NAMED_MOST: usize = 5;
 
+/// The farthest a drag's drop is from its node, in points, each way.
+const BY_MOST: f64 = 5_000.;
+
 /// The mouse button of a click. Right: the page's own menu, never the browser's.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -96,6 +99,16 @@ pub enum Step {
         #[serde(default)]
         timeout_ms: Option<u64>,
     },
+    /// Its target pressed, carried and let go on `to`'s middle, or `by` points from there (no `to`: from its own).
+    Drag {
+        target: Target,
+        #[serde(default)]
+        to: Option<Target>,
+        #[serde(default)]
+        by: Option<(f64, f64)>,
+        #[serde(default)]
+        timeout_ms: Option<u64>,
+    },
     /// `replace`: what the field holds goes first.
     Type {
         target: Target,
@@ -162,6 +175,7 @@ impl Step {
         match self {
             Step::Click { .. } => "click",
             Step::Hover { .. } => "hover",
+            Step::Drag { .. } => "drag",
             Step::Type { .. } => "type",
             Step::Select { .. } => "select",
             Step::Key { .. } => "key",
@@ -177,6 +191,7 @@ impl Step {
         match self {
             Step::Click { .. } => AppUse::Click,
             Step::Hover { .. } => AppUse::Hover,
+            Step::Drag { .. } => AppUse::Drag,
             Step::Type { .. } => AppUse::Type,
             Step::Select { .. } => AppUse::Select,
             Step::Key { .. } => AppUse::Key,
@@ -191,6 +206,7 @@ impl Step {
         match self {
             Step::Click { target, .. }
             | Step::Hover { target, .. }
+            | Step::Drag { target, .. }
             | Step::Type { target, .. }
             | Step::Select { target, .. }
             | Step::Wait { target, .. } => Some(target),
@@ -204,6 +220,7 @@ impl Step {
         match self {
             Step::Click { timeout_ms, .. }
             | Step::Hover { timeout_ms, .. }
+            | Step::Drag { timeout_ms, .. }
             | Step::Type { timeout_ms, .. }
             | Step::Select { timeout_ms, .. }
             | Step::Wait { timeout_ms, .. }
@@ -216,6 +233,11 @@ impl Step {
         self.target().map_or(Ok(()), |target| target.check(NESTED_MOST))?;
         match self {
             Step::Type { text, .. } => crate::ax_web::typed(text),
+            Step::Drag { to: None, by: None, .. } => Err("a drag needs a to, a by or both".into()),
+            Step::Drag { by: Some((x, y)), .. } if ![x, y].iter().all(|d| d.abs() <= BY_MOST) => {
+                Err(format!("by: at most {BY_MOST} points each way"))
+            }
+            Step::Drag { to: Some(to), .. } => to.check(NESTED_MOST).map_err(|why| format!("to: {why}")),
             Step::Select { option, .. } if option.trim().is_empty() => Err("an empty option".into()),
             Step::Key { key } if crate::ax_web::key(key).is_none() => Err(crate::ax_web::no_key(key)),
             _ => Ok(()),
@@ -287,6 +309,19 @@ impl Target {
         }
         wanted.is_none()
     }
+}
+
+/// Where a drag's pointer goes after its press at `from`, one move each: a few points at first, as a page
+/// takes a press for a drag only past its own threshold, then even steps, the last twice (a page marks where a
+/// drop goes as the pointer rests there).
+pub fn path(from: (f64, f64), to: (f64, f64)) -> Vec<(f64, f64)> {
+    const NEAR: [f64; 3] = [2., 5., 10.];
+    const STEPS: u32 = 12;
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    let far = dx.hypot(dy);
+    let at = |share: f64| (from.0 + dx * share, from.1 + dy * share);
+    let near = NEAR.iter().filter(|near| **near < far / f64::from(STEPS)).map(|near| at(near / far));
+    near.chain((1..STEPS).map(|n| at(f64::from(n) / f64::from(STEPS)))).chain([to, to]).collect()
 }
 
 /// A `<select>`'s option as its page gives it; `off`: one no hand can choose (disabled, hidden).
@@ -401,6 +436,19 @@ mod tests {
     }
 
     #[test]
+    fn a_drag_starts_slowly_and_rests_where_it_ends() {
+        let far = path((10., 10.), (250., 10.));
+        assert_eq!(far[..3], [(12., 10.), (15., 10.), (20., 10.)], "past a page's threshold");
+        assert_eq!(far[3], (30., 10.));
+        assert_eq!(far[far.len() - 2..], [(250., 10.); 2]);
+        assert!(far.windows(2).all(|two| two[0].0 <= two[1].0), "never back: {far:?}");
+        // A short one, back and up; one to where it is stays there.
+        let short = path((10., 10.), (4., 2.));
+        assert!(short.len() == 13 && short.windows(2).all(|two| two[0].1 >= two[1].1), "{short:?}");
+        assert!(path((5., 5.), (5., 5.)).iter().all(|at| *at == (5., 5.)));
+    }
+
+    #[test]
     fn an_option_is_chosen_by_its_label_and_never_guessed() {
         let options = |labels: &[&str]| -> Vec<Choice> {
             let choice =
@@ -473,6 +521,9 @@ mod tests {
             (r#"{"do":"click","target":{}}"#, "needs a role"),
             (r#"{"do":"hover","target":{}}"#, "needs a role"),
             (r#"{"do":"select","target":{"ref":3},"option":" "}"#, "empty option"),
+            (r#"{"do":"drag","target":{"ref":3}}"#, "needs a to"),
+            (r#"{"do":"drag","target":{"ref":3},"to":{}}"#, "to: a target needs"),
+            (r#"{"do":"drag","target":{"ref":3},"to":{"ref":4},"by":[0,5001]}"#, "at most 5000"),
             (r#"{"do":"click","target":{"name":" "}}"#, "empty"),
             (r#"{"do":"click","target":{"ref":3,"name":"Run"}}"#, "by ref"),
             (r#"{"do":"wait","target":{"role":"dialog","exact":true}}"#, "exact"),

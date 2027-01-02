@@ -264,13 +264,16 @@ web_eval {"pane":4,"expression":"await fetch(\"/api/me\").then(r => r.status)"}
   yours, each a tab over the last.
   A page goes only as far as its profile's `reach`: past it the page stays and `captured.stopped`
   says why. Ask the user to open it, or to widen the reach.
-- `web_steps` when you know the next steps: up to 20 in one call (`click`, `hover`, `type`, `select`, `key`,
-  `wait`, `read`, `snapshot`, `requests`), each `target` found by `role` and `name` as its step runs, and waited for. It
+- `web_steps` when you know the next steps: up to 20 in one call (`click`, `hover`, `drag`, `type`, `select`,
+  `key`, `wait`, `read`, `snapshot`, `requests`), each `target` found by `role` and `name` as its step runs, and waited for. It
   stops at the first that fails and says which and why: go on from there, never from the start.
 - A menu under a right-click: `"button":"right"` on `web_click` or a `click` step, then click its `menuitem`,
   or `escape`. A `note` in the result: the page showed no menu of its own (the browser's is never opened).
 - A tooltip, or a button that shows only under the pointer: a `hover` step on its row, then the next step in the
   same list. The user's own pointer over the page ends it: `failed.why` says so, hover again.
+- To move something: a `drag` step, from `target` `to` another target, or `by` `[dx, dy]` points (from `to`'s middle, or
+  from its own with no `to`: a canvas, a slider). Sliders, canvas nodes and sortable lists all take it. The user's
+  press in the page cancels it; a drag that fails is let go where it began.
 - A native `<select>` (a `combobox` with a `MenuListPopup`: no click reaches its options): a `select` step, `option` its label. None or
   several fit: `captured.options` lists them. A page's own combobox: two clicks.
 - `web_wait` instead of sleeping: until a node shows, is `gone`, or the page's requests go `quiet`

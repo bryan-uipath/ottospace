@@ -115,6 +115,8 @@ pub enum AppUse {
     Click,
     /// The pointer moved onto a node and left there (a `hover` step of `web_steps`).
     Hover,
+    /// A node carried elsewhere on its page (a `drag` step of `web_steps`).
+    Drag,
     /// Text typed into a field (`web_type`).
     Type,
     /// An option of a native `<select>` chosen (a `select` step of `web_steps`).
@@ -144,8 +146,8 @@ pub enum AppUse {
 impl AppUse {
     /// Its row shows a picture: a look's, or what it left there.
     pub fn pictured(self) -> bool {
-        use AppUse::{Click, Hover, Key, Look, Press, Read, Select, Set, Type};
-        matches!(self, Look | Read | Press | Set | Click | Hover | Type | Select | Key)
+        use AppUse::{Click, Drag, Hover, Key, Look, Press, Read, Select, Set, Type};
+        matches!(self, Look | Read | Press | Set | Click | Hover | Drag | Type | Select | Key)
     }
 
     pub fn verb(self) -> &'static str {
@@ -154,6 +156,7 @@ impl AppUse {
             AppUse::Look => "looked at",
             AppUse::Click => "clicked in",
             AppUse::Hover => "pointed in",
+            AppUse::Drag => "dragged in",
             AppUse::Type => "typed in",
             AppUse::Select => "chose an option in",
             AppUse::Key => "pressed a key in",

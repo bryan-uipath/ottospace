@@ -36,6 +36,8 @@ pub(crate) enum WebAct {
     Click(u64, Button),
     /// The pointer onto the middle of a node, by its `ref`, and left there.
     Hover(u64),
+    /// A node, by its `ref`, carried to another's middle (none: its own), or this far from it.
+    Drag { node: u64, to: Option<u64>, by: (f64, f64) },
     /// Text typed into a field, by its `ref`. `replace`: in place of what it holds. `shown`: only one
     /// that has the keys already or has nothing drawn over it (a loading page's cover).
     Type { node: u64, text: String, replace: bool, shown: bool },
@@ -57,6 +59,7 @@ impl WebAct {
         match self {
             WebAct::Click(..) => AppUse::Click,
             WebAct::Hover(_) => AppUse::Hover,
+            WebAct::Drag { .. } => AppUse::Drag,
             WebAct::Type { .. } => AppUse::Type,
             WebAct::Select(..) => AppUse::Select,
             WebAct::Key(_) => AppUse::Key,
@@ -82,6 +85,7 @@ impl WebAct {
         match self {
             WebAct::Click(..) => "click",
             WebAct::Hover(_) => "hover",
+            WebAct::Drag { .. } => "drag",
             WebAct::Type { .. } => "type",
             WebAct::Select(..) => "select",
             WebAct::Key(_) => "key",
@@ -144,9 +148,14 @@ impl<T: Into<String>> From<T> for Undone {
 const PAGE_FAILED: &str = "the page did not do";
 /// And what one on a page whose renderer ended says (`Workspace::crashed`).
 const CRASHED: &str = "the page crashed";
+/// The user's hand wins over a task's drag.
+const CARRY_LOST: &str = "the user pressed, scrolled or hit Esc in the page: the drag was cancelled";
 const INSPECTED: &str = "this page's DevTools is open: run it in their Console";
 /// A right-click the page did not take, and how long Chromium's ask for a menu is waited for.
 const NO_MENU: &str = "the page showed no menu of its own; the browser's menu is never opened for an agent";
+/// Between two moves of a drag, and where it ends, for the page to say whether it takes the drop.
+const DRAG_EVERY: std::time::Duration = std::time::Duration::from_millis(16);
+const DRAG_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
 /// A `<select>` already at the option asked for.
 const CHOSEN: &str = "it was chosen already: the page heard nothing";
 /// The most options named when none or several fit, and of each label.
@@ -2153,6 +2162,11 @@ fn quad_box(quad: &[f64]) -> Option<[f64; 4]> {
     (quad.len() == 8).then_some([left, top, right - left, bottom - top])
 }
 
+/// A content quad's middle.
+fn middle(quad: &[f64]) -> (f64, f64) {
+    ((quad[0] + quad[2] + quad[4] + quad[6]) / 4., (quad[1] + quad[3] + quad[5] + quad[7]) / 4.)
+}
+
 /// `node`'s first content quad (`DOM.getContentQuads`): eight numbers, or none when not drawn.
 async fn node_quad(
     this: &gpui::WeakEntity<Workspace>,
@@ -2287,9 +2301,21 @@ async fn reachable(
     if quad.len() != 8 {
         return Err(Undone::early(format!("node {node} is not drawn: nothing to act on")));
     }
-    let x = (quad[0] + quad[2] + quad[4] + quad[6]) / 4.;
-    let y = (quad[1] + quad[3] + quad[5] + quad[7]) / 4.;
-    // What is drawn at its middle must be it (or inside it): a dialog over it gets nothing.
+    let (x, y) = middle(&quad);
+    on_top(this, cx, pane, who, node, (x, y)).await?;
+    Ok((quad, x, y))
+}
+
+/// What is drawn at (x, y), `node`'s middle, must be it (or inside it): a dialog over it gets nothing.
+async fn on_top(
+    this: &gpui::WeakEntity<Workspace>,
+    cx: &mut gpui::AsyncApp,
+    pane: PaneId,
+    who: (TaskId, Option<&Pass>, Level),
+    node: u64,
+    (x, y): (f64, f64),
+) -> Result<(), Undone> {
+    use serde_json::json;
     let object =
         ask(this, cx, pane, who, "DOM.resolveNode", json!({ "backendNodeId": node })).await.map_err(gone(node))?;
     let hit = json!({
@@ -2303,7 +2329,7 @@ async fn reachable(
         let why = format!("something else is drawn over node {node} (a dialog?): nothing done");
         return Err(Undone::early(why));
     }
-    Ok((quad, x, y))
+    Ok(())
 }
 
 /// A task's act on its web page, step by step through DevTools. `sent`: once it reached the page,
@@ -2357,6 +2383,43 @@ async fn web_act(
             let moved = ask(this, cx, pane, who, "Input.dispatchMouseEvent", event).await;
             *sent = mark_sent(&moved, act, Aim::After(node, quad_box(&quad)));
             moved?;
+        }
+        WebAct::Drag { node, to, by } => {
+            // `to` in view first, then `node`, which the press needs: then where `to` is now.
+            if let Some(to) = to {
+                ask(this, cx, pane, who, "DOM.scrollIntoViewIfNeeded", json!({ "backendNodeId": to }))
+                    .await
+                    .map_err(gone(to))?;
+            }
+            let (_, x, y) = reachable(this, cx, pane, who, node).await?;
+            let (to_x, to_y) = match to {
+                Some(to) => {
+                    let quad = node_quad(this, cx, pane, who, to).await.map_err(gone(to))?;
+                    if quad.len() != 8 {
+                        return Err(Undone::early(format!("node {to} is not drawn: nothing to drop on")));
+                    }
+                    middle(&quad)
+                }
+                None => (x, y),
+            };
+            let end = (to_x + by.0, to_y + by.1);
+            let seen = page_box(this, cx, pane)
+                .is_none_or(|[_, _, w, h]| (0. ..w).contains(&end.0) && (0. ..h).contains(&end.1));
+            if !seen {
+                return Err(Undone::early(
+                    "where it ends is out of view while its target is in it: nothing done".into(),
+                ));
+            }
+            if let (Some(to), (0., 0.)) = (to, by) {
+                on_top(this, cx, pane, who, to, end).await?;
+            }
+            let act = stamp(this, cx, may)?;
+            // Its cursor goes to where the drop was.
+            let aim = Aim::After(node, Some([end.0, end.1, 0., 0.]));
+            let carried = carry(this, cx, pane, who, ((x, y), end), may, (act, aim), sent).await;
+            // Whatever happened, nothing stays held.
+            let _ = this.update(cx, |this, _| this.web.carried(pane, carried.is_ok()));
+            carried?;
         }
         WebAct::Type { node, text, replace, shown } => {
             let (_, name, attributes) =
@@ -2495,6 +2558,59 @@ async fn web_act(
         }
     }
     Ok(None)
+}
+
+/// A drag from `from` to `to`, pressed, moved and let go; a page's own (HTML5) too, which DevTools' pointer
+/// carries and drops. An error leaves it held: the caller ends it (`Pages::carried`).
+#[allow(clippy::too_many_arguments)]
+async fn carry(
+    this: &gpui::WeakEntity<Workspace>,
+    cx: &mut gpui::AsyncApp,
+    pane: PaneId,
+    who: (TaskId, Option<&Pass>, Level),
+    (from, to): ((f64, f64), (f64, f64)),
+    may: &dyn Fn(&Workspace) -> Result<(), String>,
+    (act, aim): (Option<u64>, Aim),
+    sent: &mut Option<Sent>,
+) -> Result<(), Undone> {
+    let mouse = |kind: &str, (x, y): (f64, f64), button: &str, buttons: u32| serde_json::json!({ "type": kind, "x": x, "y": y, "button": button, "buttons": buttons, "clickCount": 1 });
+    let free = this.update(cx, |this, _| this.web.carry_from(pane, from)).map_err(|_| "Taloplex is closing")?;
+    free.map_err(|why| Undone::early(why.into()))?;
+    let moved = ask(this, cx, pane, who, "Input.dispatchMouseEvent", mouse("mouseMoved", from, "none", 0)).await;
+    *sent = mark_sent(&moved, act, aim);
+    moved?;
+    // The user's hand may have ended it during that move: pressed after, nothing would let it go.
+    carry_on(this, cx, pane, may)?;
+    ask(this, cx, pane, who, "Input.dispatchMouseEvent", mouse("mousePressed", from, "left", 1)).await?;
+    let path = ottospace_core::web_steps::path(from, to);
+    for (n, at) in path.iter().enumerate() {
+        // Asked at each move: a stop, a lowered grant or the time up ends it here.
+        carry_on(this, cx, pane, may)?;
+        ask(this, cx, pane, who, "Input.dispatchMouseEvent", mouse("mouseMoved", *at, "left", 1)).await?;
+        // At the end the page says whether it takes a drop there.
+        let wait = if n + 2 >= path.len() { DRAG_WAIT } else { DRAG_EVERY };
+        cx.background_executor().timer(wait).await;
+    }
+    carry_on(this, cx, pane, may)?;
+    if this.read_with(cx, |this, _| this.web.carry_refused(pane)).unwrap_or(false) {
+        return Err("the page takes no drop there: the drag was cancelled".into());
+    }
+    ask(this, cx, pane, who, "Input.dispatchMouseEvent", mouse("mouseReleased", to, "left", 0)).await?;
+    Ok(())
+}
+
+/// Whether a drag may go on: what `may` asks, and no hand of the user's in the page.
+fn carry_on(
+    this: &gpui::WeakEntity<Workspace>,
+    cx: &mut gpui::AsyncApp,
+    pane: PaneId,
+    may: &dyn Fn(&Workspace) -> Result<(), String>,
+) -> Result<(), String> {
+    let on = this.read_with(cx, |this, _| match this.web.carry_lost(pane) {
+        true => Err(CARRY_LOST.to_string()),
+        false => may(this),
+    });
+    on.unwrap_or_else(|_| Err("Taloplex is closing".into()))
 }
 
 /// A key, down and up; `sent` once it reached the page, by the act's stamp and aim.

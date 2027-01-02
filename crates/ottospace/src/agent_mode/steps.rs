@@ -8,7 +8,7 @@ use gpui::{AsyncWindowContext, Context, WeakEntity, Window};
 use ottospace_core::agent_mode::{self, AppUse};
 use ottospace_core::ax::{Limits, Node, Truncated, cut};
 use ottospace_core::tasks::{Caller, TaskId};
-use ottospace_core::web_steps::{FAILED_NODES, NAMED_MOST, READ_NODES, Step, TIME_MOST_MS, TIME_MS, find, one};
+use ottospace_core::web_steps::{FAILED_NODES, NAMED_MOST, READ_NODES, Step, TIME_MOST_MS, TIME_MS, Target, find, one};
 use ottospace_core::{Action, Origin, PaneId};
 use serde_json::{Value, json};
 
@@ -275,6 +275,7 @@ impl Run {
             }
             Step::Click { .. }
             | Step::Hover { .. }
+            | Step::Drag { .. }
             | Step::Type { .. }
             | Step::Select { .. }
             | Step::Wait { .. }
@@ -320,7 +321,7 @@ impl Run {
         // A tree cut short may hold the node past its cut: a miss there proves nothing.
         let cut_short = page.truncated.nodes || page.truncated.depth;
         let past = if cut_short { " (the page is larger than a read: its tree was cut)" } else { "" };
-        let the_one = |target| {
+        let the_one = |target: &Target| {
             one(&page.root, target).map_err(|why| {
                 let fits = find(&page.root, target);
                 let matches =
@@ -328,12 +329,16 @@ impl Run {
                 Miss { matches, ..Miss::again(format!("{why}{past}")) }
             })
         };
-        let act = |node: &Node| match step {
+        let act = |node: &Node, onto: Option<&Node>| match step {
             Step::Type { text, replace, .. } => {
                 Some(WebAct::Type { node: node.reference?, text: text.clone(), replace: *replace, shown: true })
             }
             Step::Click { button, .. } => Some(WebAct::Click(node.reference?, *button)),
             Step::Hover { .. } => Some(WebAct::Hover(node.reference?)),
+            Step::Drag { by, .. } => {
+                let to = onto.map_or(Some(None), |onto| onto.reference.map(Some))?;
+                Some(WebAct::Drag { node: node.reference?, to, by: by.unwrap_or_default() })
+            }
             Step::Select { option, .. } => Some(WebAct::Select(node.reference?, option.clone())),
             _ => None,
         };
@@ -360,18 +365,26 @@ impl Run {
             }
             Step::Click { target, .. }
             | Step::Hover { target, .. }
+            | Step::Drag { target, .. }
             | Step::Type { target, .. }
             | Step::Select { target, .. } => {
-                let node = the_one(target)?;
                 // Past the cut there may be another: only a ref is sure to be the one.
-                if cut_short && target.reference.is_none() {
-                    return Err(Miss::again(format!("not known to be the only one{past}: name it by ref")));
-                }
+                let sure = |target: &Target| match cut_short && target.reference.is_none() {
+                    true => Err(Miss::again(format!("not known to be the only one{past}: name it by ref"))),
+                    false => the_one(target),
+                };
+                let node = sure(target)?;
+                let onto = match step {
+                    Step::Drag { to: Some(to), .. } => {
+                        Some(sure(to).map_err(|miss| Miss { why: format!("to: {}", miss.why), ..miss })?)
+                    }
+                    _ => None,
+                };
                 // A disabled one still shows its tooltip.
                 if node.enabled == Some(false) && step.used() != AppUse::Hover {
                     return Err(Miss::again("its target is disabled"));
                 }
-                let act = act(node).ok_or_else(|| Miss::again("its target has no ref"))?;
+                let act = act(node, onto).ok_or_else(|| Miss::again("its target has no ref"))?;
                 let note = self.act(this, cx, step.used(), act, until).await?;
                 let mut said = named(node);
                 if let Some(note) = note {
