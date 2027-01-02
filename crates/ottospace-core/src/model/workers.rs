@@ -1707,7 +1707,7 @@ pub(super) fn not_found(title: &str) -> Option<String> {
 pub(super) mod tests {
     use super::*;
     use crate::features::{Feature, Features};
-    use crate::model::Origin;
+    use crate::model::{Mode, Origin, Section};
     use crate::row_menu::{Item, MenuOf};
     use crate::runner::RunnerId;
     use crate::tasks::MAX_TAG;
@@ -2800,6 +2800,169 @@ pub(super) mod tests {
         }
     }
 
+    /// A pairing whose worker allowed it, and the user in the list of `section`.
+    fn allowed_from(section: Section) -> Model {
+        let mut m = Model::default();
+        let repo = |n| crate::repos::Repo {
+            name: format!("r{n}"),
+            path: format!("/code/r{n}"),
+            branch: None,
+            worktrees: vec![],
+        };
+        m.update(Action::SetRepos { repos: (0..3).map(repo).collect() }.sent_by(Origin::System));
+        m.set_sidebar(Some(section));
+        m.update(Action::MachinesPair);
+        if m.list.is_none() {
+            m.update(Action::FocusList);
+        }
+        for step in [PairStep::Waiting { closes: 120_000 }, PairStep::Compare { peer: peer() }] {
+            m.update(Action::MachinesPairing { pair: step }.sent_by(Origin::System));
+        }
+        m.update(Action::MachinesPairing { pair: PairStep::Allowed }.sent_by(Origin::System));
+        assert_eq!((m.sidebar(), m.mode()), (Some(section), Mode::List));
+        assert!(matches!(m.pairing, Some(Pairing::Compare { allowed: true, .. })));
+        m
+    }
+
+    /// A client puts Machines, which has no rows, in place of the list the user is in, whether that one has rows or
+    /// none: ⌘↵ there pairs nothing, whatever they press first.
+    #[test]
+    fn a_machines_list_a_client_put_under_the_user_pairs_nothing() {
+        let mut pairs = Vec::new();
+        for (from, rows) in [(Section::Repos, true), (Section::Tasks, false)] {
+            for moves in [false, true] {
+                let mut m = allowed_from(from);
+                assert_eq!(!m.list_rows().is_empty(), rows);
+                m.update(Action::ToggleSection { section: Section::Machines }.sent_by(Origin::Socket));
+                assert_eq!((m.sidebar(), m.mode()), (Some(Section::Machines), Mode::List));
+                if moves {
+                    m.update(Action::ListMove { delta: 1 });
+                }
+                pairs.extend(pairs_at(&mut m, 0).then_some((from, moves)));
+            }
+        }
+        assert_eq!(pairs, []);
+    }
+
+    /// ⌘↵ pairs once Pair has been on show a moment from `now`, and not before.
+    fn pairs_at(m: &mut Model, now: u64) -> bool {
+        m.keys_seen(Some(now));
+        let moment = crate::copy_ask::GUARD_MS;
+        assert!(!m.pair_key(now + moment - 1), "before its moment");
+        m.pair_key(now + moment)
+    }
+
+    /// The user's Machines, gone from under them and put back by a client: no more theirs, until they name it again.
+    #[test]
+    fn a_machines_list_a_client_takes_and_puts_back_pairs_nothing() {
+        let toggle = |section| Action::ToggleSection { section };
+        let mut m = allowed_from(Section::Machines);
+        assert!(pairs_at(&mut m, 0));
+        m.update(toggle(Section::Repos).sent_by(Origin::Socket));
+        m.update(toggle(Section::Machines).sent_by(Origin::Socket));
+        assert_eq!((m.sidebar(), m.mode()), (Some(Section::Machines), Mode::List));
+        assert!(!pairs_at(&mut m, 1_000));
+        m.update(toggle(Section::Repos));
+        m.update(toggle(Section::Machines));
+        assert!(pairs_at(&mut m, 2_000), "the user's own");
+    }
+
+    /// A row gone by nobody's step leaves the list the user's once they name a section. One a client opened stays its.
+    #[test]
+    fn machines_the_user_names_after_their_row_slid_pairs() {
+        for by in [Origin::User, Origin::Socket] {
+            let mut m = allowed_from(Section::Repos);
+            m.update(Action::LeaveList);
+            m.update(Action::FocusList.sent_by(by));
+            let row = m.list_row();
+            let left = m.repos.iter().skip(1).cloned().collect();
+            m.update(Action::SetRepos { repos: left }.sent_by(Origin::System));
+            assert!(row.is_some() && m.list_row() != row, "slid");
+            m.update(Action::ToggleSection { section: Section::Machines });
+            assert_eq!((m.sidebar(), m.mode()), (Some(Section::Machines), Mode::List));
+            assert_eq!(pairs_at(&mut m, 0), by == Origin::User, "{by:?}");
+        }
+    }
+
+    /// A client puts Machines in the user's list; the user's own key for it, under the key reference, does nothing.
+    #[test]
+    fn a_machines_key_that_does_nothing_makes_no_clients_list_pair() {
+        let machines = || Action::ToggleSection { section: Section::Machines };
+        let mut m = allowed_from(Section::Repos);
+        m.update(machines().sent_by(Origin::Socket));
+        for action in [Action::ToggleKeys, machines(), Action::ToggleKeys] {
+            m.update(action);
+        }
+        assert_eq!((m.sidebar(), m.mode()), (Some(Section::Machines), Mode::List));
+        assert!(!pairs_at(&mut m, 0));
+    }
+
+    /// The user is on the rail as a client opens the list: that list is the client's, whatever they name in it.
+    #[test]
+    fn a_list_a_client_opens_from_the_users_rail_pairs_nothing() {
+        let mut m = allowed_from(Section::Repos);
+        m.update(Action::LeaveList);
+        m.set_sidebar(None);
+        m.rail_focus = Some(crate::model::zones::RailFocus::Left(Section::Repos));
+        assert_eq!((m.mode(), m.list), (Mode::List, None));
+        m.update(Action::FocusList.sent_by(Origin::Socket));
+        assert!(m.list.is_some());
+        if m.sidebar() != Some(Section::Machines) {
+            m.update(Action::ToggleSection { section: Section::Machines });
+        }
+        assert_eq!((m.sidebar(), m.mode()), (Some(Section::Machines), Mode::List));
+        assert!(!pairs_at(&mut m, 0));
+    }
+
+    /// What the user opens over the digits takes ⌘↵, and their moment starts again as it closes.
+    #[test]
+    fn what_covers_the_digits_keeps_pair_from_the_keys() {
+        let mut m = allowed_from(Section::Machines);
+        assert!(pairs_at(&mut m, 0));
+        for (open, close) in [(Action::FocusEditOpen, Action::FocusEditClose), (Action::ToggleKeys, Action::ToggleKeys)]
+        {
+            m.update(open.clone());
+            assert!((m.focus_edit.is_some() || m.keys) && m.mode() == Mode::List, "{open:?}");
+            assert!(!pairs_at(&mut m, 1_000), "{open:?}");
+            m.update(close);
+            assert!(!m.pair_key(u64::MAX) && pairs_at(&mut m, 9_000), "{open:?}");
+        }
+        // A pane's agent menu (⌘⌃V), and Ask's card with a proposal: theirs are Esc, ↵ and ⌘↵.
+        m.agent.menu = Some(crate::agent_mode::Menu { pane: 1, selected: Some(0) });
+        assert!(m.mode() == Mode::List && !m.pairing_keys() && !pairs_at(&mut m, 1_000), "the agent menu");
+        m.agent.menu = None;
+        let proposal = Some(crate::model::remote_say::Decision::Idea { text: "a city".into() });
+        m.ask_bar = Some(crate::model::ask_bar::AskBar { proposal, ..Default::default() });
+        assert!(m.ask_keys().escape && m.mode() == Mode::List, "{:?}", m.ask_bar);
+        assert!(!m.pairing_keys() && !pairs_at(&mut m, 1_000), "Ask's card");
+        m.ask_bar = None;
+        // The Curtain too.
+        m.update(Action::CurtainDraw { now: 1_000, seed: 7 });
+        assert!(m.curtain.is_some() && !pairs_at(&mut m, 1_000));
+        m.curtain = None;
+        assert!(!m.pair_key(u64::MAX) && pairs_at(&mut m, 9_000));
+    }
+
+    /// The moment before ⌘↵ pairs is one the digits were on show: another list had it until now.
+    #[test]
+    fn the_moment_before_pair_starts_as_machines_comes_on_show() {
+        let mut m = allowed_from(Section::Repos);
+        for at in [9_000, 20_000] {
+            m.keys_seen(Some(at - 5_000));
+            m.update(Action::ToggleSection { section: Section::Machines });
+            assert_eq!((m.sidebar(), m.mode()), (Some(Section::Machines), Mode::List));
+            assert!(pairs_at(&mut m, at));
+            // Machines still beside a pane the user went to: no digits there, until they are back in the list.
+            m.update(Action::LeaveList);
+            m.set_sidebar(Some(Section::Machines));
+            m.keys_seen(Some(at + 1_000));
+            assert_eq!((m.sidebar(), m.list), (Some(Section::Machines), None));
+            m.update(Action::FocusList);
+            assert!(pairs_at(&mut m, at + 5_000));
+            m.update(Action::ToggleSection { section: Section::Repos });
+        }
+    }
+
     /// Code, waiting, the digits, the worker's Allow, the user's Pair, both pins: in that order
     /// only, each control the user's, each step the shell's.
     #[test]
@@ -2808,6 +2971,7 @@ pub(super) mod tests {
         let step = |m: &mut Model, step| m.update(Action::MachinesPairing { pair: step }.sent_by(Origin::System));
         assert!(m.update(Action::MachinesPair.sent_by(Origin::Socket)).is_empty());
         assert_eq!(m.pairing, None, "only the user pairs");
+        m.set_sidebar(Some(Section::Machines));
         m.update(Action::MachinesPair.sent_by(Origin::User));
         step(&mut m, PairStep::Mistyped { why: "a typo".into() });
         assert_eq!(m.pairing, Some(Pairing::Code { error: Some("a typo".into()) }));
@@ -2817,7 +2981,20 @@ pub(super) mod tests {
         step(&mut m, PairStep::Waiting { closes: 120_000 });
         step(&mut m, PairStep::Compare { peer: peer() });
         assert!(m.update(Action::MachinesPairConfirm.sent_by(Origin::User)).is_empty(), "not yet allowed");
+        assert!(!pairs_at(&mut m, 0), "not yet allowed");
         step(&mut m, PairStep::Allowed);
+        // ⌘↵ pairs once it has been on show a moment, in the list the user opened: not in one a client did.
+        assert!(pairs_at(&mut m, 7_000));
+        m.update(Action::FocusList);
+        assert!(!pairs_at(&mut m, 8_000), "the keyboard is in a pane");
+        // The same list, opened by a client, then by the user.
+        for by in [Origin::Socket, Origin::User] {
+            m.set_sidebar(Some(Section::Machines));
+            m.update(Action::FocusList.sent_by(by));
+            assert_eq!((m.sidebar(), m.mode()), (Some(Section::Machines), Mode::List));
+            assert_eq!(pairs_at(&mut m, 9_000), by == Origin::User, "{by:?}");
+            m.update(Action::LeaveList);
+        }
         assert!(m.update(Action::MachinesPairConfirm.sent_by(Origin::Socket)).is_empty());
         let effects = m.update(Action::MachinesPairConfirm.sent_by(Origin::User));
         assert_eq!(effects, [Effect::WorkerPairConfirm]);

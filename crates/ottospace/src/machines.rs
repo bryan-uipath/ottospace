@@ -403,7 +403,7 @@ impl Workspace {
                     Action::MachinesPairCancel,
                     cx,
                 );
-                // No Pair before the worker's Allow: said instead. Then Pair, clicked: no key.
+                // No Pair before the worker's Allow: said instead. Then ⌘↵, as ↵ has just sent the code (`pair_key`).
                 let (status, buttons) = match allowed {
                     false => (format!("Waiting for Allow on {}…", peer.name), Vec::new()),
                     true => (
@@ -411,7 +411,8 @@ impl Workspace {
                         vec![self.pair_action(
                             "machines:pair",
                             ui::Button::Primary("Pair".into()),
-                            &[],
+                            // Shown only in a list where it will act, its half second aside.
+                            if self.model.pair_shows() { &["⌘", "↵"] } else { &[] },
                             Action::MachinesPairConfirm,
                             cx,
                         )],

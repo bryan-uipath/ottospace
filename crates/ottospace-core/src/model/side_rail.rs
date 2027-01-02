@@ -1066,6 +1066,25 @@ mod tests {
         assert!(!at(&mut m, 1919., 5010) && at(&mut m, 1919., 5010 + DWELL_MS));
     }
 
+    /// Out over ottospace's window it may cover Copy: its key waits until it is in again.
+    #[test]
+    fn with_one_display_a_copy_takes_no_key_under_it() {
+        for alone in [true, false] {
+            let (mut m, displays) = one();
+            if !alone {
+                on(&mut m, &displays, "b");
+            }
+            m.update(Action::Split { axis: crate::model::Axis::Right, kind: crate::model::Kind::Terminal });
+            let pane = m.focused.unwrap();
+            m.update(Action::CopyAsked { pane, text: "x".into(), now: 0 }.sent_by(Origin::System));
+            assert!(m.copy_key().is_some());
+            let edge = if alone { 1919. } else { m.side_rail().unwrap().frame.x + 1. };
+            at(&mut m, edge, 0);
+            assert!(at(&mut m, edge, DWELL_MS));
+            assert_eq!(m.copy_key().is_none(), alone);
+        }
+    }
+
     #[test]
     fn with_one_display_an_app_fills_it() {
         let (mut m, _) = one();

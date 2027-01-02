@@ -268,6 +268,7 @@ ottospace ctl '{"cmd":"task_list"}'
 | Clear the terminal and its history | ⌘K |
 | Select | Drag · double-click a word · triple-click a line · ⇧-click extends · Esc clears |
 | Copy / paste | ⌘C / ⌘V: the copied cells pulse and the pane says "Copied 3 lines". A paste goes at once, line breaks too |
+| Let a terminal's program copy | It asks in the pane's header: ⌥⌘C copies, ⌥⇧⌘C always for this pane, in the terminal you are in; or click |
 | Give a file to the program | Drag it from Finder onto the terminal (or the drawer's message box): its path is typed, quoted, no ↵ |
 | Select with the keyboard | ⌘⇧C, then `hjkl` move, `v` select, `y` copy, Esc leave |
 

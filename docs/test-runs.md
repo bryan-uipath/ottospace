@@ -414,7 +414,8 @@ By one gate (`control::test_refusal`).
   test run: a site is the user's data. Controls: `local-allow:<pane>`, `local-block:<pane>`, `local-later:<pane>` (its ×).
 - State field `permission_buttons`: where each button that gives a permission is, by id (those, an app's
   `applet-allow:<pane>`, `applet-block:<pane>`, `applet-later:<pane>`, `talk:chat-allow`, `talk:chat-deny`,
-  `talk:chat-deny-send` and `language:on`): none has a sneak label. Null outside a test run.
+  `talk:chat-deny-send`, `language:on`, `copy:<pane>.<ask>`, `copy-always:<pane>.<ask>` and `machines:pair`): none
+  has a sneak label. Null outside a test run.
 - State field `drawer.page.head.number` (null outside a test run): the number the page's header shows, e.g. `T1`.
 - State field `drawer.page.card_drawn`: whether the page painted the shown conversation's waiting card, so a key
   may answer it. Null outside a test run.

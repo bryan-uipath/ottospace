@@ -1520,6 +1520,28 @@ impl Workspace {
         m.sidebar() == Some(ottospace_core::Section::Machines) && m.list.is_some() && !m.keys
     }
 
+    /// What a key gives is in front of the user (`Model::keys_seen`), while a window of ours has the keyboard. A test's never
+    /// has.
+    pub(crate) fn keys_seen(&mut self, active: bool) {
+        let front = active || std::env::var_os("OTTOSPACE_E2E").is_some();
+        self.model.keys_seen(front.then(crate::loop_ms));
+    }
+
+    /// ⌘↵ over the digits: Pair, once the worker allowed it (`pair_key`). True: taken, as it is while they show
+    /// with nothing over them.
+    pub(crate) fn pair_confirm_key(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        let compares = matches!(self.model.pairing, Some(core_workers::Pairing::Compare { .. }));
+        if !compares || !self.model.pairing_keys() {
+            return false;
+        }
+        let shows = self.controls.shows("machines:pair");
+        if self.input == Origin::User && shows && self.model.pair_key(crate::loop_ms()) {
+            drop(self.dispatch(Action::MachinesPairConfirm, Origin::User, window, cx));
+            cx.notify();
+        }
+        true
+    }
+
     pub(crate) fn pair_code_key(
         &mut self,
         key: &str,
@@ -1528,16 +1550,15 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> bool {
         let typing = matches!(self.model.pairing, Some(core_workers::Pairing::Code { .. }));
-        let sneak = self.model.sneak.is_some();
-        if self.model.pairing.is_none() || self.input != Origin::User || !self.pairing_has_keys() || sneak {
+        if self.input != Origin::User || !self.model.pairing_keys() {
             return false;
         }
         // Pair pressed, both saving the key: esc cancels nothing (it would leave it paired).
         if matches!(self.model.pairing, Some(core_workers::Pairing::Confirmed { .. })) {
             return key == "escape" || key == "enter";
         }
-        // Past the field: esc cancels (Doesn't match), ↵ only pairs again after a failure; Pair is
-        // clicked, never a key's.
+        // Past the field: esc cancels (Doesn't match), ↵ only pairs again after a failure; Pair is ⌘↵
+        // (`pair_confirm_key`), never ↵ alone.
         if !typing {
             let failed = matches!(self.model.pairing, Some(core_workers::Pairing::Failed { .. }));
             match key {
