@@ -2279,7 +2279,14 @@ mod tests {
         read_text(&mut m, pane, FAR, "tide;\n", 2);
         let (_, ask) = named(&mut m, "swell");
         assert!(saved(&renamed(&mut m, ask, both())).is_empty());
-        assert_eq!(said(&m), "Nothing was renamed. A program waits for b.ts: finish there first.");
+        let waits = "Nothing was renamed. A program waits for b.ts: finish there first.";
+        assert_eq!(said(&m), waits);
+        // Its pane not read yet.
+        m.viewers.get_mut(&pane).unwrap().file = None;
+        let (_, ask) = named(&mut m, "swell");
+        let closed = vec![changes(A, &[0, 2], None), changes(FAR, &[0], Some("tide;\n"))];
+        assert!(saved(&renamed(&mut m, ask, closed)).is_empty());
+        assert_eq!(said(&m), waits);
     }
 
     #[test]
