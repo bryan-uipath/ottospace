@@ -273,6 +273,9 @@ pub struct Settings {
     /// Whether the side rail's code view shows the code city (default); `false`, the files and their diffs alone.
     #[serde(default)]
     pub rail_city: Option<bool>,
+    /// Whether the side rail (`side_rail` flag) is there with one display too, at its right edge; default `false`.
+    #[serde(default)]
+    pub rail_one_display: Option<bool>,
     /// Where each app's windows go on the side rail's display (`side_rail` flag), by bundle id, else name:
     /// a layout for each set of windows saved (`window_layout::Layout`). Saved from the panel of the app's icon on
     /// the rail.
@@ -1500,6 +1503,7 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         rail_apps: _,
         rail_tree: _,
         rail_city: _,
+        rail_one_display: _,
         // Told to the core again on each good read.
         window_layouts: _,
         // Told to the core again on each good read.

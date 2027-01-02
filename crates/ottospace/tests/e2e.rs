@@ -1654,6 +1654,19 @@ fn a_terminal_programs_copy_waits_in_its_header_and_only_the_users_click_or_key_
     let lines = |o: &Otto| state(o)["terminals"]["1"]["lines"].clone();
     otto.wait_for("no answer", |o| lines(o).as_array()?.iter().any(|l| l == "read:[]").then_some(()));
     assert_eq!(state(&otto)["state"]["copy_asks"], json!({}));
+    // In a pane too narrow to show Copy, its key copies nothing.
+    otto.user_key("cmd-d");
+    otto.user_key("cmd-d");
+    otto.user_key("cmd-d");
+    let pane = state(&otto)["state"]["focused"].as_u64().unwrap().to_string();
+    otto.call(json!({"cmd": "type", "text": "printf '\\033]52;c;YQpiCg==\\a'\r"}));
+    let asks = |o: &Otto| state(o)["state"]["copy_asks"][&pane].clone();
+    let ask = otto.wait_for("the narrow pane's", |o| Some(asks(o)).filter(Value::is_object));
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    let buttons = otto.drawn()["permission_buttons"].clone();
+    assert!(buttons[format!("copy-always:{pane}.{}", ask["id"])].is_null(), "cut off: {buttons}");
+    otto.user_key("cmd-alt-shift-c");
+    assert!(asks(&otto).is_object());
 }
 
 #[test]
@@ -26407,6 +26420,46 @@ fn the_side_rail_comes_out_at_the_far_edge_and_swaps_displays_with_ottospace() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// `rail_one_display`: with one display the rail is there, at the right edge, with no pin; its first button
+/// brings ottospace forward, its Code button turns the panes over.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_one_display_the_side_rail_is_there_if_the_settings_say_so() {
+    let home = user_folder("side-rail-one", r#"{"repos": [], "rail_one_display": true}"#);
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "side_rail"),
+        ("OTTOSPACE_REDUCE_MOTION", "1"),
+    ];
+    let otto = Otto::launch_with("side-rail-one", &env);
+    let state = || otto.call(json!({"cmd": "state"}));
+    let press = |id: &str| otto.user_click(at(otto.wait_for(id, |o| o.control_opt(id)), 0.5, 0.5));
+    let built_in = json!({"uid": "built-in", "frame": [0, 0, 1600, 1000], "scale": 2});
+    otto.call(json!({"cmd": "displays_set", "displays": [built_in.clone()], "main": "built-in"}));
+    otto.wait_for("the rail", |_| (state()["side_rail"]["alone"] == true).then_some(()));
+    for now in [1000, 1200] {
+        otto.call(json!({"cmd": "side_rail", "at": [1599.0, 500.0], "now": now}));
+    }
+    let rail = &state()["side_rail"];
+    assert_eq!((&rail["side"], &rail["out"]), (&json!("right"), &json!(true)));
+    press("side-rail:home");
+    otto.wait_for("ottospace forward", |_| (state()["counts"]["main_fronts"] == 1).then_some(()));
+    // By its sneak label too, typed by the user: the rail heeds no client.
+    let label = sneak(&otto).1["side-rail:home"].clone();
+    otto.user_key(&letters(&label));
+    otto.wait_for("ottospace forward again", |_| (state()["counts"]["main_fronts"] == 2).then_some(()));
+    assert!(otto.control_opt("side-rail:pin").is_none(), "a pin on a rail alone");
+    press("side-rail:code");
+    otto.wait_for("the code in the panes' place", |_| (state()["code_button"]["here"] == true).then_some(()));
+    assert_eq!(state()["side_rail"]["code"], false);
+    // A second display: the rail goes there, its pin with it.
+    let right = json!({"uid": "right", "frame": [1600, 0, 1920, 1080], "scale": 1});
+    let two = otto.call(json!({"cmd": "displays_set", "displays": [built_in, right], "main": "built-in"}));
+    assert_eq!((&two["side_rail"]["display"], &two["side_rail"]["alone"]), (&json!(1), &json!(false)));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// The function the caret of the rail's diff is in: who calls it and what it uses, as arcs over the city, listed at
 /// a click, each way alone too; the caret out of it, none.
 #[test]
@@ -44991,8 +45044,11 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     }
     otto.user_click(at(rect(&otto.drawn()["row_menu"]["items"][0]["rect"]), 0.5, 0.5));
     otto.call(json!({"cmd": "key", "keys": "cmd-ctrl-e"}));
-    assert_eq!(otto.drawn()["mode"], "inline");
-    assert!(!otto.drawn()["permission_buttons"]["machines:pair"].is_null(), "the digits are up");
+    // Read without `drawn`: its move of the pointer is a client's, refused while a name is typed.
+    otto.wait_for("the digits under the name", |o| {
+        let s = o.call(json!({"cmd": "state"}));
+        (s["mode"] == "mark" && !s["permission_buttons"]["machines:pair"].is_null()).then_some(())
+    });
     otto.user_key("cmd-enter escape");
     assert_eq!((&otto.drawn()["mode"], &otto.drawn()["machines"]["pairing"]), (&json!("list"), &json!("allowed")));
     otto.user_key("cmd-ctrl-e cmd-ctrl-e");
