@@ -4010,7 +4010,13 @@ const MAKERS: &[Make] = &[
             let name = g.name(&["atlas", "Q4 plans", ""]).to_string();
             vec![Tag { name, folder: Some("/s/atlas".into()), ..Tag::default() }]
         };
-        Action::ConfigTs(match g.rng.below(41) {
+        Action::ConfigTs(match g.rng.below(44) {
+            41 | 42 => Step::RepoRead { repo: g.repo_path(), hash: (!g.rng.one_in(4)).then(|| hash(g)) },
+            43 => {
+                let own = OwnLayer { title: "Sentry".into(), heat: g.rng.coin(), ..OwnLayer::default() };
+                let said = if g.rng.coin() { Ok(vec![own]) } else { Err(g.text()) };
+                Step::RepoRan { repo: g.repo_path(), hash: hash(g), said }
+            }
             32 => Step::LayerAct { folder, layer, action: g.rng.below(2) as u8 },
             27 => {
                 let points = ("Tickets".into(), Mark::PointsAt, tags(g));
@@ -11619,16 +11625,25 @@ impl Run {
                     "{origin:?}'s {action:?} lets items run"
                 ),
                 // Of a layer that is on alone, of the text turned on or Taloplex's own; picked by the user alone.
-                Effect::ConfigTsPins { hash, title, folder, action: button, ask: _ } => {
+                Effect::ConfigTsPins { hash, repo, title, folder, action: button, ask: _ } => {
                     let all = m.city_layers_on(folder);
-                    let on = all.iter().any(|(own, _)| own.layer.title == *title && own.built_in == hash.is_none());
+                    let on = all.iter().any(|(own, _)| {
+                        own.layer.title == *title && own.built_in == hash.is_none() && own.repo == repo.as_deref()
+                    });
                     ensure!(on && origin != Origin::Socket, "{origin:?}'s {action:?} reads {title:?}");
-                    ensure!(hash.is_none() || m.config_ts.on == *hash, "{action:?} reads a text not on");
+                    ensure!(
+                        hash.is_none() || repo.is_some() || m.config_ts.on == *hash,
+                        "{action:?} reads a text not on"
+                    );
                     // A button runs by the user's press alone.
                     let pressed =
                         user && matches!(action, Action::ConfigTs(crate::model::config_ts::Step::LayerAct { .. }));
                     ensure!(button.is_none() || pressed, "{origin:?}'s {action:?} pressed one");
                 }
+                Effect::ConfigTsRepo { repo, .. } => ensure!(
+                    origin != Origin::Socket && m.repos.iter().any(|of| of.path == *repo),
+                    "{origin:?}'s {action:?} runs the file of {repo}"
+                ),
                 Effect::ConfigTsFailed { .. } | Effect::ConfigTsKeyTaken { .. } => {
                     ensure!(origin != Origin::Socket && matches!(action, Action::ConfigTs(_)), "{action:?} failed it")
                 }

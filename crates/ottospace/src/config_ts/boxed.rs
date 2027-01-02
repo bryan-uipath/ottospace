@@ -1,5 +1,6 @@
 //! A repository's `config.ts`, run in macOS's sandbox (`docs/ai/permissions.md`, "The box"): it reads the system, bun and its
-//! run's folder, and nothing else; it writes nothing, starts nothing and has no network. What it says comes by its pipe.
+//! run's folder, and nothing else; it writes nothing, starts nothing and has no network. What it says comes by its pipe, which
+//! answers what `Reach` has and refuses the rest.
 
 use ottospace_core::ax::truncate;
 use ottospace_core::spoken::one_line;
@@ -17,18 +18,60 @@ const PROFILE: &str = r#"(version 1)
   (literal "/dev/null") (literal "/dev/random") (literal "/dev/urandom"))
 (allow file-write* (literal "/dev/null"))"#;
 
+/// What a layer's run may ask for, with no yes: what it keeps, in the folder `data`, and its checkout's files.
+pub(super) struct Reach {
+    /// None: a folder that is no repository.
+    pub(super) data: Option<PathBuf>,
+    pub(super) checkout: Checkout,
+}
+
+/// A layer's pins to read: its title, the checkout's folder and name, and its button to press first.
+pub(super) struct Pins<'a> {
+    pub(super) title: &'a str,
+    pub(super) repo: [&'a str; 2],
+    pub(super) action: Option<&'a str>,
+}
+
+/// Runs `text`, then `pins`, or `heat`, of its layer.
+pub(super) fn pins(
+    bun: &Path,
+    text: &str,
+    of: Pins,
+    reach: Reach,
+    stop: &dyn Fn() -> bool,
+) -> Result<Vec<Pin>, String> {
+    match said(bun, text, Some((of, reach)), stop).map_err(|why| plain(&why))? {
+        // A page's address can carry what was read: a click would be the box's one way out.
+        Said::Pins { pins } if pins.iter().any(|pin| pin.url.is_some()) => {
+            Err("a repository's config.ts gives no url for now".into())
+        }
+        Said::Pins { pins } => Ok(pins),
+        _ => Err("it gave no pins".into()),
+    }
+}
+
 /// Runs `text` for what it registers: city layers alone for now. Never without the box: if it cannot start, this fails.
-pub(super) fn run(bun: &Path, text: &str) -> Result<Registered, String> {
-    let mut all = said(bun, text).map_err(|why| plain(&why))?;
+pub(super) fn run(bun: &Path, text: &str, stop: &dyn Fn() -> bool) -> Result<Registered, String> {
+    let Said::Registered(mut all) = said(bun, text, None, stop).map_err(|why| plain(&why))? else {
+        return Err("it gave rows, not what it registers".into());
+    };
+    // Whatever else there is to register, a kind to come too.
+    let layers = Registered { layers: all.layers.clone(), lines: all.lines.clone(), ..Registered::default() };
+    if all != layers || all.layers.iter().any(|own| own.repo.is_some()) {
+        return Err("a repository's config.ts gives city layers of its own alone for now".into());
+    }
     all.layers.truncate(8);
     for own in &mut all.layers {
-        own.title = plain(&own.title);
-        own.actions = own.actions.iter().take(2).map(|name| plain(name)).collect();
+        own.actions.truncate(2);
+        // Refused, not cleaned: a layer is run by its title, and a button by its name.
+        if let Some(odd) = [&own.title].into_iter().chain(&own.actions).find(|name| plain(name) != **name) {
+            return Err(format!("the title “{}” has a mark that is not drawn", plain(odd)));
+        }
     }
     Ok(all)
 }
 
-fn said(bun: &Path, text: &str) -> Result<Registered, String> {
+fn said(bun: &Path, text: &str, call: Option<(Pins, Reach)>, stop: &dyn Fn() -> bool) -> Result<Said, String> {
     let dir = RunDir::new(text).map_err(|err| format!("it could not be written to run: {err}"))?;
     config::write_private(&dir.0, "boxed.ts", HOST.as_bytes())
         .map_err(|err| format!("it could not be written: {err}"))?;
@@ -37,33 +80,72 @@ fn said(bun: &Path, text: &str) -> Result<Registered, String> {
     let mut command = Command::new("/bin/sh");
     command.args(["-c", PIPED, "sh", "/usr/bin/sandbox-exec", "-p", PROFILE, "-D"]);
     command.arg(param("BUN", &bun)).arg("-D").arg(param("RUN", &dir.0)).arg(&bun).args(["--no-install", "boxed.ts"]);
+    let (mut timeout, mut reach) = (TIMEOUT, None);
+    if let Some((of, may)) = call {
+        // No one repository it is for (`forRepo`): it is this one's.
+        command.args([of.title, "pins", of.repo[0], of.repo[1], ""]).args(of.action);
+        timeout = CALL_TIMEOUT * if of.action.is_some() { 2 } else { 1 };
+        reach = Some(may);
+    }
     // Nothing of Taloplex's own environment, which may hold a token.
     command.current_dir(&dir.0).env_clear().env("NO_COLOR", "1");
     command.stdin(Stdio::from(std::os::fd::OwnedFd::from(theirs)));
-    let heard = std::thread::spawn(move || {
-        let mut said = String::new();
-        let whole = ours.take(MAX_ANSWER + 1).read_to_string(&mut said).is_ok() && said.len() as u64 <= MAX_ANSWER;
-        whole.then_some(said)
-    });
+    let heard = std::thread::spawn(move || serve(&ours, reach.as_ref()));
     // In this process's group, where ⌃C reaches it: in the box it has started no other.
-    let ended = child::run_fed(command, None, TIMEOUT, MAX_SAID, &|| false, false)
-        .map_err(|why| why.replacen("sh ", "bun ", 1))?;
+    let ended =
+        child::run_fed(command, None, timeout, MAX_SAID, stop, false).map_err(|why| why.replacen("sh ", "bun ", 1))?;
     let said = heard.join().ok().flatten().ok_or("what it gave is over 16 MB, or no text")?;
-    let Said::Registered(all) = answered(&said, &ended, &dir)? else {
-        return Err("it gave rows, not what it registers".into());
-    };
-    // Whatever else there is to register, a kind to come too.
-    let layers = Registered { layers: all.layers.clone(), lines: all.lines.clone(), ..Registered::default() };
-    if all != layers || all.layers.iter().any(|own| own.repo.is_some()) {
-        return Err("a repository's config.ts gives city layers of its own alone for now".into());
+    answered(&said, &ended, &dir)
+}
+
+/// Answers each line of `pipe` until the one that is what the run gave, `{"said":…}`: that, as JSON, empty if it ended
+/// without. None: a line is over the limit, or no text.
+fn serve(pipe: &UnixStream, reach: Option<&Reach>) -> Option<String> {
+    let mut lines = BufReader::new(pipe);
+    loop {
+        let mut line = String::new();
+        let read = lines.by_ref().take(MAX_ANSWER + 1).read_line(&mut line);
+        // One that was killed, or went: how it ended says why.
+        if !matches!(read, Ok(1..)) {
+            return read.is_ok().then(String::new);
+        }
+        if line.len() as u64 > MAX_ANSWER {
+            return None;
+        }
+        if let Some(said) = line.strip_prefix(r#"{"said":"#).and_then(|said| said.trim_end().strip_suffix('}')) {
+            return Some(said.into());
+        }
+        let Some(reach) = reach else { return Some(String::new()) };
+        if writeln!(&*pipe, "{}", told(allowed(&line, reach))).is_err() {
+            return Some(String::new());
+        }
     }
-    Ok(all)
+}
+
+/// By name, so that a call to come is refused until it is let in here.
+fn allowed(line: &str, reach: &Reach) -> Result<String, Refused> {
+    match ask(line)? {
+        Ask::Store(call) => store(reach.data.as_deref().ok_or(Refused::Unavailable)?, call),
+        Ask::RepoFiles => reach.checkout.files(),
+        Ask::RepoRead(paths) => reach.checkout.read(&paths),
+        _ => Err(Refused::NotApproved),
+    }
 }
 
 fn param(name: &str, path: &Path) -> std::ffi::OsString {
     let mut param = std::ffi::OsString::from(format!("{name}="));
     param.push(path);
     param
+}
+
+/// The own file of the repository at `repo`, if its folder may have one: neither is a link, and it is not the user's
+/// own, as of a home folder that is a repository. Nor a worktree, listed alone: what an agent edits there runs nothing.
+pub(super) fn file(repo: &Path, home: &Path) -> Option<PathBuf> {
+    let (folder, file) = (repo.join(".ottospace"), repo.join(".ottospace").join(FILE));
+    let is = |path: &Path| std::fs::symlink_metadata(path).ok();
+    let worktree = is(&repo.join(".git")).is_some_and(|git| !git.is_dir());
+    let plain = !worktree && is(&folder)?.is_dir() && is(&file)?.is_file() && is_for(&file, Some(home));
+    plain.then_some(file)
 }
 
 /// True for a file in a `.ottospace` folder that is not the user's own (`home`): as given, or where its links lead, so
@@ -120,6 +202,7 @@ cityLayer(tried.join(" ") + " " + Object.keys(process.env).filter((key) => key !
             dir = dir.display(),
             port = server.local_addr().unwrap().port()
         );
+        let run = |bun: &Path, text: &str| run(bun, text, &|| false);
         let all = run(&bun, &text).unwrap();
         assert_eq!(all.layers[0].title, "no no no no no no no went 0");
         assert!(!dir.join("made").exists());
@@ -130,9 +213,77 @@ cityLayer(tried.join(" ") + " " + Object.keys(process.env).filter((key) => key !
         // What it says by the pipe itself, past `taloplex.ts`.
         let layers = r#"[{ title: "A\x1b[2J\u202e", actions: [] }]"#;
         let text = format!(
-            "import {{ writeFileSync }} from \"node:fs\";\nwriteFileSync(3, JSON.stringify({{ commands: [], layers: {layers} }}));\nprocess.exit(0);"
+            "import {{ writeFileSync }} from \"node:fs\";\nwriteFileSync(3, JSON.stringify({{ said: {{ commands: [], layers: {layers} }} }}));\nprocess.exit(0);"
         );
-        assert_eq!(run(&bun, &text).unwrap().layers[0].title, "A [2J");
+        assert_eq!(run(&bun, &text).unwrap_err(), "the title “A [2J” has a mark that is not drawn");
+    }
+
+    /// With the bun of this machine.
+    #[test]
+    fn a_repositorys_layer_reads_its_tracked_files_and_keeps_its_own_and_is_refused_the_rest() {
+        let Ok(bun) = bun() else { return eprintln!("skipped: no bun") };
+        let dir = Scratch::dir(&format!("ottospace-config-ts-box-pins-{}", std::process::id()));
+        let app = dir.join("app");
+        std::fs::create_dir(&app).unwrap();
+        // Over a pipe's buffer, both ways.
+        std::fs::write(app.join("a.rs"), "é".repeat(100_000)).unwrap();
+        for args in [&["init", "-q"][..], &["add", "."]] {
+            assert!(child::git(&app).args(args).status().unwrap().success());
+        }
+        std::fs::write(app.join(".env"), "secret").unwrap();
+        let text = r#"import { cityLayer, shell, store, tasks, windows } from "taloplex";
+const why = (run) => run().then(() => "went", (thrown) => thrown.code);
+cityLayer("Mine", {
+  actions: { Keep: () => store.set("kept", "é".repeat(100_000)) },
+  pins: async (repo) => {
+    const [text, env] = await repo.read(["a.rs", ".env"]);
+    const refused = await Promise.all([why(windows.list), why(tasks.list), why(() => shell.cmd("ls"))]);
+    const title = [await repo.files(), text.length, env, (await store.get("kept"))?.length, ...refused].join(" ");
+    return [{ path: "a.rs", title }];
+  },
+});"#;
+        let read = |action| {
+            let reach = Reach { data: Some(dir.join("data")), checkout: Checkout::at(app.to_str().unwrap()) };
+            let of = Pins { title: "Mine", repo: [app.to_str().unwrap(), "app"], action };
+            pins(&bun, text, of, reach, &|| false).map(|pins| pins[0].title.clone().unwrap())
+        };
+        assert_eq!(read(None).unwrap(), "a.rs 100000   not_approved not_approved not_approved");
+        assert_eq!(read(Some("Keep")).unwrap(), "a.rs 100000  100000 not_approved not_approved not_approved");
+    }
+
+    /// With the bun of this machine.
+    #[test]
+    fn a_repositorys_pin_opens_no_page() {
+        let Ok(bun) = bun() else { return eprintln!("skipped: no bun") };
+        let text = "import { cityLayer } from \"taloplex\";\ncityLayer(\"Mine\", { pins: () => [{ path: \"a\", url: \"https://a.example\" }] });";
+        let reach = Reach { data: None, checkout: Checkout::at("/nowhere") };
+        let of = Pins { title: "Mine", repo: ["/nowhere", "app"], action: None };
+        let said = pins(&bun, text, of, reach, &|| false);
+        assert_eq!(said.unwrap_err(), "a repository's config.ts gives no url for now");
+    }
+
+    #[test]
+    fn a_repositorys_file_is_no_link_and_not_the_users_own() {
+        let dir = Scratch::dir(&format!("ottospace-config-ts-own-{}", std::process::id()));
+        for repo in ["app", "linked", "user"] {
+            std::fs::create_dir_all(dir.join(repo).join(".ottospace")).unwrap();
+        }
+        let home = dir.join("user/.ottospace");
+        for repo in ["app", "user"] {
+            std::fs::write(dir.join(repo).join(".ottospace/config.ts"), "").unwrap();
+        }
+        std::os::unix::fs::symlink(dir.join("app/.ottospace/config.ts"), dir.join("linked/.ottospace/config.ts"))
+            .unwrap();
+        std::fs::create_dir(dir.join("led")).unwrap();
+        std::os::unix::fs::symlink(dir.join("app/.ottospace"), dir.join("led/.ottospace")).unwrap();
+        std::fs::create_dir_all(dir.join("tree/.ottospace")).unwrap();
+        for own in [".git", ".ottospace/config.ts"] {
+            std::fs::write(dir.join("tree").join(own), "gitdir: /x").unwrap();
+        }
+        assert_eq!(file(&dir.join("app"), &home), Some(dir.join("app/.ottospace/config.ts")));
+        for repo in ["linked", "led", "user", "gone", "tree"] {
+            assert_eq!(file(&dir.join(repo), &home), None, "{repo}");
+        }
     }
 
     #[test]

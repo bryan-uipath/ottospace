@@ -10,6 +10,7 @@ import type {
   AppWindow,
   Card,
   Cards,
+  CityRepo,
   Conversation,
   Entry,
   Fact,
@@ -50,7 +51,7 @@ import type {
   Workspaces,
 } from "./api";
 
-export type { Agent, AppWindow, Card, Conversation, Entry, Fact, Failure, Heat, Item, Line, ListedRepo, Machine, Model, Pin, Project, PullRequest, Question, Repo, RepoPrs, Routine, Row, Runner, Skill, Spot, Tag, Task, TextPart };
+export type { Agent, AppWindow, Card, CityRepo, Conversation, Entry, Fact, Failure, Heat, Item, Line, ListedRepo, Machine, Model, Pin, Project, PullRequest, Question, Repo, RepoPrs, Routine, Row, Runner, Skill, Spot, Tag, Task, TextPart };
 
 export type Command = { title: string; run: () => unknown; key?: string };
 
@@ -453,10 +454,10 @@ export type CityLayerOptions = {
    * Buttons on its line in the city, by name, 2 at most: one runs as you press it, and may ask what `pins` may; then the layer
    * is read again. Two minutes at most for both.
    */
-  actions?: Record<string, (repo: Repo) => unknown>;
+  actions?: Record<string, (repo: CityRepo) => unknown>;
 } & (
-  | { /** Its dots. */ pins: (repo: Repo) => Pin[] | Promise<Pin[]>; heat?: never }
-  | { /** Its buildings' colours, from slate to coral, in place of Taloplex's own. */ heat: (repo: Repo) => Heat[] | Promise<Heat[]>; pins?: never }
+  | { /** Its dots. */ pins: (repo: CityRepo) => Pin[] | Promise<Pin[]>; heat?: never }
+  | { /** Its buildings' colours, from slate to coral, in place of Taloplex's own. */ heat: (repo: CityRepo) => Heat[] | Promise<Heat[]>; pins?: never }
 );
 
 export type CityLayer = { title: string; /** The folder of the one repository it is for (`forRepo`). */ repo?: string } & CityLayerOptions;
@@ -540,6 +541,10 @@ let stays = false;
 export const stay = () => void (stays = true);
 const STAYS = "not in a live item: read it by `every`";
 
+/** In the box (`boxed.rs`), where nothing is started: `host.ts` says so. */
+let held = false;
+export const hold = () => void (held = true);
+
 /** The calls that go on now. */
 let running = 0;
 
@@ -565,11 +570,16 @@ export type CmdOptions = {
 
 export const shell = {
   /** Runs a line of `sh`, as you: `(await shell.cmd("date")).out`. Throws a `Failure` if it fails: `failed` or `timeout`. */
-  cmd(line: string, { ok = [0], timeout = 10, cwd = homedir() }: CmdOptions = {}): Promise<Ran> {
+  cmd(line: string, { ok = [0], timeout = 10, cwd }: CmdOptions = {}): Promise<Ran> {
     // Made here, so it holds the line of config.ts that asked.
     const failure: Failure = Object.assign(new Error(), { code: "failed" as const });
     if (stays) {
       failure.message = `shell.cmd: ${STAYS}`;
+      return Promise.reject(failure);
+    }
+    if (held) {
+      failure.code = "not_approved";
+      failure.message = "shell.cmd: a repository's config.ts runs no command for now";
       return Promise.reject(failure);
     }
     // An app started from the Dock has a short PATH.
@@ -586,7 +596,7 @@ export const shell = {
       };
       let child: ChildProcess;
       try {
-        child = execFile("/bin/sh", ["-c", line], { cwd, env, maxBuffer: 10 << 20 }, (error, out, err) => {
+        child = execFile("/bin/sh", ["-c", line], { cwd: cwd ?? homedir(), env, maxBuffer: 10 << 20 }, (error, out, err) => {
           clearTimeout(late);
           const code = error ? error.code : 0;
           if (typeof code !== "number") return fail(`did not run: ${error?.message}`);
@@ -666,6 +676,14 @@ export const store: Store = {
   get: (key) => ask("store.get", () => ({ op: "get", key })),
   set: (key, value) => ask("store.set", () => ({ op: "set", key, value: JSON.stringify(value) ?? "null" })),
 };
+
+/** What a layer is given: `host.ts` asks. */
+export const repoAt = (name: string, folder: string): CityRepo => ({
+  name,
+  folder,
+  files: () => ask("repo.files", () => ({ op: "repo_files" })),
+  read: (paths) => ask("repo.read", () => ({ op: "repo_read", paths })),
+});
 
 export const windows: Windows = { list: () => ask("windows.list", () => ({ op: "windows" })) };
 
