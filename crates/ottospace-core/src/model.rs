@@ -6858,10 +6858,17 @@ pub enum Effect {
     ConfigTsItems {
         ids: Vec<String>,
     },
+    /// Run the own file of the repository at `repo`, in the box, if it still is that of `hash`, for its layers
+    /// (`config_ts::Step::RepoRan`).
+    ConfigTsRepo {
+        repo: String,
+        hash: String,
+    },
     /// Run `pins` of its city layer `title`, its button `action` before if one is named, for the checkout at `folder`
-    /// (`config_ts::Step::LayerPins`). No `hash`: one of `config.builtins.ts`.
+    /// (`config_ts::Step::LayerPins`). No `hash`: one of `config.builtins.ts`. `repo`: of that repository's own file.
     ConfigTsPins {
         hash: Option<String>,
+        repo: Option<String>,
         title: String,
         folder: String,
         ask: u64,

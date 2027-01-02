@@ -124,6 +124,10 @@ pub enum Step {
     LayerRefresh { folder: String, layer: u16 },
     /// The user presses its button `action` (its place), then it is read again.
     LayerAct { folder: String, layer: u16, action: u8 },
+    /// The own file of the repository at `repo`, whose city is on show, is the text of `hash`; none: it has none.
+    RepoRead { repo: String, hash: Option<String> },
+    /// The layers that text registered (`Effect::ConfigTsRepo`), or why it failed.
+    RepoRan { repo: String, hash: String, said: Result<Vec<OwnLayer>, String> },
     /// What the read `ask` of a layer said, `now` (ms).
     LayerPins { ask: u64, now: u64, said: Result<Vec<Pin>, String> },
     /// The user's click on the pin at `pin` of the read `read`: its page (`browser`: there), else its file, in
@@ -149,6 +153,9 @@ pub enum Ask {
     Setting(Setting),
     /// The workspace it was run in: its repository's name and its folder.
     Workspace,
+    /// The files git tracks in the checkout the city is of, and the texts of some, by their paths in it.
+    RepoFiles,
+    RepoRead(Vec<String>),
     /// The tasks, as they are now (`Model::remote_tasks`).
     Tasks,
     /// The listed repositories and their worktrees, the agents at work, the questions that wait (`Model::own_list`).
@@ -197,6 +204,12 @@ pub fn ask(line: &str) -> Result<Ask, Refused> {
             _ => Err(Refused::BadInput),
         },
         Some("workspace") => Ok(Ask::Workspace),
+        Some("repo_files") => Ok(Ask::RepoFiles),
+        Some("repo_read") => {
+            let paths = line["paths"].as_array().ok_or(Refused::BadInput)?;
+            let paths: Option<_> = paths.iter().map(|path| Some(path.as_str()?.to_string())).collect();
+            paths.map(Ask::RepoRead).ok_or(Refused::BadInput)
+        }
         Some("tasks") => Ok(Ask::Tasks),
         Some("repos") => Ok(Ask::Repos),
         Some("agents") => Ok(Ask::Agents),
@@ -303,6 +316,8 @@ impl Model {
             | Step::TagsSaid { .. }
             | Step::ContextSaid { .. }
             | Step::LayerPins { .. }
+            | Step::RepoRead { .. }
+            | Step::RepoRan { .. }
             | Step::Open { .. } => (origin != Origin::System).then_some(SHELLS_ALONE),
         }
     }
@@ -565,6 +580,8 @@ impl Model {
             | Step::LayerRefresh { .. }
             | Step::LayerAct { .. }
             | Step::LayerPins { .. }
+            | Step::RepoRead { .. }
+            | Step::RepoRan { .. }
             | Step::PinOpen { .. } => self.own_layer_step(step, effects),
             Step::TagsKept { .. } | Step::TagsRead { .. } | Step::TagsSaid { .. } => self.tags_step(step, effects),
             Step::ContextSaid { ask, said } => self.context_said(ask, said, effects),
