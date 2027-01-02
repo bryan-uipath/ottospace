@@ -657,7 +657,9 @@ impl Workspace {
             Shows::Said(Ok(text)) => words(text.clone()),
             Shows::Said(Err(why)) => problem_row(Level::Error, why),
             Shows::Naming { wrong, .. } => {
-                let field = div().flex().w(px(LIST)).font_family(crate::terminal::font_family());
+                // A field takes its colour as it is drawn, which the card does outside its pane: black if none is said.
+                let field = div().flex().w(px(LIST)).text_color(rgb(theme::TEXT));
+                let field = field.font_family(crate::terminal::font_family());
                 let wrong = wrong.map(|why| div().text_xs().text_color(rgb(theme::ERROR)).child(why));
                 div().flex().flex_col().gap_1().child(field.child(self.render_field("name", cx))).children(wrong)
             }
