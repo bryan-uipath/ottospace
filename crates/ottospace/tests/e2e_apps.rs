@@ -1816,7 +1816,7 @@ fn hid(x: f64, y: f64, lines: Option<i32>) {
 
 /// The user's wheel at `x, y` over a parked app pane, once what an entry needs holds: ottospace's
 /// window has the keyboard (the front app's may not yet) and the left button is up (else a drag).
-/// Not sent once more wheels than `reached` have come to Taloplex: one sent before was only late.
+/// Not sent once more wheels than `reached` have come to its picture: one sent before was only late.
 fn user_wheel(otto: &Proc, x: f64, y: f64, reached: &Value) {
     let state = || otto.call(json!({"cmd": "state"}));
     let held = || {
@@ -1906,8 +1906,8 @@ fn the_users_wheel_enters_a_parked_app_pane_and_its_first_scroll_reaches_the_app
         let lines: Vec<&str> = trace.lines().filter(|l| l.contains("wheel")).collect();
         format!("{} {}; canary {}; {}", counts(), lines.join(" "), canary_state(), in_front())
     };
-    // Sent again every 3 s while none reached Taloplex: a hosted runner drops one now and then. One that
-    // reached it and entered nothing is a bug: not sent again.
+    // Sent again every 3 s while none reached the pane's picture: on a hosted runner one is lost now and
+    // then. One that reached it and entered nothing is a bug: not sent again.
     let sent = std::cell::Cell::new(Instant::now());
     wait_or("the entry", wheels, || {
         // `state` last: `under` is slow, and the scroll may land meanwhile.
@@ -1918,7 +1918,7 @@ fn the_users_wheel_enters_a_parked_app_pane_and_its_first_scroll_reaches_the_app
             return Some(());
         }
         if late && now["counts"]["wheels"] == reached {
-            report(&format!("wheel: the scroll never reached Taloplex, sending it again; {seen}"));
+            report(&format!("wheel: the scroll never reached the picture, sending it again; {seen}"));
             user_wheel(&otto, x, y, &reached);
             sent.set(Instant::now());
         }
