@@ -44767,6 +44767,12 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     assert!(!sneak(&otto).1.contains_key("machines:pair"));
     // The list is the user's again: this test's look at the controls was a client's sneak mode over it.
     otto.user_key("escape cmd-ctrl-e cmd-ctrl-e");
+    // The palette over the digits takes its own Esc: no "Doesn't match".
+    otto.user_key("cmd-shift-p");
+    assert!(!otto.drawn()["state"]["palette"].is_null());
+    otto.user_key("escape");
+    assert!(otto.drawn()["state"]["palette"].is_null());
+    assert_eq!(otto.drawn()["machines"]["pairing"], "allowed");
     std::thread::sleep(Duration::from_millis(600));
     otto.user_key("enter");
     let _ = otto.raw(r#"{"cmd":"key","keys":"cmd-enter"}"#);

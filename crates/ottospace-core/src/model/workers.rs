@@ -2832,6 +2832,19 @@ pub(super) mod tests {
         }
     }
 
+    /// A client puts Machines in the user's list; the user's own key for it, under the key reference, does nothing.
+    #[test]
+    fn a_machines_key_that_does_nothing_makes_no_clients_list_pair() {
+        let machines = || Action::ToggleSection { section: Section::Machines };
+        let mut m = allowed_from(Section::Repos);
+        m.update(machines().sent_by(Origin::Socket));
+        for action in [Action::ToggleKeys, machines(), Action::ToggleKeys] {
+            m.update(action);
+        }
+        assert_eq!((m.sidebar(), m.mode()), (Some(Section::Machines), Mode::List));
+        assert!(!pairs_at(&mut m, 0));
+    }
+
     /// What the user opens over the digits takes ⌘↵, and their moment starts again as it closes.
     #[test]
     fn what_covers_the_digits_keeps_pair_from_the_keys() {
@@ -2845,6 +2858,11 @@ pub(super) mod tests {
             m.update(close);
             assert!(!m.pair_key(u64::MAX) && pairs_at(&mut m, 9_000), "{open:?}");
         }
+        // The Curtain too.
+        m.update(Action::CurtainDraw { now: 1_000, seed: 7 });
+        assert!(m.curtain.is_some() && !pairs_at(&mut m, 1_000));
+        m.curtain = None;
+        assert!(!m.pair_key(u64::MAX) && pairs_at(&mut m, 9_000));
     }
 
     /// The moment before ⌘↵ pairs is one the digits were on show: another list had it until now.

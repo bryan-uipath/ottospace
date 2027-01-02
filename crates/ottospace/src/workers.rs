@@ -1542,8 +1542,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> bool {
         let typing = matches!(self.model.pairing, Some(core_workers::Pairing::Code { .. }));
-        let sneak = self.model.sneak.is_some();
-        if self.model.pairing.is_none() || self.input != Origin::User || !self.pairing_has_keys() || sneak {
+        // What is over it (the palette, sneak mode) takes its own Esc and ↵.
+        let covered = self.model.ask_covered();
+        if self.model.pairing.is_none() || self.input != Origin::User || !self.pairing_has_keys() || covered {
             return false;
         }
         // Pair pressed, both saving the key: esc cancels nothing (it would leave it paired).

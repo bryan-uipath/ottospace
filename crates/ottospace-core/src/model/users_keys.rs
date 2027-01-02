@@ -73,9 +73,13 @@ impl Model {
                 | Action::SessionOpen { .. }
         );
         let goes_pane = matches!(sent.action, Action::Focus { .. });
-        // A section the user names, in a list no other opened: theirs, whatever slid under the selection before.
+        // A section the user names, new in a list no other opened: theirs, whatever slid under the selection before.
         let names = match sent.action {
-            Action::ToggleSection { section } if theirs && !self.users_keys.others => Some(section),
+            Action::ToggleSection { section }
+                if theirs && !self.users_keys.others && self.sidebar() != Some(section) =>
+            {
+                Some(section)
+            }
             _ => None,
         };
         let (was, focused, mode) = (self.keyed(), self.focused, self.mode());
@@ -145,7 +149,7 @@ impl Model {
     pub fn pair_shows(&self) -> bool {
         let allowed = matches!(self.pairing, Some(crate::workers::Pairing::Compare { allowed: true, .. }));
         let shown = allowed && self.sidebar() == Some(Section::Machines) && self.mode() == Mode::List;
-        shown && !self.ask_covered() && self.list_is_users()
+        shown && self.curtain.is_none() && !self.ask_covered() && self.list_is_users()
     }
 
     /// The shell's word after each step, by a clock that only goes forward: Pair's moment on show starts.
@@ -374,6 +378,27 @@ mod tests {
             m.update(Action::ListChoose { axis: Axis::Right });
             assert_eq!(answers(&m), by == Origin::User, "{by:?}");
         }
+    }
+
+    /// A client puts Tasks in the user's list; the user's own key for Tasks, under the key reference, does nothing: not
+    /// theirs by that.
+    #[test]
+    fn a_section_key_that_does_nothing_makes_no_clients_list_the_users() {
+        let tasks = || Action::ToggleSection { section: Section::Tasks };
+        let at = {
+            let (m, of) = listed(Section::Tasks);
+            m.list_rows().iter().position(|row| *row == ListRow::Task(of.task().unwrap())).unwrap()
+        };
+        let (mut m, _) = listed(Section::Machines);
+        m.update(Action::FocusList);
+        m.update(tasks().sent_by(Origin::Socket));
+        m.list = Some(at);
+        for action in [Action::ToggleKeys, tasks(), Action::ToggleKeys] {
+            m.update(action);
+        }
+        assert_eq!((m.sidebar(), m.mode(), m.list), (Some(Section::Tasks), Mode::List, Some(at)));
+        m.update(Action::ListChoose { axis: Axis::Right });
+        assert!(!answers(&m));
     }
 
     /// The selected row goes, and the request's slides under the selection: by a client, or by nobody.
