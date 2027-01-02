@@ -19924,6 +19924,124 @@ fn a_tasks_web_steps_right_click_opens_the_pages_own_menu_in_chromium() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Task 2 on show, so task 1's `page` is in a tab no one sees.
+fn leave_page(otto: &Otto, page: u64) {
+    otto.call(json!({"cmd": "task_new", "line": "second >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(2);
+    otto.wait_for("the page off show", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        (!state["bounds"].as_object()?.contains_key(&page.to_string())).then_some(())
+    });
+}
+
+/// One `web_steps` hovers a row and clicks the button that shows only under the pointer, the page on show
+/// or behind; the user's own pointer over the page ends a hover, and the step that fails for it says so.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_web_steps_hover_shows_what_is_under_the_pointer_in_chromium() {
+    let (otto, page, pass, root) = tasks_page(
+        "web-hover",
+        "<style>button.act{display:none} li:hover button.act{display:inline}</style>\
+         <ul><li aria-label='Made-up first'>First <button class=act>Archive first</button></li>\
+         <li aria-label='Made-up second'>Second <button class=act>Archive second</button></li></ul>\
+         <button id=off disabled>Made-up disabled</button><p id=log>log:</p><script>\
+         const log = t => document.getElementById('log').textContent += ' ' + t;\
+         for (const b of document.querySelectorAll('.act')) b.onclick = e => log((e.isTrusted ? '' : 'synthetic ') + b.textContent);\
+         </script>",
+    );
+    let run =
+        |steps: Value| otto.raw(&json!({"cmd": "web_steps", "pane": page, "pass": pass, "steps": steps}).to_string());
+    let hover = |name: &str| json!({"do": "hover", "target": {"role": "listitem", "name": name}, "timeout_ms": 20000});
+    let archive = |name: &str| json!({"do": "click", "target": {"role": "button", "name": name}, "timeout_ms": 1500});
+    let log = json!({"do": "read", "target": {"name": "log:"}});
+    let alone = run(
+        json!([{"do": "wait", "target": {"role": "listitem", "name": "second"}, "timeout_ms": 20000}, archive("Archive second")]),
+    );
+    assert_eq!(alone["failed"]["step"], 2, "hidden until the pointer is there: {alone}");
+    assert!(!alone["failed"]["why"].as_str().unwrap().contains("hover"), "{alone}");
+    let ran = run(json!([
+        hover("second"), archive("Archive second"), {"do": "hover", "target": {"role": "button", "name": "disabled"}}, log,
+    ]));
+    assert_eq!((&ran["ok"], &ran["failed"]), (&json!(true), &Value::Null), "{ran}");
+    assert!(ran["captured"]["steps"][3]["tree"].to_string().contains("log: Archive second"), "{ran}");
+    // The user's pointer, while the list waits: theirs wins, and what the hover showed is gone.
+    let p = at(otto.bounds(&[page])[0], 0.5, 0.8);
+    let lost = std::thread::scope(|scope| {
+        let list = scope.spawn(|| {
+            let wait = json!({"do": "wait", "target": {"name": "made-up never"}, "timeout_ms": 3000});
+            run(json!([hover("first"), wait]))
+        });
+        for n in 0..20 {
+            std::thread::sleep(Duration::from_millis(100));
+            otto.call(json!({"cmd": "mouse", "action": "move", "x": p[0] + n as f64, "y": p[1], "as": "user"}));
+        }
+        list.join().unwrap()
+    });
+    assert!(lost["failed"]["why"].as_str().is_some_and(|why| why.contains("the user's pointer moved")), "{lost}");
+    leave_page(&otto, page);
+    let ran = run(json!([hover("first"), archive("Archive first"), log]));
+    assert_eq!((&ran["ok"], &ran["failed"]), (&json!(true), &Value::Null), "behind: {ran}");
+    assert!(ran["captured"]["steps"][2]["tree"].to_string().contains("log: Archive second Archive first"), "{ran}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// One `web_steps` chooses an option of a native `<select>` by its label, on show or behind, and the page
+/// reacts; none or several that fit name the options; a late option is waited for.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_web_steps_select_chooses_an_option_by_its_label_in_chromium() {
+    let (otto, page, pass, root) = tasks_page(
+        "web-select",
+        "<h1>Made-up form</h1><select aria-label='Made-up city'><option disabled selected hidden>Pick one</option><option value=1>Lisbon</option>\
+         <option value=2>Porto</option><option value=3>Porto Santo</option><option disabled>Faro</option></select>\
+         <select aria-label='Made-up late'><option>None yet</option></select>\
+         <select aria-label='Made-up shifty'><option>Alpha</option><option>Beta</option></select>\
+         <select aria-label='Made-up empty'></select>\
+         <button aria-label='Made-up button'>Lisbon</button><p id=log>log:</p><script>\
+         const log = t => document.getElementById('log').textContent += ' ' + t;\
+         const [city, late, shifty] = document.querySelectorAll('select');\
+         for (const kind of ['input', 'change']) document.body.addEventListener(kind, e => log(kind + '=' + e.target.value));\
+         late.onfocus = () => log('focus');\
+         shifty.onfocus = () => { if (shifty.length === 2) shifty.add(new Option('First'), 0); };\
+         city.addEventListener('change', () => setTimeout(() => late.add(new Option('Arrived', 'late')), 600));</script>",
+    );
+    let run =
+        |steps: Value| otto.raw(&json!({"cmd": "web_steps", "pane": page, "pass": pass, "steps": steps}).to_string());
+    let choose = |name: &str, option: &str, ms: u64| json!({"do": "select", "target": {"name": name}, "option": option, "timeout_ms": ms});
+    let log = json!({"do": "read", "target": {"name": "log:"}});
+    let ran = run(json!([
+        choose("city", "porto", 20000),
+        choose("late", "Arrived", 5000),
+        choose("city", "Porto", 5000),
+        log,
+    ]));
+    assert_eq!((&ran["ok"], &ran["failed"]), (&json!(true), &Value::Null), "{ran}");
+    let steps = &ran["captured"]["steps"];
+    assert!(steps[3]["tree"].to_string().contains("log: input=2 change=2 focus input=late change=late"), "{ran}");
+    assert!(!steps[3]["tree"].to_string().contains("change=late input"), "the same again is no change: {ran}");
+    assert!(steps[2]["note"].as_str().is_some_and(|note| note.contains("already")), "{ran}");
+    for (option, why) in [("Madrid", "no option fits"), ("port", "2 options fit"), ("Faro", "disabled")] {
+        let failed = run(json!([choose("city", option, 600)]));
+        assert!(failed["failed"]["why"].as_str().is_some_and(|said| said.contains(why)), "{option}: {failed}");
+        assert_eq!(failed["captured"]["options"], json!(["Lisbon", "Porto", "Porto Santo"]), "{failed}");
+    }
+    let empty = run(json!([choose("empty", "Porto", 600)]));
+    assert_eq!(empty["captured"]["options"], json!([]), "{empty}");
+    // Given the keys, its options move: never the one now at the old place.
+    let ran = run(json!([choose("shifty", "Beta", 5000), log]));
+    assert!(ran["captured"]["steps"][1]["tree"].to_string().contains("input=Beta change=Beta"), "{ran}");
+    let other = run(json!([choose("Made-up button", "Lisbon", 600)]));
+    assert!(other["failed"]["why"].as_str().is_some_and(|why| why.contains("no native <select>")), "{other}");
+    leave_page(&otto, page);
+    let ran = run(json!([choose("city", "Lisbon", 5000), log]));
+    assert_eq!((&ran["ok"], &ran["failed"]), (&json!(true), &Value::Null), "behind: {ran}");
+    assert!(ran["captured"]["steps"][1]["tree"].to_string().contains("input=1 change=1"), "{ran}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A task's right-click on a page with no menu of its own opens none, and its result says so
 /// (`web_steps`, `web_click`); the user's own right-click there still asks for the browser's.
 #[test]
@@ -43340,6 +43458,76 @@ fn config_ts_gives_a_city_heat_in_place_of_its_ground() {
     heated();
     pick("Layer of config.ts");
     cool();
+}
+
+/// A repository's own `.ottospace/config.ts`, with the user's off: its layer is in its city's menu, read in the sandbox by the
+/// app's own bun, from what git tracks; a save that fails keeps it and says so in the menu, and the next is read again.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn config_ts_of_a_repository_gives_its_city_a_layer() {
+    let root = support::temp(&format!("ottospace-e2e-config-ts-repo-{}", std::process::id()));
+    let app = root.join("repos/app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::create_dir(app.join(".ottospace")).unwrap();
+    for name in ["a", "b", "c"] {
+        std::fs::write(app.join(format!("src/{name}.rs")), "fn made_up() {}\n".repeat(40)).unwrap();
+    }
+    let write = |text: &str| std::fs::write(app.join(".ottospace/config.ts"), text).unwrap();
+    let layer = |ends: &str| {
+        write(&format!(
+            "import {{ cityLayer }} from \"taloplex\";\ncityLayer(\"Secret layer\", {{ pins: async ({{ files, read }}) => {{\n\
+             const paths = (await files()).filter((path) => path.endsWith(\"{ends}\"));\n\
+             return (await read(paths)).map((text, n) => ({{ path: paths[n], title: `Secret ${{text.length}}` }})); }} }});\n"
+        ))
+    };
+    layer("a.rs");
+    git(&app, &["init", "-q", "-b", "main"]);
+    git(&app, &["add", "."]);
+    let app = app.canonicalize().unwrap();
+    let home = user_folder("config-ts-repo", &json!({"repos": [app], "restore_layout": false}).to_string());
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "config_ts"),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+    ];
+    let otto = Otto::launch_with("config-ts-repo", &env);
+    let state = || {
+        let state = otto.drawn();
+        assert!(!state.to_string().contains("Secret"), "the user's words");
+        state
+    };
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    otto.call(json!({"cmd": "close"}));
+    otto.wait_for("its layer, off", |_| {
+        let state = state();
+        (state["config_ts"]["layers"].as_array()?.len() == 1 && state["city"]["layers"] == json!([])).then_some(())
+    });
+    let pick = |label: &str| {
+        otto.user_click(at(otto.control("city:layers:tab"), 0.5, 0.5));
+        let items = otto.wait_for("the menu", |_| state()["row_menu"]["items"].as_array().cloned());
+        let row = items.iter().position(|item| item["label"] == label).expect(label);
+        otto.user_click(at(otto.control(&format!("row-menu:{row}")), 0.5, 0.5));
+    };
+    pick("Layer of config.ts");
+    let on = |what: &str, pins: usize, failed: bool| {
+        otto.wait_for(what, |_| {
+            let on = state()["city"]["layers"][0].clone();
+            (on["pins"] == pins && on["failed"] == failed && on["reading"] == false).then_some(())
+        })
+    };
+    on("its pin", 1, false);
+    write("no()");
+    on("the pin kept, as the save failed", 1, true);
+    layer(".rs");
+    on("each file's pin", 3, false);
+    write("no()");
+    on("it fails again", 3, true);
+    pick("config.ts failed");
+    otto.wait_for("the file, opened", |_| {
+        let shown =
+            |pane: &Value| pane["kind"]["path"].as_str().is_some_and(|path| path.ends_with(".ottospace/config.ts"));
+        state()["state"]["panes"].as_array()?.iter().any(shown).then_some(())
+    });
 }
 
 /// The Apps section (`apps` flag): a made-up app opens in its pane by the user's click alone, keeps
