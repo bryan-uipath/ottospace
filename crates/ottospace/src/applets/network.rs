@@ -158,7 +158,8 @@ fn lays(laid: &Rc<RefCell<Laid>>, at: Option<usize>) -> impl IntoElement + use<>
     let laid = laid.clone();
     let note = move |bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, _: &mut gpui::App| {
         let mask = window.content_mask().bounds;
-        let slack = px(0.5);
+        // One pixel of the display: layout rounds to it, a whole point where the scale is 1.
+        let slack = px(1.0 / window.scale_factor());
         let across = bounds.left() >= mask.left() - slack && bounds.right() <= mask.right() + slack;
         let whole = across && bounds.top() >= mask.top() - slack && bounds.bottom() <= mask.bottom() + slack;
         let mut laid = laid.borrow_mut();
