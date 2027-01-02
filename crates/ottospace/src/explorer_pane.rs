@@ -13,7 +13,7 @@ use gpui::{
     AnyElement, Context, ElementId, MouseButton, MouseDownEvent, UniformListScrollHandle, Window, div, prelude::*, px,
     uniform_list,
 };
-use ottospace_core::explorer::{Entry, Listing, MAX_ENTRIES, Mark, listable};
+use ottospace_core::explorer::{Change, Entry, Listing, MAX_ENTRIES, Mark, listable, split, within};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::{Action, Origin, PaneId, theme};
 
@@ -29,11 +29,13 @@ const ROW: f32 = 22.;
 enum Job {
     List { pane: PaneId, root: String, dir: String, roots: Vec<String>, notes: Option<PathBuf> },
     Marks { pane: PaneId, root: String, roots: Vec<String> },
+    Change { pane: PaneId, root: String, change: Change, roots: Vec<String>, notes: Option<PathBuf> },
 }
 
 enum Read {
     Listed { pane: PaneId, dir: String, entries: Option<Vec<Entry>>, cut: bool },
     Marks { pane: PaneId, marks: Vec<(String, Mark)>, lines: Vec<(String, u32, u32)> },
+    Changed { pane: PaneId, dirs: Vec<String>, made: Option<String>, open: bool, why: Option<String> },
 }
 
 /// What git ignores in a checkout, as it says it (`dir/` for a whole folder). `None`: not read
@@ -59,6 +61,20 @@ impl Reader {
                         ignored.insert(root.clone(), git_ignored(&root, &roots));
                         let (marks, lines) = marks(&root, &roots);
                         Read::Marks { pane, marks, lines }
+                    }
+                    Job::Change { pane, root, change, roots, notes } => {
+                        let top = listed_top(&root, &roots).or_else(|| notes_top(&root, notes.as_deref()));
+                        let dir = match &change {
+                            Change::Make { dir, .. } | Change::Bring { dir, .. } => dir.clone(),
+                            Change::Rename { path, .. } | Change::Trash { path } => split(path).0.to_string(),
+                        };
+                        let open = matches!(change, Change::Make { folder: false, .. });
+                        let done = top.ok_or_else(|| NOT_THERE.to_string()).and_then(|top| change_files(&top, &change));
+                        let (made, why) = match done {
+                            Ok(made) => (made, None),
+                            Err(why) => (None, Some(why)),
+                        };
+                        Read::Changed { pane, dirs: vec![dir], open: open && made.is_some(), made, why }
                     }
                     Job::List { pane, root, dir, roots, notes } => {
                         let kept = ignored.entry(root.clone()).or_insert_with(|| git_ignored(&root, &roots));
@@ -162,6 +178,95 @@ impl Folder {
         unsafe { libc::closedir(stream) };
         Some((names, cut))
     }
+}
+
+const NOT_THERE: &str = "Its folder is not there";
+const TAKEN: &str = "There is something of that name";
+
+/// Does `change` under the resolved folder `top`; what is there now, by its path from it. Nothing is ever
+/// written over, and the folder it is in is opened as a listing's: through no link.
+fn change_files(top: &Path, change: &Change) -> Result<Option<String>, String> {
+    use std::os::fd::AsRawFd;
+    let folder = |dir: &str| Folder::open(top, dir).ok_or_else(|| NOT_THERE.to_string());
+    let c = |name: &str| std::ffi::CString::new(name).map_err(|_| NOT_THERE.to_string());
+    let said = |ok: bool| match ok {
+        true => Ok(()),
+        false => Err(match std::io::Error::last_os_error() {
+            why if why.kind() == std::io::ErrorKind::AlreadyExists => TAKEN.to_string(),
+            why => format!("It could not be done: {why}"),
+        }),
+    };
+    match change {
+        Change::Make { dir, name, folder: true } => {
+            let at = folder(dir)?;
+            // SAFETY: an open folder; one name, NUL-ended.
+            said(unsafe { libc::mkdirat(at.0.as_raw_fd(), c(name)?.as_ptr(), 0o755) } == 0)?;
+            Ok(Some(within(dir, name)))
+        }
+        Change::Make { dir, name, folder: false } => {
+            let at = folder(dir)?;
+            let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+            // SAFETY: as above; the descriptor is closed at once.
+            let fd = unsafe { libc::openat(at.0.as_raw_fd(), c(name)?.as_ptr(), flags, 0o644) };
+            said(fd >= 0)?;
+            unsafe { libc::close(fd) };
+            Ok(Some(within(dir, name)))
+        }
+        Change::Rename { path, name } => {
+            let (dir, was) = split(path);
+            let at = folder(dir)?;
+            // `readme` to `README` is one file to the disk: not taken.
+            let flags = if was.to_lowercase() == name.to_lowercase() { 0 } else { libc::RENAME_EXCL };
+            let (fd, from, to) = (at.0.as_raw_fd(), c(was)?, c(name)?);
+            // SAFETY: as above, two names in the one folder.
+            said(unsafe { libc::renameatx_np(fd, from.as_ptr(), fd, to.as_ptr(), flags) } == 0)?;
+            Ok(Some(within(dir, name)))
+        }
+        Change::Trash { path } => {
+            folder(split(path).0)?;
+            crate::projects::trash(&top.join(path)).map_err(|_| "Couldn't move it to the Trash".to_string())?;
+            Ok(None)
+        }
+        Change::Bring { dir, from } => {
+            folder(dir)?;
+            let into = top.join(dir);
+            let mut first = None;
+            for from in from.iter().map(Path::new) {
+                let name = from.file_name().and_then(|name| name.to_str()).filter(|name| listable(name));
+                let name = name.ok_or("One of them has a name that cannot be used here")?;
+                if from.canonicalize().is_ok_and(|from| into.starts_with(from)) {
+                    return Err("A folder cannot go into itself".into());
+                }
+                let name = free_name(name, |name| into.join(name).symlink_metadata().is_ok());
+                use std::os::unix::ffi::OsStrExt;
+                let path = |path: &Path| {
+                    std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|_| NOT_THERE.to_string())
+                };
+                let flags = libc::COPYFILE_METADATA
+                    | libc::COPYFILE_DATA
+                    | libc::COPYFILE_RECURSIVE
+                    | libc::COPYFILE_EXCL
+                    | libc::COPYFILE_NOFOLLOW_SRC;
+                // SAFETY: two NUL-ended paths, no state.
+                let done = unsafe {
+                    libc::copyfile(path(from)?.as_ptr(), path(&into.join(&name))?.as_ptr(), std::ptr::null_mut(), flags)
+                };
+                said(done == 0)?;
+                first.get_or_insert(within(dir, &name));
+            }
+            Ok(first)
+        }
+    }
+}
+
+/// `name`, or as Finder numbers one `taken`: `shot 2.png`.
+fn free_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
+    let (stem, kind) = name.rsplit_once('.').filter(|(stem, _)| !stem.is_empty()).unwrap_or((name, ""));
+    let numbered = (2..).map(|n: u32| match kind {
+        "" => format!("{stem} {n}"),
+        kind => format!("{stem} {n}.{kind}"),
+    });
+    std::iter::once(name.to_string()).chain(numbered).find(|name| !taken(name)).unwrap_or_default()
 }
 
 /// Folder `dir` of the resolved checkout `top`, at most `MAX_ENTRIES` names (`true`: there were
@@ -279,6 +384,46 @@ impl Workspace {
         let _ = self.explorer_reader.jobs.send(job);
     }
 
+    /// `ExplorerChange`: a file of explorer `pane` made, renamed, trashed or brought in.
+    pub(crate) fn change_explorer(&self, pane: PaneId, root: &str, change: &Change) {
+        let (roots, notes) = (self.model.checkout_roots(), crate::config::notes_dir().map(|(dir, _)| dir));
+        let job = Job::Change { pane, root: root.into(), change: change.clone(), roots, notes };
+        let _ = self.explorer_reader.jobs.send(job);
+    }
+
+    /// Files dropped from Finder on folder `dir` of explorer `pane`.
+    fn explorer_dropped(
+        &mut self,
+        pane: PaneId,
+        dir: &str,
+        dropped: &gpui::ExternalPaths,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let from = crate::dropped_names(dropped.paths()).0;
+        self.dispatch(Action::ExplorerDrop { pane, dir: dir.into(), from }, self.input, window, cx);
+        cx.notify();
+    }
+
+    /// The row a file's name is typed in: a new one's, or `was` there.
+    fn explorer_field(&self, folder: bool, depth: usize, cx: &mut Context<Self>) -> AnyElement {
+        let typed = self.model.field_of("file").map(|field| field.text().to_string()).unwrap_or_default();
+        div()
+            .h(px(ROW))
+            .w_full()
+            .pl(px(crate::ui::indent(depth)))
+            .pr_2()
+            .flex()
+            .items_center()
+            .gap_1()
+            .bg(rgb(theme::SELECTED))
+            .text_color(rgb(theme::TEXT))
+            .child(div().flex_none().w(px(12.)))
+            .child(icon_svg(icon(&typed, folder, false, false)))
+            .child(self.render_field_of("file", if folder { "Folder name" } else { "File name" }, cx))
+            .into_any_element()
+    }
+
     /// `ExplorerMarks`: git's list and marks of explorer `pane`'s checkout.
     pub(crate) fn read_explorer_marks(&self, pane: PaneId, root: &str) {
         let roots = self.model.checkout_roots();
@@ -292,6 +437,9 @@ impl Workspace {
             let action = match read {
                 Read::Listed { pane, dir, entries, cut } => Action::ExplorerListed { pane, dir, entries, cut },
                 Read::Marks { pane, marks, lines } => Action::ExplorerMarks { pane, marks, lines },
+                Read::Changed { pane, dirs, made, open, why } => {
+                    Action::ExplorerChanged { pane, dirs, made, open, why }
+                }
             };
             self.dispatch(action, Origin::System, window, cx);
             cx.notify();
@@ -319,12 +467,21 @@ impl Workspace {
         let Some(explorer) = self.model.explorer(id) else { return div().into_any_element() };
         let rows = std::rc::Rc::new(explorer.rows());
         let selected = explorer.selected_at(&rows);
+        // A new file's name is typed in a row of its own, at the top of its folder; another name in its file's.
+        let naming = self.model.explorer_naming(id).cloned();
+        let new = naming.as_ref().filter(|of| of.was.is_none()).map(|of| {
+            let under = rows.iter().position(|row| row.path == of.dir && !of.dir.is_empty());
+            (under.map_or(0, |at| at + 1), under.map_or(0, |at| rows[at].depth + 1), of.folder)
+        });
+        let renamed = naming.and_then(|of| Some((within(&of.dir, &of.was?), of.folder)));
         let shows_ignored = explorer.show_ignored;
         let said = match explorer.listings.get("") {
             Some(Listing::Reading) => Some("Reading…"),
             Some(Listing::Unread) | None => Some("This folder could not be read"),
             Some(Listing::Unlisted) => Some("Not a checkout Repos lists, nor in your notes folder"),
-            Some(Listing::Read { entries, .. }) if entries.is_empty() => Some("Empty folder"),
+            Some(Listing::Read { entries, .. }) if entries.is_empty() && new.is_none() => {
+                Some("Empty folder: drop files here, or add one with +")
+            }
             Some(Listing::Read { .. }) => None,
         };
         let cut = matches!(explorer.listings.get(""), Some(Listing::Read { cut: true, .. }));
@@ -333,6 +490,9 @@ impl Workspace {
         if let Some(at) = selected
             && self.explorer_shown.borrow_mut().insert(id, at) != Some(at)
         {
+            handle.scroll_to_item(at, gpui::ScrollStrategy::Top);
+        }
+        if let Some((at, ..)) = new {
             handle.scroll_to_item(at, gpui::ScrollStrategy::Top);
         }
         let name = root.trim_end_matches('/').rsplit('/').next().unwrap_or(root).to_string();
@@ -354,6 +514,14 @@ impl Workspace {
             } else {
                 name
             }))
+            .child(self.icon_word(
+                format!("explorer-add:{id}"),
+                ("icons/plus.svg", "New file or folder"),
+                move |this, window, cx| {
+                    this.open_row_menu(MenuOf::Explorer(id, String::new()), false, window, cx);
+                },
+                cx,
+            ))
             // Git, which ignores, is read in a checkout alone.
             .children(self.model.repo_listed(root).then(|| {
                 div()
@@ -372,11 +540,23 @@ impl Workspace {
         let focused = self.model.focused == Some(id);
         let list = uniform_list(
             ElementId::Name(format!("explorer:{id}").into()),
-            rows.len(),
+            rows.len() + usize::from(new.is_some()),
             cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
                 range
-                    .map(|at| {
+                    .map(|line| {
+                        let at = match new {
+                            Some((place, depth, folder)) if line == place => {
+                                return this.explorer_field(folder, depth, cx);
+                            }
+                            Some((place, ..)) if line > place => line - 1,
+                            _ => line,
+                        };
                         let row = &rows[at];
+                        if let Some((_, folder)) = renamed.as_ref().filter(|(path, _)| *path == row.path) {
+                            return this.explorer_field(*folder, row.depth, cx);
+                        }
+                        // A file's drop is its folder's.
+                        let into = if row.dir { row.path.clone() } else { split(&row.path).0.to_string() };
                         let on = selected == Some(at);
                         let path = row.path.clone();
                         let chevron = row.dir.then(|| {
@@ -446,6 +626,10 @@ impl Workspace {
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.dispatch(Action::ExplorerClick { pane: id, row: at }, this.input, window, cx);
                             }))
+                            .drag_over::<gpui::ExternalPaths>(|style, _, _, _| style.bg(rgb(theme::SELECTED)))
+                            .on_drop(cx.listener(move |this, dropped: &gpui::ExternalPaths, window, cx| {
+                                this.explorer_dropped(id, &into, dropped, window, cx)
+                            }))
                             .on_mouse_down(
                                 MouseButton::Right,
                                 cx.listener(move |this, e: &MouseDownEvent, window, cx| {
@@ -473,6 +657,25 @@ impl Workspace {
                 .into_any_element(),
             None => list.into_any_element(),
         };
+        // Past the rows: the root's own drop and menu.
+        let body = div()
+            .id(ElementId::Name(format!("explorer-body:{id}").into()))
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .drag_over::<gpui::ExternalPaths>(|style, _, _, _| style.bg(rgb(theme::RAISED)))
+            .on_drop(cx.listener(move |this, dropped: &gpui::ExternalPaths, window, cx| {
+                this.explorer_dropped(id, "", dropped, window, cx)
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.open_row_menu_at(MenuOf::Explorer(id, String::new()), e.position, window, cx);
+                }),
+            )
+            .child(body);
         div()
             .absolute()
             .size_full()
@@ -595,6 +798,47 @@ mod tests {
         assert!(top(notes.clone(), Some(&notes)) && top(notes.join("projects/atlas"), Some(&notes)));
         assert!(!top(notes.join("out"), Some(&notes)) && !top(outside, Some(&notes)));
         assert!(!top(notes.join("projects"), None));
+    }
+
+    #[test]
+    fn files_are_made_renamed_brought_and_trashed_and_none_is_written_over() {
+        let dir = Dir(std::env::temp_dir().join(format!("ottospace-explorer-change-{}", std::process::id())));
+        std::fs::create_dir_all(dir.0.join("app/src")).expect("folders");
+        std::fs::create_dir_all(dir.0.join("finder/mocks/deep")).expect("folders");
+        let top = dir.0.join("app").canonicalize().expect("the root");
+        std::fs::write(dir.0.join("finder/shot.png"), "new").expect("a file");
+        std::fs::write(dir.0.join("finder/mocks/deep/a.png"), "a").expect("a file");
+        std::os::unix::fs::symlink(dir.0.join("finder"), top.join("out")).expect("a link");
+        let make = |dir: &str, name: &str, folder| {
+            change_files(&top, &Change::Make { dir: dir.into(), name: name.into(), folder })
+        };
+        let rename =
+            |path: &str, name: &str| change_files(&top, &Change::Rename { path: path.into(), name: name.into() });
+        let bring = |into: &str, from: &[&Path]| {
+            let from = from.iter().map(|path| path.to_str().expect("a path").to_string()).collect();
+            change_files(&top, &Change::Bring { dir: into.into(), from })
+        };
+        assert_eq!(make("src", "shot.png", false), Ok(Some("src/shot.png".into())));
+        assert_eq!(make("", "mocks", true), Ok(Some("mocks".into())));
+        for (at, name, folder) in [("src", "shot.png", false), ("", "mocks", true)] {
+            assert_eq!(make(at, name, folder), Err(TAKEN.into()));
+        }
+        // Brought in beside one of its name, and a folder with all it holds.
+        let (shot, mocks) = (dir.0.join("finder/shot.png"), dir.0.join("finder/mocks"));
+        assert_eq!(bring("src", &[&shot, &mocks]), Ok(Some("src/shot 2.png".into())));
+        let read = |path: &str| std::fs::read_to_string(top.join(path)).ok();
+        assert_eq!(read("src/shot.png").as_deref(), Some(""), "the one there is as it was");
+        assert_eq!((read("src/shot 2.png"), read("src/mocks/deep/a.png")), (Some("new".into()), Some("a".into())));
+        assert!(shot.exists(), "a copy");
+        assert!(bring("src/mocks", &[&top.join("src")]).is_err(), "into itself");
+        assert_eq!(rename("src/shot.png", "shot 2.png"), Err(TAKEN.into()));
+        assert_eq!(rename("src/shot.png", "SHOT.png"), Ok(Some("src/SHOT.png".into())), "the case alone");
+        assert_eq!(rename("src", "lib"), Ok(Some("lib".into())));
+        // Through a link, or out: nothing.
+        for at in ["out", "..", "lib/../.."] {
+            assert!(make(at, "x", false).is_err() && bring(at, &[&shot]).is_err(), "{at}");
+        }
+        assert!(rename("out/shot.png", "x").is_err() && !dir.0.join("finder/x").exists());
     }
 
     #[test]

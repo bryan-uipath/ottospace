@@ -2352,6 +2352,67 @@ fn the_file_explorer_lists_a_checkout_opens_its_files_and_never_follows_a_link()
     assert_eq!(copied["copied"], app.join("src").to_string_lossy().as_ref());
 }
 
+/// In the explorer: `A` and `a` make a folder and a file in it, `r` renames it, dropped files are copied
+/// in beside one of the same name, and Move to Trash takes one away.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_explorer_makes_renames_takes_in_and_trashes_files() {
+    let root = support::temp(&format!("ottospace-e2e-explorer-files-{}", std::process::id()));
+    let app = root.join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    std::fs::write(app.join("shot.png"), "old").unwrap();
+    std::fs::write(root.join("shot.png"), "new").unwrap();
+    let app = app.canonicalize().unwrap();
+    let settings = json!({"repos": [&app], "restore_layout": false}).to_string();
+    let home = user_folder("explorer-files", &settings);
+    let otto = Otto::launch_with(
+        "explorer-files",
+        &[("OTTOSPACE_HOME", home.to_str().unwrap()), ("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")],
+    );
+    let app_path = app.to_string_lossy().into_owned();
+    otto.wait_for("the checkout listed", |o| {
+        (o.call(json!({"cmd": "state"}))["state"]["repos"][0]["path"] == app_path.as_str()).then_some(())
+    });
+    otto.call(json!({"cmd": "open_repo", "path": app_path}));
+    let opened = otto.user_key("cmd-o");
+    let panes = opened["state"]["panes"].as_array().unwrap();
+    let id = panes.iter().find(|p| p["kind"]["type"] == "explorer").expect("an explorer")["id"].as_u64().unwrap();
+    let listed = |rows: &[&str]| {
+        otto.wait_for(&format!("{rows:?} listed"), |o| {
+            let s = o.call(json!({"cmd": "state"}));
+            (s["explorers"][id.to_string()]["paths"] == json!(rows)).then_some(())
+        })
+    };
+    listed(&["shot.png"]);
+    otto.user_key("shift-a");
+    otto.user_key("m o c k s enter");
+    listed(&["mocks", "shot.png"]);
+    assert!(app.join("mocks").is_dir());
+    // It is selected: the file goes in it, and opens beside. The keyboard is given back for the next key.
+    otto.user_key("a");
+    otto.user_key("a . m d enter");
+    listed(&["mocks", "mocks/a.md", "shot.png"]);
+    otto.call(json!({"cmd": "focus", "pane": id}));
+    otto.user_key("r");
+    otto.user_key("cmd-a b . m d enter");
+    listed(&["mocks", "mocks/b.md", "shot.png"]);
+    assert!(app.join("mocks/b.md").is_file() && !app.join("mocks/a.md").exists());
+    otto.call(json!({"cmd": "compose_drop", "paths": [root.join("shot.png")], "pane": id}));
+    listed(&["mocks", "mocks/b.md", "shot 2.png", "shot.png"]);
+    let read = |name: &str| std::fs::read_to_string(app.join(name)).unwrap();
+    assert_eq!((read("shot.png"), read("shot 2.png")), ("old".into(), "new".into()));
+    let row = at(otto.control(&format!("explorer-row:{id}:3")), 0.5, 0.5);
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": row[0], "y": row[1], "as": "user"}));
+    }
+    let menu = otto.drawn()["row_menu"].clone();
+    let trash = menu["items"].as_array().unwrap().iter().position(|i| i["item"] == "trash").expect("Move to Trash");
+    otto.user_click(at(rect(&menu["items"][trash]["rect"]), 0.5, 0.5));
+    listed(&["mocks", "mocks/b.md", "shot 2.png"]);
+    assert!(!app.join("shot.png").exists());
+}
+
 /// ⌘O in the new-task box placed at an empty tab's foot is the tab's File explorer
 /// row: the explorer fills the tab, the box gives way.
 #[test]
