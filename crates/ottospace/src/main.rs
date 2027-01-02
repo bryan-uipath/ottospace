@@ -155,6 +155,7 @@ mod listen;
 mod listen_file;
 mod listen_live;
 mod listen_meter;
+mod live;
 mod local_access;
 mod look;
 mod machines;
@@ -2343,6 +2344,7 @@ impl Workspace {
                         this.tick_own_section(window, cx);
                         this.tick_status_items(window, cx);
                         this.tick_tags(window, cx);
+                        this.tick_live_items(window);
                         this.tick_workers(window, cx);
                         this.tick_history(window, cx);
                         this.tick_changes(window, cx);
@@ -2975,6 +2977,7 @@ impl Workspace {
         self.listen_quit();
         self.curtain_quit();
         remote::quit();
+        self.config_ts_pressed();
         self.config_ts.quit();
         // Its agents end with it: none is left on a session, to hold it from the next run.
         self.drawer.agents.values().for_each(|agent| agent.terminal.signal(libc::SIGHUP));
@@ -3073,6 +3076,7 @@ impl Workspace {
             ottospace_core::model::finish::USERS_ALONE,
             ottospace_core::model::finish::NEW_TASK_USERS,
             ottospace_core::model::worktrees::NEW_TASK_USERS,
+            ottospace_core::model::worktrees::GROUP_USERS,
             ottospace_core::tasks::CLEAR_USERS,
         ];
         if let Some(why) =
@@ -3445,7 +3449,9 @@ impl Workspace {
                 | Effect::ConfigTsRun { .. }
                 | Effect::ConfigTsCall { .. }
                 | Effect::ConfigTsRows { .. }
+                | Effect::ConfigTsPress { .. }
                 | Effect::ConfigTsItem { .. }
+                | Effect::ConfigTsAgain { .. }
                 | Effect::ConfigTsItems { .. }
                 | Effect::ConfigTsTagsRead { .. }
                 | Effect::ConfigTsContext { .. }
@@ -3512,6 +3518,13 @@ impl Workspace {
                     Ok(()) => self.read_settings_now(true, window, cx),
                     Err(why) => self.broke(format!("{}{why}", Self::NOT_WRITTEN)),
                 },
+                Effect::SaveHereLimit { most, was } => {
+                    if let Err(why) = config::save_here_limit(*most) {
+                        self.broke(format!("{}{why}", Self::NOT_WRITTEN));
+                        let limits = ottospace_core::model::room::Limits { working: *was, ..self.model.limits };
+                        self.model.update(Action::MaxRunning { limits }.sent_by(Origin::System));
+                    }
+                }
                 Effect::SaveWorkersInterfaces { interfaces } => {
                     if let Err(why) = config::save_workers_interfaces(interfaces) {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
@@ -9166,6 +9179,13 @@ impl Workspace {
     ) {
         self.read_for_box(cx);
         self.dispatch(Action::MachineNewTask { worker }, self.input, window, cx);
+    }
+
+    /// The + on a group's name in Tasks: the box with it picked (`Action::GroupNewTask`), as ⌘N reads the repositories first.
+    pub(crate) fn group_new_task(&mut self, group: Option<String>, window: &Window, cx: &mut Context<Self>) {
+        self.read_for_box(cx);
+        let view = self.model.tasks_shown();
+        self.dispatch(Action::GroupNewTask { view, group }, self.input, window, cx);
     }
 
     /// "Done · <task>"'s New task here: as ⌘N, but the user's alone (the core refuses a client's).

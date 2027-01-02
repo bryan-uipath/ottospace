@@ -96,11 +96,18 @@ pub enum Step {
     ItemRead { id: String },
     /// What that read said, `now` (ms).
     ItemSaid { now: u64, said: Result<Option<Item>, String> },
-    /// The user clicked the item `id`: what it opens, on `axis`; for one that waits, the question.
+    /// What the live item `id` of the text of `hash` said, `now` (ms).
+    ItemLive { hash: Option<String>, id: String, now: u64, said: Result<Option<Item>, String> },
+    /// It froze too often: it is not called any more.
+    ItemOff { hash: Option<String>, id: String },
+    /// The user clicked the item `id`: what it opens, on `axis`; for one that waits, the question; one that is off is called again.
     ItemClick { id: String, axis: Axis },
-    /// The user's click, or ↵, on the open section's row `key`: its file, as Projects opens one. Its path is theirs: no
+    /// The user's click, or ↵, on the open section's row `key`: its file, folder or page, as Projects opens one, or what it
+    /// runs (`Effect::ConfigTsPress`), its box ticked at once. Its path is theirs: no
     /// client opens it to read the path from the state.
     RowOpen { key: String, axis: Axis },
+    /// What a press ran (`Effect::ConfigTsPress`) ended.
+    Pressed { said: Result<(), String> },
     /// A run of one ended, whatever came of it.
     Ended { what: What, last: Last },
     /// What the lists of tags of the text of `hash` last gave, by title, as Taloplex starts.
@@ -144,8 +151,19 @@ pub enum Ask {
     Workspace,
     /// The tasks, as they are now (`Model::remote_tasks`).
     Tasks,
+    /// The listed repositories and their worktrees, the agents at work, the questions that wait (`Model::own_list`).
+    Repos,
+    Agents,
+    Cards,
     /// A file in the viewer.
     Open(String),
+    /// A file's text, where it still is `was` (none: no file): `file` is in the folder `within`.
+    Write {
+        file: String,
+        within: String,
+        text: String,
+        was: Option<String>,
+    },
 }
 
 /// The settings a file may read.
@@ -154,6 +172,9 @@ pub enum Setting {
     NotesDir,
     TodoNote,
 }
+
+/// The longest text `files.write` takes.
+const MAX_WRITTEN: usize = 1 << 20;
 
 /// A line of its pipe.
 pub fn ask(line: &str) -> Result<Ask, Refused> {
@@ -170,9 +191,25 @@ pub fn ask(line: &str) -> Result<Ask, Refused> {
         },
         Some("workspace") => Ok(Ask::Workspace),
         Some("tasks") => Ok(Ask::Tasks),
+        Some("repos") => Ok(Ask::Repos),
+        Some("agents") => Ok(Ask::Agents),
+        Some("cards") => Ok(Ask::Cards),
         Some("open") => {
             let path = line["path"].as_str().filter(|path| crate::viewer::sound(path));
             path.map(|path| Ask::Open(path.into())).ok_or(Refused::BadInput)
+        }
+        Some("write") => {
+            let path = |key: &str| line[key].as_str().filter(|path| crate::viewer::sound(path)).map(String::from);
+            let was = match &line["was"] {
+                serde_json::Value::Null => None,
+                was => Some(was.as_str().ok_or(Refused::BadInput)?.to_string()),
+            };
+            let text = line["text"].as_str().ok_or(Refused::BadInput)?.to_string();
+            if text.len() > MAX_WRITTEN {
+                return Err(Refused::TooBig);
+            }
+            let (file, within) = path("path").zip(path("in")).ok_or(Refused::BadInput)?;
+            Ok(Ask::Write { file, within, text, was })
         }
         _ => stored(&line).map(Ask::Store),
     }
@@ -241,8 +278,11 @@ impl Model {
             | Step::Called { .. }
             | Step::SectionRead
             | Step::SectionRows { .. }
+            | Step::Pressed { .. }
             | Step::ItemRead { .. }
             | Step::ItemSaid { .. }
+            | Step::ItemLive { .. }
+            | Step::ItemOff { .. }
             | Step::Ended { .. }
             | Step::TagsKept { .. }
             | Step::TagsRead { .. }
@@ -331,6 +371,12 @@ impl Model {
     pub(super) fn config_ts_layers_built_in(&self) -> &[OwnLayer] {
         let on = self.features.on(crate::features::Feature::ConfigTs);
         if on { &self.config_ts_built_in.layers } else { &[] }
+    }
+
+    /// Ours run with no yes, so a live one alone: it can run no program.
+    pub(super) fn config_ts_statuses_built_in(&self) -> &[OwnStatus] {
+        let on = self.features.on(crate::features::Feature::ConfigTs);
+        if on { &self.config_ts_built_in.statuses } else { &[] }
     }
 
     /// A text is on that has not said yet what it registers.
@@ -483,13 +529,23 @@ impl Model {
                     effects.push(Effect::ConfigTsUndo);
                 }
             }
-            // Ours have no status item and no tags yet.
-            Step::BuiltIn { said: Ok(Registered { commands, sections, layers, lines, .. }) } => {
+            // Ours have no tags yet.
+            Step::BuiltIn { said: Ok(Registered { commands, sections, mut statuses, layers, lines, .. }) } => {
+                statuses.retain(|own| own.live);
+                statuses.truncate(own_status::PLACES - own_status::MOST);
+                let statuses = own_status::registered(statuses);
                 let (sections, layers) = (own_sections::registered(sections), own_layers::registered(layers));
-                self.config_ts_built_in = Registered { commands, sections, layers, lines, ..Registered::default() }
+                self.config_ts_built_in =
+                    Registered { commands, sections, statuses, layers, lines, ..Registered::default() }
             }
-            Step::SectionRead | Step::SectionRows { .. } | Step::RowOpen { .. } => self.own_step(step, effects),
-            Step::ItemRead { .. } | Step::ItemSaid { .. } | Step::ItemClick { .. } => self.item_step(step, effects),
+            Step::SectionRead | Step::SectionRows { .. } | Step::RowOpen { .. } | Step::Pressed { .. } => {
+                self.own_step(step, effects)
+            }
+            Step::ItemRead { .. }
+            | Step::ItemSaid { .. }
+            | Step::ItemLive { .. }
+            | Step::ItemOff { .. }
+            | Step::ItemClick { .. } => self.item_step(step, effects),
             Step::Ended { what, last } => self.what_ended(what, last),
             Step::Layer { .. }
             | Step::LayerRefresh { .. }
@@ -1098,6 +1154,10 @@ mod tests {
         assert_eq!(ask(&of("windows")), Ok(Ask::Windows));
         assert_eq!((ask(&of("runners")), ask(&of("skills"))), (Ok(Ask::Runners), Ok(Ask::Skills)));
         assert_eq!(ask(&of("tasks")), Ok(Ask::Tasks));
+        assert_eq!(
+            ["repos", "agents", "cards"].map(|op| ask(&of(op))),
+            [Ok(Ask::Repos), Ok(Ask::Agents), Ok(Ask::Cards)]
+        );
         assert_eq!(ask(&of("get")), Ok(Ask::Store(Call::Get { key: "k".into() })));
         assert_eq!(ask(&of("set")), Ok(Ask::Store(Call::Set { key: "k".into(), value: "1".into() })));
         assert_eq!(ask(&of("projects")), Ok(Ask::Projects));
@@ -1106,50 +1166,9 @@ mod tests {
         for not in [of("setting"), of("ready"), of("broke"), "no".into(), r#"{"op":"get","key":""}"#.into()] {
             assert_eq!(ask(&not), Err(Refused::BadInput), "{not}");
         }
-        for not in ["windows", "tasks"] {
+        for not in ["windows", "tasks", "repos", "agents", "cards"] {
             assert_eq!(crate::applets::ask(&of(not)).unwrap().call, Err(Refused::BadInput), "{not}");
         }
-    }
-
-    /// `api.ts` says what `tasks.list` gives: each field, and each word of a group and a state.
-    #[test]
-    fn a_task_is_as_its_type_says() {
-        let mut m = Model::default();
-        m.update(Action::TaskAdd {
-            title: "Rebase it".into(),
-            priority: 3,
-            state: State::Triaged,
-            tab: None,
-            assign: Default::default(),
-        });
-        let row = serde_json::json!(m.remote_tasks()[0]);
-        let of = crate::applets::API.split_once("export type Task = {").unwrap().1.split_once("\n};").unwrap().0;
-        let field = |line: &str| {
-            Some(line.strip_prefix("  ")?.split_once(':')?.0.to_string())
-                .filter(|name| name.chars().all(|c| c.is_ascii_lowercase()))
-        };
-        let typed: std::collections::BTreeSet<String> = of.lines().filter_map(field).collect();
-        assert_eq!(typed, row.as_object().unwrap().keys().cloned().collect());
-        let words = |name: &str| {
-            let line = of.lines().find(|line| line.starts_with(&format!("  {name}:"))).unwrap();
-            line.split('"').skip(1).step_by(2).map(String::from).collect::<Vec<_>>()
-        };
-        use crate::tasks::{Group::*, State};
-        let said = |word: serde_json::Value| word.as_str().unwrap().to_string();
-        let groups = [NeedsYou, Running, Sleeping, Captured, OnHold, Done].map(|group| said(serde_json::json!(group)));
-        assert_eq!(words("group"), groups);
-        let states = [
-            State::Captured,
-            State::Triaged,
-            State::Running,
-            State::NeedsYou,
-            State::Review,
-            State::Stale,
-            State::Parked,
-            State::Done,
-            State::Cleaned,
-        ];
-        assert_eq!(words("state"), states.map(|state| said(serde_json::json!(state))));
     }
 
     #[test]

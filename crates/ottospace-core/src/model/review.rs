@@ -260,10 +260,14 @@ impl Model {
     /// After every step: each open brief shows its pull request's words as they are now; its
     /// checkout has none open: it says so.
     pub(super) fn settle_briefs(&mut self) {
-        let brief = |(id, view): (&PaneId, &crate::viewer::Viewer)| {
+        let brief = |(id_of, view): (&PaneId, &crate::viewer::Viewer)| {
             let base = view.base.as_ref().filter(|base| base.is_brief())?;
+            // A commit's message is as it was made.
+            if let Some(id) = &base.head {
+                return Some((*id_of, Some(id.clone()), self.brief_words(base).is_some()));
+            }
             let record = self.review_brief(&base.root).map(|read| read.record.clone());
-            Some((*id, record, self.review_pr(&base.root).is_some()))
+            Some((*id_of, record, self.review_pr(&base.root).is_some()))
         };
         for (id, record, open) in self.viewers.iter().filter_map(brief).collect::<Vec<_>>() {
             let Some(view) = self.viewers.get_mut(&id) else { continue };

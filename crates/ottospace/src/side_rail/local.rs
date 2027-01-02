@@ -52,7 +52,7 @@ fn changed(top: &Path, committed: bool) -> Option<(Vec<File>, bool)> {
     diff.env("GIT_NO_LAZY_FETCH", "1").args(["-c", "diff.autoRefreshIndex=false"]);
     diff.args(["diff", "--no-color", "--no-ext-diff", "--no-textconv"]);
     diff.args(["--ignore-submodules=dirty", "-M", "--raw", "--no-abbrev", "--numstat", "-z"]);
-    diff.args([if committed { "HEAD" } else { crate::viewer::EMPTY_TREE }, "--"]);
+    diff.args([if committed { "HEAD" } else { ottospace_core::review::EMPTY_TREE }, "--"]);
     let mut new = child::git_read(top);
     new.args(["ls-files", "--others", "--exclude-standard", "-z"]);
     let diff = child::run(diff, TIME, MOST).ok().filter(|said| said.ok && (said.out.len() as u64) < MOST)?;

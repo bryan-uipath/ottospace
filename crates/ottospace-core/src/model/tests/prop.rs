@@ -115,6 +115,7 @@ const VIM_KEYS: &[&str] = &[
     "I",
     "A",
     "ctrl-x",
+    "ctrl-a",
     "R",
     "d",
     "c",
@@ -500,6 +501,8 @@ impl Gen<'_> {
             9 => MenuOf::Start(self.task(), self.rng.pick(&crate::model::start_picks::StartPick::ALL)),
             7 if self.rng.coin() => MenuOf::Awake,
             7 if self.rng.coin() => MenuOf::CallMode,
+            7 if self.rng.one_in(4) => MenuOf::Limits,
+            7 if self.rng.one_in(4) => MenuOf::RepoLimits(self.name(DIRS)),
             7 if self.rng.coin() => {
                 let places = self.m.empty_places();
                 MenuOf::CityLayers(self.one_of(&places, |g| crate::model::city::At::Pane(g.pane())))
@@ -1868,6 +1871,11 @@ const MAKERS: &[Make] = &[
     |g| Action::RepoClick { path: g.repo_path(), axis: g.axis() },
     |g| Action::RepoNewTask { path: g.repo_path(), axis: (!g.rng.one_in(2)).then(|| g.axis()) },
     |g| Action::ProjectNewTask { path: g.project_path() },
+    |g| {
+        let view = g.rng.pick(&[TasksView::State, TasksView::Project, TasksView::Machine]);
+        let named: Vec<Option<String>> = g.m.named_groups(view).into_iter().map(|(name, _)| name).collect();
+        Action::GroupNewTask { view, group: g.one_of(&named, |g| g.rng.coin().then(|| g.name(REPOS))) }
+    },
     |g| Action::RepoFold { path: g.repo_path(), fold: g.rng.pick(&[None, Some(true), Some(false)]) },
     |g| Action::WorktreeEdit { repo: g.repo_path() },
     |g| Action::WorktreeAdded {
@@ -3730,6 +3738,7 @@ const MAKERS: &[Make] = &[
     |_| Action::WorktreesDelete,
     |g| Action::WorktreeLock { path: g.checkout(), lock: g.rng.coin() },
     |g| Action::RepoLimit { path: g.name(DIRS), most: g.rng.below(3) },
+    |g| Action::HereLimit { most: g.rng.below(3) },
     |_| Action::TalkToggle,
     |g| Action::TalkKeys { on: g.rng.coin() },
     |g| Action::TalkResize { width: g.rng.pick(&[0., 400., 9e9, f32::NAN]) },
@@ -3756,7 +3765,29 @@ const MAKERS: &[Make] = &[
         let (x, y) =
             (g.rng.pick(&[-1920., -1900., 0., 1., 900., 1727., 1728., 3455., 3000., 9000.]), g.rng.pick(&[0., 500.]));
         let window = Frame::new(g.rng.pick(&[0., -1900., 5000.]), 40., g.rng.pick(&[1., 900., 4000.]), 700.);
-        Action::SideRail(match g.rng.below(33) {
+        Action::SideRail(match g.rng.below(36) {
+            35 => Act::HistoryMore,
+            33 | 34 => {
+                use crate::model::rail_history::{Asked, Found};
+                let head = "1".to_string();
+                let of = g.m.rail_history_asked().or_else(|| g.m.rail_history_recount());
+                let of = of.unwrap_or_else(|| Asked { root: g.checkout(), head, base: None, skip: 0, count: false });
+                let commit = |n: usize| crate::review::Commit {
+                    id: n.to_string().repeat(40),
+                    parent: "0".repeat(40),
+                    subject: "made up".into(),
+                    at: 1,
+                    files: Vec::new(),
+                    cut: false,
+                    pr: None,
+                    by: "someone".into(),
+                    body: "words".into(),
+                };
+                let commits = (0..g.rng.below(4)).map(|n| commit(n + 4)).collect();
+                let named = g.rng.coin().then(|| "origin/main".to_string());
+                let found = Found { commits, more: g.rng.coin(), behind: g.rng.coin().then_some(2), named };
+                Act::History { of, found: (!g.rng.one_in(4)).then_some(found) }
+            }
             32 => {
                 let base = g.rng.coin().then(|| "b".repeat(40));
                 let head = g.rng.pick(&["a", "c", "not one"]).repeat(40);
@@ -3795,6 +3826,8 @@ const MAKERS: &[Make] = &[
                         files,
                         cut: false,
                         pr: g.rng.pick(&[None, Some(1), Some(2)]),
+                        by: String::new(),
+                        body: String::new(),
                     }
                 };
                 let commits = (0..g.rng.below(4)).map(|n| commit(n + 1, g)).collect();
@@ -3951,11 +3984,17 @@ const MAKERS: &[Make] = &[
         let registered = |g: &mut Gen| {
             let title = g.name(&["Mine", "Skills"]).to_string();
             let section = OwnSection { title, icon: Icon::Book, empty: g.text() };
-            let status =
-                |id: &str| OwnStatus { title: "It".into(), id: id.into(), every: 10_000, chars: 12, workspace: true };
-            let statuses = if g.rng.coin() { vec![status("one"), status("two")] } else { vec![] };
+            let status = |id: &str| OwnStatus {
+                title: "It".into(),
+                id: id.into(),
+                every: 10_000,
+                live: id == "live",
+                chars: 12,
+                workspace: true,
+            };
+            let statuses = if g.rng.coin() { vec![status("one"), status("two"), status("live")] } else { vec![] };
             let layers = if g.rng.coin() {
-                vec![OwnLayer { title: "Sentry".into(), heat: g.rng.coin(), actions: vec![g.text()] }]
+                vec![OwnLayer { title: "Sentry".into(), heat: g.rng.coin(), actions: vec![g.text()], repo: None }]
             } else {
                 vec![]
             };
@@ -3971,7 +4010,7 @@ const MAKERS: &[Make] = &[
             let name = g.name(&["atlas", "Q4 plans", ""]).to_string();
             vec![Tag { name, folder: Some("/s/atlas".into()), ..Tag::default() }]
         };
-        Action::ConfigTs(match g.rng.below(37) {
+        Action::ConfigTs(match g.rng.below(41) {
             32 => Step::LayerAct { folder, layer, action: g.rng.below(2) as u8 },
             27 => {
                 let points = ("Tickets".into(), Mark::PointsAt, tags(g));
@@ -3984,6 +4023,12 @@ const MAKERS: &[Make] = &[
                 Step::ContextSaid { ask: g.rng.below(40) as u64, said }
             }
             30 | 31 => Step::TagsSaid { now: g.m.now, said: if g.rng.coin() { Ok(tags(g)) } else { Err(g.text()) } },
+            36 | 37 => {
+                let said =
+                    if g.rng.coin() { Ok(Some(Item { text: g.text(), ..Item::default() })) } else { Err(g.text()) };
+                Step::ItemLive { hash: g.rng.coin().then(|| hash(g)), id: "live".into(), now: g.m.now, said }
+            }
+            38 => Step::ItemOff { hash: g.rng.coin().then(|| hash(g)), id: "live".into() },
             17 | 18 => Step::Layer { folder, layer },
             19 => Step::LayerRefresh { folder, layer },
             20 => {
@@ -4017,17 +4062,21 @@ const MAKERS: &[Make] = &[
                 };
                 Step::ItemSaid { now: g.m.now, said }
             }
-            36 => {
+            39 => {
                 let keys: Vec<_> = (0..2).flat_map(|id| g.m.own_lines(id)).map(|line| line.key.clone()).collect();
                 let key = if keys.is_empty() { g.text() } else { keys[g.rng.below(keys.len())].clone() };
                 Step::RowOpen { key, axis: Axis::Right }
             }
-            26 => Step::ItemClick { id: g.name(&["one", "two"]).into(), axis: Axis::Down },
+            40 => Step::Pressed { said: if g.rng.coin() { Ok(()) } else { Err(g.text()) } },
+            26 => Step::ItemClick { id: g.name(&["one", "two", "live"]).into(), axis: Axis::Down },
             13 | 14 => Step::SectionRead,
             15 => {
                 let row =
                     |g: &mut Gen, rows| Row { title: g.text(), open: Some("/s/a.md".into()), rows, ..Row::default() };
-                let deep = vec![row(g, None)];
+                let press = crate::model::own_sections::Act { run: "tick".into(), with: vec![] };
+                let mut todo = row(g, None);
+                (todo.open, todo.check, todo.press) = (None, Some(g.rng.coin()), Some(press));
+                let deep = vec![row(g, None), todo];
                 let mut within = row(g, Some(deep));
                 (within.folded, within.later) = (g.rng.coin(), g.rng.coin());
                 let task = Row { task: Some(g.rng.below(6) as u32), ..Row::default() };
@@ -4607,7 +4656,7 @@ const MAKERS: &[Make] = &[
             };
             let who =
                 g.rng.coin().then(|| crate::later::Who { agents: (0..g.rng.below(3)).map(|_| starts(g)).collect() });
-            crate::later::Arm { task: task.id, at: g.time(), runs: crate::later::Runs::of(&task), who }
+            crate::later::Arm { task: task.id, at: g.time(), runs: crate::later::Runs::of(&task), who, sends: None }
         };
         Action::SetLaterArms { arms: (0..g.rng.below(3)).map(|_| arm(g)).collect() }
     },
@@ -7064,7 +7113,8 @@ fn check(m: &Model) -> Result<(), String> {
                 m.shown_panes().contains(id) && m.review(*id).is_some()
             }
             MenuOf::ReviewBase(_) | MenuOf::ReviewStack(..) | MenuOf::ReviewOthers(_) => false,
-            MenuOf::Awake | MenuOf::CallMode => true,
+            MenuOf::Awake | MenuOf::CallMode | MenuOf::Limits => true,
+            MenuOf::RepoLimits(_) => !items.is_empty(),
             MenuOf::CityLayers(at) | MenuOf::CityPins { at, .. } => m.empty_places().contains(at),
             MenuOf::DesktopApps | MenuOf::Notices => !items.is_empty(),
             MenuOf::DesktopApp(_) => true,
@@ -8624,12 +8674,18 @@ impl Run {
         // A line of the user's put aside stays there until a box takes it back, or a later line
         // of the user's is put aside: never for an empty line or a client's. That later line may be
         // back in a box already: the empty place arrived at took it (seed 26).
-        // A repository's + picks it in the box: a `>tag` typed in the line goes, and a `%machine` that does not share
-        // it; the rest stays.
+        // A repository's or a group's + picks in the box: a tag of the line it picks over goes, and a `%machine` that
+        // does not share the repository; the rest stays.
         let words = |field: &Field| -> Vec<String> {
-            field.text().split_whitespace().filter(|word| !word.starts_with(['>', '%'])).map(String::from).collect()
+            field
+                .text()
+                .split_whitespace()
+                .filter(|word| !word.starts_with(['#', '>', '%']))
+                .map(String::from)
+                .collect()
         };
-        let plus = origin == Origin::User && matches!(action, Action::RepoNewTask { axis: None, .. });
+        let plus = origin == Origin::User
+            && matches!(action, Action::RepoNewTask { axis: None, .. } | Action::GroupNewTask { .. });
         let repicked = |line: &Field| plus && m.compose.as_ref().is_some_and(|now| words(now) == words(line));
         if let Some(line) = kept_before {
             let aside = m.compose_kept.as_ref().is_some_and(|kept| kept.line == line || !kept.theirs);
@@ -8645,7 +8701,13 @@ impl Run {
         if let Some((sidebar, field)) = beside {
             let asked = match &action {
                 Action::ToggleSection { section: Section::Calendar } if !m.calendar.on => Some(sidebar),
+                Action::ToggleSection { section: Section::Machines } if !m.features.on(Feature::Workers) => {
+                    Some(sidebar)
+                }
                 Action::ToggleSection { section: Section::Own(id) } if m.own_section(*id).is_none() => Some(sidebar),
+                Action::ToggleSection { section: Section::Machines } if !m.features.on(Feature::Workers) => {
+                    Some(sidebar)
+                }
                 Action::ToggleSection { section } => Some((sidebar != Some(*section)).then_some(*section)),
                 Action::CloseSidebar => Some(None),
                 _ => None,
@@ -10891,7 +10953,15 @@ impl Run {
                         fired || spent || asked || origin == Origin::User,
                         "{origin:?}'s {action:?} wrote the arms"
                     );
-                    ensure!(*arms == m.later.arms, "{action:?} wrote arms the model does not hold");
+                    let held: Vec<_> = m.later.arms.iter().chain(&m.later.replies).cloned().collect();
+                    ensure!(*arms == held, "{action:?} wrote arms the model does not hold");
+                    // A reply's: its queue as it is.
+                    let (arms, replies): (Vec<_>, Vec<_>) = arms.iter().partition(|arm| arm.sends.is_none());
+                    let queued = |arm: &crate::later::Arm| m.tasks.get(arm.task).map(|task| &task.queued);
+                    ensure!(
+                        replies.iter().all(|arm| arm.sends.as_ref().map(|sends| &sends.queued) == queued(arm)),
+                        "{action:?} armed a reply not as it is queued"
+                    );
                     // Only the user's own ↵ with a time on the clock arms one more, or Start on a machine at its limit.
                     let files = origin == Origin::User
                         && (matches!(
@@ -11475,6 +11545,14 @@ impl Run {
                     });
                     ensure!(shown && (hash.is_none() || m.config_ts.on == *hash), "{action:?} reads {title:?}");
                 }
+                Effect::ConfigTsAgain { .. } => {
+                    ensure!(matches!(origin, Origin::User), "{origin:?}'s {action:?} calls again what froze")
+                }
+                // The user's press alone, or the next of theirs as the one before ends.
+                Effect::ConfigTsPress { .. } => ensure!(
+                    user || matches!(action, Action::ConfigTs(crate::model::config_ts::Step::Pressed { .. })),
+                    "{origin:?}'s {action:?} presses a row of config.ts"
+                ),
                 // One the user lets run by itself, of the text turned on.
                 Effect::ConfigTsItem { hash, id, .. } => ensure!(
                     m.features.on(Feature::ConfigTs)
@@ -11572,6 +11650,14 @@ impl Run {
                 }
                 // So is the file panel, from the box's + menu.
                 Effect::ComposeFiles => ensure!(user, "{origin:?}'s {action:?} opened the file panel"),
+                // Only the user's pick writes this Mac's limit, as it holds then.
+                Effect::SaveHereLimit { most, was } => {
+                    let acts = matches!(action, Action::HereLimit { .. } | Action::RowMenuChoose { .. });
+                    ensure!(
+                        user && acts && *most == m.limits.working && most != was,
+                        "{origin:?}'s {action:?} wrote the limit {most}"
+                    )
+                }
                 // Only the user's check of a network writes the interfaces, one changed from those held.
                 Effect::SaveWorkersInterfaces { interfaces } => {
                     let one = interfaces.len().abs_diff(m.workers_reach.interfaces.len()) == 1;
@@ -12807,6 +12893,7 @@ fn code(sent: &Envelope) -> String {
                     | Act::Read { .. }
                     | Act::Local { .. }
                     | Act::Commits { .. }
+                    | Act::History { .. }
                     | Act::Looked { .. }
                     | Act::Linked { .. }
             )
@@ -12960,6 +13047,7 @@ fn code(sent: &Envelope) -> String {
             _ if out.starts_with("Action::ConfigTs") && field.as_deref() == Some("of") => {
                 out += &format!("crate::model::what_runs::Of::{token}")
             }
+            _ if token == "Act" && out.starts_with("Action::ConfigTs") => out += "crate::model::own_sections::Act",
             _ if token == "OwnSection" => out += "crate::model::own_sections::OwnSection",
             _ if token == "OwnLayer" => out += "crate::model::own_layers::OwnLayer",
             _ if token == "Pin" => out += "crate::model::own_layers::Pin",
@@ -14737,6 +14825,34 @@ fn a_repository_named_past_the_longest_tag_completes_as_title_text() {
         Action::RepoNewTask { path: "/code/app-2".into(), axis: Some(Axis::Right) }.into(),
         Action::ComposeTag { mark: '>' }.sent_by(Origin::System),
         Action::ComposeComplete.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// An agent that ends at the clock's last moment while others it called work (seed 127).
+#[test]
+fn an_agent_ends_at_the_clocks_last_moment_beside_a_call() {
+    replay(&[
+        restore_tasks("[{\"agent\":null,\"colour\":0,\"created\":null,\"dismissed\":false,\"id\":1,\"materials\":[],\"paths\":[],\"priority\":2,\"project\":null,\"refs\":[],\"repo\":\"/code/app\",\"resolved\":[],\"session\":null,\"skills\":[],\"state\":\"triaged\",\"title\":\"host\",\"title_generated\":false}]", 0).sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents { task: Subject::Task(1), events: vec![Said::TurnFinished { outcome: Outcome::Completed }], at: 2 }.sent_by(Origin::System),
+        Action::FieldEdit { edit: Edit::Insert("@claude @codex look".into()) }.sent_by(Origin::User),
+        Action::TalkSend.sent_by(Origin::User),
+        Action::Tick { now: 18446744073709551615 }.sent_by(Origin::User),
+        Action::AgentExited { task: Subject::Task(1) }.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
+/// Without the `workers` flag, Machines does not open beside a capture's draft (seed 37).
+#[test]
+fn machines_stays_shut_without_its_flag_beside_a_draft() {
+    replay(&[
+        Action::CaptureStart { pane: None, draft: "d1".into(), word: "w".into(), facts: vec![], images: true }.into(),
+        set_features(&["calls"]).sent_by(Origin::User),
+        Action::ToggleSection { section: Section::Machines }.into(),
     ])
     .unwrap();
 }
