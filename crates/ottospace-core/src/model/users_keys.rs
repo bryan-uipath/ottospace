@@ -579,6 +579,10 @@ mod tests {
         m.keys_seen(Some(1_000));
         let ready = |m: &Model, at| (m.copy_key_at(at + moment - 1).is_some(), m.copy_key_at(at + moment).is_some());
         assert_eq!(ready(&m, 1_000), (false, true));
+        for _ in 0..2 {
+            m.update(Action::ToggleKeys.sent_by(Origin::Socket));
+        }
+        assert_eq!(m.copy_key_at(u64::MAX), None, "covered between two of the shell's words");
         m.update(Action::ToggleKeys.sent_by(Origin::Socket));
         m.update(asked("b"));
         m.keys_seen(Some(2_000));
