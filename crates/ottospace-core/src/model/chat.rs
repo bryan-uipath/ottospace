@@ -2267,10 +2267,8 @@ impl Model {
                 chat.deny &= chat.transcript.cards.front().map(|card| card.ticket) == front;
                 // A pick is kept once its CLI is in it (never one refused), then follows the agent's own
                 // (a plan approved leaves plan), so a resume does not go back.
-                // One said before a later pick reached a CLI that only waits is not that pick.
-                let old =
-                    self.mode_waits(&subject) && self.chat(&subject).is_some_and(|chat| chat.mode_asked.is_some());
-                let follows = asked || (!old && self.picked_permission(&subject).is_some());
+                // One that only waits kept it as it was picked: what it says may be of an older pick.
+                let follows = !self.mode_waits(&subject) && (asked || self.picked_permission(&subject).is_some());
                 if let Some(mode) = modes.last().filter(|_| follows) {
                     self.keep_permission(&subject, *mode);
                 }
@@ -5334,9 +5332,11 @@ pub(in crate::model) mod tests {
             (m.mode_chip(&one).as_deref(), m.tasks.get(id).unwrap().permission),
             (Some("auto → plan"), Some(Plan))
         );
-        // What it said before the pick came is not it.
+        // What it says of older picks is not it.
+        says(&mut m, "plan");
         says(&mut m, "auto");
         assert_eq!(m.tasks.get(id).unwrap().permission, Some(Plan));
+        m.update(Action::TalkPermission { mode: Plan });
         m.update(Action::RowMenu { row: crate::row_menu::MenuOf::Permission(one.clone()), dots: None, keys: true });
         let page = crate::chat_page::model_menu(&m, &one).expect("the page's menu");
         let marks: Vec<_> = page.rows.iter().map(|row| (row.on, row.next)).collect();

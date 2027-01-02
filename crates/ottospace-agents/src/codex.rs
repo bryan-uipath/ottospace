@@ -1158,7 +1158,7 @@ impl Wire for Codex {
                 let (Some(thread), Some(turn)) = (self.thread.clone(), self.turn.clone()) else {
                     // A turn asked for and not named yet: interrupted as soon as its id comes; one held ends then
                     // (`send_queued`).
-                    self.interrupt_pending = held || self.asked.values().any(|asked| *asked == Asked::Turn);
+                    self.interrupt_pending |= held || self.asked.values().any(|asked| *asked == Asked::Turn);
                     return Ok(Vec::new());
                 };
                 Ok(vec![self.request("turn/interrupt", json!({"threadId": thread, "turnId": turn}), Asked::Other)])
@@ -1347,7 +1347,10 @@ mod tests {
         let (mut codex, ..) = opened(&Start::New { id: String::new() }, None);
         let lines = codex.write(Input::SetPermission { mode: Permission::Manual }).unwrap();
         let go = || Input::Send { text: "go".into(), images: Vec::new() };
-        assert!(codex.write(go()).unwrap().is_empty() && codex.write(Input::Interrupt).unwrap().is_empty());
+        assert!(codex.write(go()).unwrap().is_empty());
+        for _ in 0..2 {
+            assert!(codex.write(Input::Interrupt).unwrap().is_empty());
+        }
         let out = configured(&mut codex, &lines[0]);
         assert_eq!(out.events.last(), Some(&Event::TurnFinished { outcome: Outcome::Interrupted }));
         assert!(out.replies.is_empty());

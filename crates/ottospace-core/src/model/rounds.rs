@@ -107,9 +107,8 @@ impl Model {
     pub(super) fn round_start(&mut self, subject: &Subject, message: Queued, effects: &mut Vec<Effect>) {
         let (Some(id), now) = (subject.task(), self.now) else { return };
         // One just picked is the members' too, though its CLI has not said it yet.
-        let asked = self.chat(subject).and_then(|chat| chat.mode_asked);
-        let asked = asked.filter(|_| self.mode_waits(subject));
-        let mode = asked.or_else(|| self.talk_mode(subject).and_then(|mode| Permission::named(&mode)));
+        let picked = self.picked_permission(subject).filter(|_| self.mode_waits(subject));
+        let mode = picked.or_else(|| self.talk_mode(subject).and_then(|mode| Permission::named(&mode)));
         let before = self.messages_before(id);
         let Queued { text, images, calls, .. } = message;
         let members: Vec<Member> = calls.into_iter().map(|m| Member { mode, ..m }).collect();
