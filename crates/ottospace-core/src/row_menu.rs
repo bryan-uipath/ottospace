@@ -30,6 +30,9 @@ use crate::workbook::WorkbookId;
 /// Why a client's request that takes the keyboard waits: the user's keys are in a row's menu.
 pub const MENU_OPEN: &str = "a row's menu is open";
 
+/// After a pick that waits for the turn to end: `opus-5.5 · next turn`.
+pub(crate) const NEXT_TURN: &str = " · next turn";
+
 /// `No task limit`, `1 task at once`, `3 tasks at once`.
 fn at_once(most: usize) -> String {
     match most {
@@ -1001,7 +1004,7 @@ impl Model {
                 let short = self.model_label(self.runner_of(subject), id);
                 match (on, next) {
                     (true, _) => format!("✓ {short}"),
-                    (_, true) => format!("{short} · next turn"),
+                    (_, true) => format!("{short}{NEXT_TURN}"),
                     _ => short,
                 }
             }
@@ -1010,7 +1013,8 @@ impl Model {
                 let MenuOf::Permission(subject) = &menu.row else { return String::new() };
                 let Some(mode) = Permission::ALL.get(usize::from(at)) else { return String::new() };
                 let on = self.talk_mode(subject).as_deref().and_then(Permission::named) == Some(*mode);
-                format!("{}{}", if on { "✓ " } else { "" }, mode.label())
+                let next = self.mode_next(subject) == Some(*mode);
+                format!("{}{}{}", if on { "✓ " } else { "" }, mode.label(), if next { NEXT_TURN } else { "" })
             }
             // A level, the task's pick checked; first its own with no pick: `Default · high`.
             Item::Effort(at) => {

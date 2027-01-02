@@ -8,6 +8,7 @@ use super::{Action, Effect, Model};
 use crate::agents::Permission;
 use crate::call::{self, Call, Member, Phase, Round, Seat};
 use crate::capture::plain;
+use crate::runner::SetMode;
 use crate::summary::fence;
 use crate::talk::Subject;
 use crate::tasks::{Assign, Queued, State, Task, TaskId};
@@ -106,11 +107,15 @@ impl Model {
     /// `message`, a round's, goes to the task's own agent, which saves a handoff for the members and stops.
     pub(super) fn round_start(&mut self, subject: &Subject, message: Queued, effects: &mut Vec<Effect>) {
         let (Some(id), now) = (subject.task(), self.now) else { return };
-        let mode = self.talk_mode(subject).and_then(|mode| Permission::named(&mode));
+        // One just picked is the members' too, though its CLI has not said it yet.
+        let asked = self.chat(subject).and_then(|chat| chat.mode_asked);
+        let asked = asked.filter(|_| {
+            self.runner_of(subject).is_some_and(|runner| runner.spec().structured.set_mode == SetMode::NextTurn)
+        });
+        let mode = asked.or_else(|| self.talk_mode(subject).and_then(|mode| Permission::named(&mode)));
         let before = self.messages_before(id);
         let Queued { text, images, calls, .. } = message;
-        let takes = |m: Member| Member { mode, ..m };
-        let members: Vec<Member> = calls.into_iter().map(takes).collect();
+        let members: Vec<Member> = calls.into_iter().map(|m| Member { mode, ..m }).collect();
         let names: Vec<&str> = members.iter().map(Member::called).collect();
         let ask = call::told(
             &text,
@@ -1883,6 +1888,15 @@ pub(super) mod tests {
         let modes: Vec<_> = call(&m).members.iter().map(|member| member.mode).collect();
         assert_eq!(modes, [Some(Permission::Auto); 2]);
         assert_eq!([2, 3].map(|id| m.tasks.get(id).unwrap().permission), [Some(Permission::Auto); 2]);
+        // Picked just before, its Codex not in it yet: theirs too, never the one it leaves.
+        let mut m = running();
+        m.tasks.link(1, crate::sessions::Link { runner: "codex".into(), id: "s".into(), state: None });
+        let on = |mode: &str| Event::Started { session: None, model: None, mode: Some(mode.into()) };
+        system(&mut m, Action::AgentEvents { task: HOST, events: vec![on("auto")], at: 1_500 });
+        m.update(Action::TalkPermission { mode: Permission::Plan });
+        assert_eq!(m.chat(&HOST).unwrap().transcript.mode.as_deref(), Some("auto"));
+        called(&mut m, ASKED, 2_000);
+        assert!(call(&m).members.iter().all(|member| member.mode == Some(Permission::Plan)));
     }
 
     #[test]

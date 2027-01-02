@@ -210,7 +210,7 @@ pub struct Codex {
     mode_unsaid: bool,
     /// The model and effort its thread opened with: its plan mode is set with both.
     runs_on: Option<(String, Value)>,
-    /// Its sandbox when it writes in its folder, with the user's own settings of it (`writableRoots`, `networkAccess`).
+    /// The user's own settings of the sandbox that writes (`writableRoots`, `networkAccess`), read as a mode is picked.
     workspace: Option<Value>,
 }
 
@@ -343,16 +343,25 @@ impl Codex {
         Some(codex)
     }
 
-    /// Started, or gone on with, in the mode the user picked.
-    pub fn picked(mut self, mode: Option<Permission>) -> Self {
+    /// Started, or gone on with, in the mode the user picked: each turn's (`mode_params`). Its thread opens
+    /// read-only: one opened to write makes Codex trust the folder for good, in the user's config.
+    pub(crate) fn picked(mut self, mode: Option<Permission>) -> Self {
         self.mode = mode;
-        if let Some((reviewer, sandbox)) = mode.map(terms) {
-            let params = &mut self.thread_request.1;
-            params["approvalPolicy"] = json!("on-request");
-            params["approvalsReviewer"] = json!(reviewer);
-            params["sandbox"] = json!(sandbox);
+        if mode.is_some() {
+            self.thread_request.1["sandbox"] = json!("read-only");
         }
         self
+    }
+
+    /// Asks for the user's own sandbox settings. Messages for a new turn wait for the answer.
+    fn read_config(&mut self) -> String {
+        self.request("config/read", json!({"cwd": self.cwd}), Asked::Config)
+    }
+
+    fn send_queued(&mut self, out: &mut Output) {
+        for input in std::mem::take(&mut self.queued) {
+            out.replies.extend(self.write(input).unwrap_or_default());
+        }
     }
 
     /// The picked mode, as `turn/start` takes it: its turn's and the next ones'. Said on every turn: a thread gone
@@ -483,16 +492,17 @@ impl Codex {
         // Asked as a mode is picked. Not read: its sandbox has no folder or network of the user's.
         if asked == Some(Asked::Config) {
             let own = &message["result"]["config"]["sandbox_workspace_write"];
-            if self.workspace.is_none() && own.is_object() {
-                self.workspace = Some(json!({
+            self.workspace = own.is_object().then(|| {
+                json!({
                     "type": "workspaceWrite",
                     "writableRoots": own["writable_roots"].as_array().cloned().unwrap_or_default(),
                     "networkAccess": own["network_access"] == true,
                     "excludeSlashTmp": own["exclude_slash_tmp"] == true,
                     "excludeTmpdirEnvVar": own["exclude_tmpdir_env_var"] == true,
-                }));
-            }
-            return self.say_mode(out);
+                })
+            });
+            self.say_mode(out);
+            return self.send_queued(out);
         }
         if message.get("error").is_some() {
             out.events.push(Event::Error { kind: "request_failed".into(), retrying: false });
@@ -524,16 +534,16 @@ impl Codex {
                 let (session, model) = (session_of(thread), model_of(&result["model"]));
                 self.runs_on =
                     result["model"].as_str().map(|model| (model.to_string(), result["reasoningEffort"].clone()));
-                self.workspace = (result["sandbox"]["type"] == "workspaceWrite").then(|| result["sandbox"].clone());
                 // One gone on with may be in plan mode, which its answer does not say; a worker's policy is no mode.
                 let own = self.pins.is_none() && self.thread_request.0 == "thread/start";
                 let mode = self.mode.map(|mode| mode.id().into()).or_else(|| mode_named(result).filter(|_| own));
                 out.events.push(Event::Started { session, model, mode });
                 let Some(thread) = thread.as_str().filter(|id| !id.is_empty()) else { return };
                 self.thread = Some(thread.to_string());
-                for input in std::mem::take(&mut self.queued) {
-                    out.replies.extend(self.write(input).unwrap_or_default());
+                if self.mode.is_some() {
+                    out.replies.push(self.read_config());
                 }
+                self.send_queued(out);
                 if std::mem::take(&mut self.limits_early) {
                     out.replies.extend(self.write(Input::ReadLimits).unwrap_or_default());
                 }
@@ -1102,6 +1112,11 @@ impl Wire for Codex {
                     self.steering.push(Input::Send { text, images });
                     return Ok(Vec::new());
                 }
+                // The mode's sandbox is being read.
+                if self.turn.is_none() && self.asked.values().any(|asked| *asked == Asked::Config) {
+                    self.queued.push(Input::Send { text, images });
+                    return Ok(Vec::new());
+                }
                 let steer = self.turn.is_some().then(|| Input::Send { text: text.clone(), images: images.clone() });
                 let line = self.turn_start(&thread, text, images);
                 if let Some(input) = steer {
@@ -1168,7 +1183,7 @@ impl Wire for Codex {
                 if self.thread.is_none() {
                     return Ok(Vec::new());
                 }
-                Ok(vec![self.request("config/read", json!({"cwd": self.cwd}), Asked::Config)])
+                Ok(vec![self.read_config()])
             }
         }
     }
@@ -1224,17 +1239,21 @@ mod tests {
         assert_eq!(sent(&codex.opening()[0])["params"]["capabilities"], json!({"experimentalApi": true}));
         let out = codex.read(r#"{"id":0,"result":{"userAgent":"x/0.179.0"}}"#);
         let asked = sent(&out.replies[1])["params"].clone();
-        let sandbox = match asked["sandbox"].as_str() {
-            Some("workspace-write") => {
-                json!({"type": "workspaceWrite", "writableRoots": ["/mine"], "networkAccess": true})
-            }
-            _ => json!({"type": "readOnly", "networkAccess": false}),
-        };
-        let reviewer = asked["approvalsReviewer"].as_str().unwrap_or("user");
-        let result = json!({"thread": {"id": UUID}, "model": "gpt-6-luna", "reasoningEffort": "low", "sandbox": sandbox,
-            "approvalPolicy": "on-request", "approvalsReviewer": reviewer});
+        let result = json!({"thread": {"id": UUID}, "model": "gpt-6-luna", "reasoningEffort": "low",
+            "sandbox": {"type": "readOnly"}, "approvalPolicy": "on-request", "approvalsReviewer": "user"});
         let out = codex.read(&json!({"id": 1, "result": result}).to_string());
+        if mode.is_some() {
+            configured(&mut codex, &out.replies[0]);
+        }
         (codex, asked, out)
+    }
+
+    /// `line`, a `config/read`, answered with the user's own folder and network.
+    fn configured(codex: &mut Codex, line: &str) -> Output {
+        let asked = sent(line);
+        assert_eq!(asked["method"], "config/read");
+        let own = json!({"writable_roots": ["/mine"], "network_access": true});
+        codex.read(&json!({"id": asked["id"], "result": {"config": {"sandbox_workspace_write": own}}}).to_string())
     }
 
     fn turn(codex: &mut Codex) -> Value {
@@ -1244,44 +1263,38 @@ mod tests {
     }
 
     fn modes_said(out: &Output) -> Vec<&str> {
-        let said = |event: &'_ Event| matches!(event, Event::Started { mode: Some(_), .. });
-        out.events
-            .iter()
-            .filter(|e| said(e))
-            .map(|e| match e {
-                Event::Started { mode: Some(mode), .. } => mode.as_str(),
-                _ => unreachable!(),
-            })
-            .collect()
+        let said = out.events.iter().filter_map(|event| match event {
+            Event::Started { mode, .. } => mode.as_deref(),
+            _ => None,
+        });
+        said.collect()
     }
 
-    /// New or gone on with, its thread opens and every turn starts in the picked mode, as its argv says it
-    /// (`Terminal::modes`): a thread left in plan mode is out of it.
+    /// New or gone on with, every turn starts in the picked mode, as Terminal's argv says it (`Terminal::modes`): a
+    /// thread left in plan mode is out of it. Its thread never opens to write: Codex would trust the folder for good.
     #[test]
-    fn a_picked_mode_is_its_threads_and_every_turns() {
+    fn a_picked_mode_is_every_turns_and_its_thread_opens_read_only() {
         for start in [Start::New { id: String::new() }, Start::Resume { id: UUID.into() }] {
             for mode in Permission::ALL {
                 let (mut codex, asked, out) = opened(&start, Some(mode));
-                let args = ottospace_core::agents::permission_args(RunnerId::Codex, Some(mode)).join(" ");
-                for (key, param) in [
-                    ("approval_policy", "approvalPolicy"),
-                    ("approvals_reviewer", "approvalsReviewer"),
-                    ("sandbox_mode", "sandbox"),
-                ] {
-                    assert!(args.contains(&format!("{key}={}", asked[param])), "{args}: {asked}");
-                }
+                assert_eq!(asked["sandbox"], "read-only");
+                let cwd = Path::new(WORK);
+                let (argv, _) = crate::structured(RunnerId::Codex, cwd, None, &start, Some(mode), Vec::new()).unwrap();
+                assert_eq!(argv.args, super::argv().args, "nor by its argv");
                 assert_eq!(modes_said(&out), [mode.id()]);
                 let turn = turn(&mut codex);
+                let args = ottospace_core::agents::permission_args(RunnerId::Codex, Some(mode)).join(" ");
+                for (key, param) in [("approval_policy", "approvalPolicy"), ("approvals_reviewer", "approvalsReviewer")]
+                {
+                    assert!(args.contains(&format!("{key}={}", turn[param])), "{args}: {turn}");
+                }
                 let kind = if mode == Permission::Plan { "plan" } else { "default" };
                 let settings =
                     json!({"model": "gpt-6-luna", "reasoning_effort": "low", "developer_instructions": null});
                 assert_eq!(turn["collaborationMode"], json!({"mode": kind, "settings": settings}));
-                assert_eq!(
-                    (&turn["approvalPolicy"], &turn["approvalsReviewer"]),
-                    (&asked["approvalPolicy"], &asked["approvalsReviewer"])
-                );
-                let own = json!({"type": "workspaceWrite", "writableRoots": ["/mine"], "networkAccess": true});
-                let sandbox = if asked["sandbox"] == "read-only" { json!({"type": "readOnly"}) } else { own };
+                let own = json!({"type": "workspaceWrite", "writableRoots": ["/mine"], "networkAccess": true,
+                    "excludeSlashTmp": false, "excludeTmpdirEnvVar": false});
+                let sandbox = if args.contains("read-only") { json!({"type": "readOnly"}) } else { own };
                 assert_eq!(turn["sandboxPolicy"], sandbox, "the user's own folders and network");
             }
         }
@@ -1308,11 +1321,8 @@ mod tests {
     fn a_mode_picked_mid_turn_is_the_next_turns() {
         let (mut codex, ..) = opened(&Start::New { id: String::new() }, Some(Permission::Manual));
         let pick = |codex: &mut Codex, mode| {
-            let asked = sent(&codex.write(Input::SetPermission { mode }).unwrap()[0]);
-            assert_eq!(asked["method"], "config/read");
-            let own = json!({"writable_roots": ["/mine"], "network_access": true});
-            let config = json!({"id": asked["id"], "result": {"config": {"sandbox_workspace_write": own}}});
-            codex.read(&config.to_string())
+            let lines = codex.write(Input::SetPermission { mode }).unwrap();
+            configured(codex, &lines[0])
         };
         let lines = codex.write(Input::Send { text: "go".into(), images: Vec::new() }).unwrap();
         codex.read(&json!({"id": sent(&lines[0])["id"], "result": {"turn": {"id": "t"}}}).to_string());
@@ -1328,6 +1338,13 @@ mod tests {
         assert_eq!(next["sandboxPolicy"]["networkAccess"], true);
         let (mut idle, ..) = opened(&Start::New { id: String::new() }, None);
         assert_eq!(modes_said(&pick(&mut idle, Permission::Plan)), ["plan"]);
+        // Sent before its sandbox is read: it waits for it, and a read that failed is no failure.
+        let lines = idle.write(Input::SetPermission { mode: Permission::AcceptEdits }).unwrap();
+        assert!(idle.write(Input::Send { text: "go".into(), images: Vec::new() }).unwrap().is_empty());
+        let out = idle.read(&json!({"id": sent(&lines[0])["id"], "error": {"message": "no"}}).to_string());
+        assert_eq!(modes_said(&out), ["acceptEdits"]);
+        assert_eq!(out.events.len(), 1, "{out:?}");
+        assert_eq!(sent(&out.replies[0])["params"]["sandboxPolicy"], json!({"type": "workspaceWrite"}));
         // A worker's is its policy's.
         let new = Start::New { id: String::new() };
         let mut pinned = Codex::pinned(Path::new(WORK), None, &new, Access::Ask, true, Default::default()).unwrap();

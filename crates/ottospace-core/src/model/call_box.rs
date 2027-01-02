@@ -54,12 +54,6 @@ impl Model {
         self.box_read().compose_call()
     }
 
-    /// The mode the user picked, every agent's: ` · all in auto, acting unasked`.
-    pub(super) fn call_mode(&self) -> String {
-        let mode = self.compose_picked.permission;
-        mode.map(|mode| format!(" · all in {}{}", mode.label(), freely(mode))).unwrap_or_default()
-    }
-
     /// The agents ↵ calls, each with its effort; none: the line calls nobody. `Err`: why it does not, the
     /// line kept.
     pub(super) fn box_called(&self) -> Result<Vec<(String, Option<String>)>, &'static str> {

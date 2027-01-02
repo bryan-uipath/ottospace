@@ -5,7 +5,7 @@
 use std::cell::OnceCell;
 use std::ops::Deref;
 
-use super::call_box::BoxCall;
+use super::call_box::{BoxCall, freely};
 use super::pickers::{Attached, Badge, Choices, GLOBAL, HERE, NAME, Shown};
 use super::rounds::and;
 use super::worktrees::{NewWorktree, WorktreeChoice, paths};
@@ -282,14 +282,17 @@ impl<'a> BoxRead<'a> {
         let sees = if draft.shared { "; they see each other's terminals and pages" } else { "" };
         let shared = if draft.shared { " · shared" } else { "" };
         let builds = if self.low_disk() { " · no builds" } else { "" };
-        let plans = self.compose_picked.permission == Some(Permission::Plan);
-        let does = if plans { "plans the change for you to approve, then makes it" } else { "makes the change" };
+        let picked = self.compose_picked.permission;
+        // Every agent's: ` · all in auto, acting unasked`.
+        let mode = picked.map(|mode| format!(" · all in {}{}", mode.label(), freely(mode))).unwrap_or_default();
+        let plans = picked == Some(Permission::Plan);
+        let does = if plans { "plans the change for you to approve" } else { "makes the change" };
         Some(BoxCall {
             steps: [
                 ("1 Apart", format!("{} each answer alone, in their own worktree{sees}", and(&names))),
                 ("2 Answer", format!("{mediator} {does} and gives you one answer")),
             ],
-            cost: format!("{agents} agents · up to {agents} turns, not 1{shared}{builds}{}", self.call_mode()),
+            cost: format!("{agents} agents · up to {agents} turns, not 1{shared}{builds}{mode}"),
         })
     }
 

@@ -28,7 +28,7 @@ use std::path::Path;
 use std::sync::mpsc::Receiver;
 
 use ottospace_core::activity::Station;
-use ottospace_core::agents::Permission;
+use ottospace_core::agents::{Permission, permission_args};
 use ottospace_core::limits::Window;
 use ottospace_core::runner::RunnerId;
 use ottospace_core::transcript::Outcome;
@@ -619,8 +619,8 @@ pub struct Argv {
 
 /// A runner's structured mode: what to run, and the wire to speak to it. `None`: the model is
 /// not a name, the id not a UUID, or `cwd` not a plain absolute path (Codex). `added`: what
-/// ottospace adds to the run (`agents::run_args`), after its own flags. `mode`: the one picked, also in
-/// `added`; a Codex thread gone on with reads it from its requests alone.
+/// ottospace adds to the run (`agents::run_args`), after its own flags. `mode`: the one picked; Codex's goes in its
+/// requests alone (`Codex::picked`).
 pub fn structured(
     runner: RunnerId,
     cwd: &Path,
@@ -630,7 +630,11 @@ pub fn structured(
     added: Vec<String>,
 ) -> Option<(Argv, Box<dyn Wire>)> {
     let (mut argv, wire): (Argv, Box<dyn Wire>) = match runner {
-        RunnerId::Claude => (claude::argv(model, start)?, Box::new(claude::Claude::new())),
+        RunnerId::Claude => {
+            let mut argv = claude::argv(model, start)?;
+            argv.args.extend(permission_args(runner, mode));
+            (argv, Box::new(claude::Claude::new()))
+        }
         RunnerId::Codex => (codex::argv(), Box::new(codex::Codex::new(cwd, model, start)?.picked(mode))),
     };
     argv.args.extend(added);

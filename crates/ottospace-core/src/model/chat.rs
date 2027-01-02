@@ -897,14 +897,15 @@ impl Model {
     pub(crate) fn mode_next(&self, subject: &Subject) -> Option<agents::Permission> {
         let waits = self.runner_of(subject)?.spec().structured.set_mode == SetMode::NextTurn;
         let chat = self.chat(subject).filter(|chat| waits && chat.transcript.busy())?;
-        chat.mode_asked
-            .filter(|next| self.talk_mode(subject).and_then(|on| agents::Permission::named(&on)) != Some(*next))
+        let on = chat.transcript.mode.as_deref().and_then(agents::Permission::named);
+        chat.mode_asked.filter(|next| on != Some(*next))
     }
 
     /// The permission mode `subject`'s agent is in, as its CLI names it; not said yet, the one picked.
     pub(crate) fn talk_mode(&self, subject: &Subject) -> Option<String> {
         let said = self.chat(subject).and_then(|chat| chat.transcript.mode.clone());
-        said.or_else(|| self.picked_permission(subject).map(|mode| mode.id().into()))
+        let picked = || self.picked_permission(subject).filter(|_| self.mode_next(subject).is_none());
+        said.or_else(|| picked().map(|mode| mode.id().into()))
     }
 
     /// The permission mode's chip, while it opens a menu (`talk_modes`): `auto`, `manual`, `mode` (not known yet),
@@ -2677,6 +2678,11 @@ impl Model {
                 // Sent though it reads as in it: a pick before may still be on its way.
                 if let Some(chat) = self.chat_mut(&subject) {
                     chat.mode_asked = Some(mode);
+                }
+                // Not refused, only later: kept now, an agent that ends first goes on in it.
+                let set = self.runner_of(&subject).map(|runner| runner.spec().structured.set_mode);
+                if set == Some(SetMode::NextTurn) {
+                    self.keep_permission(&subject, mode);
                 }
                 effects.push(Effect::AgentSetPermission { task: subject, mode });
             }
@@ -5301,7 +5307,7 @@ pub(in crate::model) mod tests {
         assert_eq!((m.mode_chip(&one), m.update(Action::TalkPermission { mode: Permission::Auto })), (None, vec![]));
     }
 
-    /// A Codex turn ends in the mode it began in: the chip says what waits, and the pick is kept once it is in it.
+    /// A Codex turn ends in the mode it began in: the chip says what waits. The pick is kept at once.
     #[test]
     fn a_codex_agents_mode_picked_mid_turn_waits_for_its_next() {
         use crate::agents::Permission::{Auto, Plan};
@@ -5316,12 +5322,17 @@ pub(in crate::model) mod tests {
         events(&mut m, &one, vec![Event::TurnStarted]);
         let set = |mode| vec![Effect::AgentSetPermission { task: one.clone(), mode }];
         assert_eq!(m.update(Action::TalkPermission { mode: Plan }), set(Plan));
-        assert_eq!((m.mode_chip(&one).as_deref(), m.tasks.get(id).unwrap().permission), (Some("auto → plan"), None));
+        assert_eq!(
+            (m.mode_chip(&one).as_deref(), m.tasks.get(id).unwrap().permission),
+            (Some("auto → plan"), Some(Plan))
+        );
         m.update(Action::RowMenu { row: crate::row_menu::MenuOf::Permission(one.clone()), dots: None, keys: true });
         let page = crate::chat_page::model_menu(&m, &one).expect("the page's menu");
         let marks: Vec<_> = page.rows.iter().map(|row| (row.on, row.next)).collect();
         assert_eq!(marks, [(false, false), (false, false), (false, true), (true, false)]);
-        assert_eq!(page.foot, "From its next turn");
+        assert_eq!(page.foot, "From the next turn");
+        assert_eq!(page.rows[2].name, "plan");
+        assert_eq!(m.menu_label(crate::row_menu::Item::Permission(2)), "plan · next turn");
         // Taken back: nothing waits.
         assert_eq!(m.update(Action::TalkPermission { mode: Auto }), set(Auto));
         assert_eq!(m.mode_chip(&one).as_deref(), Some("auto"));

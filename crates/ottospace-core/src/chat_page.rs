@@ -987,13 +987,16 @@ pub fn model_menu(m: &crate::model::Model, subject: &crate::talk::Subject) -> Op
         let rows = items.iter().map(|item| {
             let label = m.menu_label(*item);
             let name = label.strip_prefix("✓ ").unwrap_or(&label).to_string();
-            let next = !effort && m.mode_next(subject).is_some_and(|next| next.label() == name);
-            MenuRow { on: name.len() != label.len(), name, next, colour: None, handover: false }
+            let (name, next) = match name.strip_suffix(crate::row_menu::NEXT_TURN) {
+                Some(name) => (name.to_string(), true),
+                None => (name, false),
+            };
+            MenuRow { on: label.starts_with("✓ "), name, next, colour: None, handover: false }
         });
         let (head, foot) = match effort {
             false => match m.runner_of(subject)?.spec().structured.set_mode {
                 crate::runner::SetMode::Now => ("Mode", "From now, also mid-turn"),
-                crate::runner::SetMode::NextTurn => ("Mode", "From its next turn"),
+                crate::runner::SetMode::NextTurn => ("Mode", "From the next turn"),
             },
             true if m.effort_now(subject) => ("Effort", "Goes on at it now"),
             true => ("Effort", "From its next start"),
