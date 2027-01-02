@@ -121,6 +121,8 @@ pub(super) struct Network {
 struct Seen {
     /// Its number (`Card.n`).
     n: u64,
+    /// The frame being drawn, or the last one, has it.
+    drawn: bool,
     /// Since when it is up, and since when every line of it was seen (`Card::seen`).
     since: Instant,
     whole: Option<Instant>,
@@ -133,7 +135,15 @@ struct Seen {
 impl Seen {
     fn new(n: u64) -> Self {
         let lines = gpui::ScrollHandle::new();
-        Self { n, since: Instant::now(), whole: None, fits: Fits::Unknown, lines, told: Vec::new() }
+        Self { n, drawn: false, since: Instant::now(), whole: None, fits: Fits::Unknown, lines, told: Vec::new() }
+    }
+
+    /// A frame begins. Left out of the last one (behind another tab), it comes anew: laid out again before it takes a
+    /// click, its moment from then (`applet_laid`).
+    fn begins(&mut self) {
+        if !std::mem::take(&mut self.drawn) {
+            (self.fits, self.whole) = (Fits::Unknown, None);
+        }
     }
 }
 
@@ -644,6 +654,11 @@ impl Workspace {
         }
     }
 
+    /// Before a frame of ottospace's window: no other draws an app.
+    pub(crate) fn applets_frame(&self) {
+        self.applets.network.seen.borrow_mut().values_mut().for_each(Seen::begins);
+    }
+
     /// `pane`'s dialog, over the top of its app. It takes no key: ↵ typed for the app answers nothing. Allow does nothing
     /// until each line was whole on show; in a pane with no room for that, it asks for a larger one instead.
     pub(crate) fn render_applet_card(&self, pane: PaneId, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
@@ -656,6 +671,7 @@ impl Workspace {
         if seen.n != n {
             *seen = Seen { told: std::mem::take(&mut seen.told), fits: seen.fits, ..Seen::new(n) };
         }
+        seen.drawn = true;
         if card.seen() && seen.whole.is_none() {
             seen.whole = Some(Instant::now());
         }
@@ -761,6 +777,20 @@ pub(super) mod tests {
     /// Whether an app at `place`, its page `served`, may go on to be asked for.
     pub(crate) fn looked(place: &Place, design: Option<Listed>, served: Option<&[u8]>, bound: &Bound) -> bool {
         found(place, design.as_ref(), served, bound).is_some()
+    }
+
+    #[test]
+    fn a_dialog_a_frame_left_out_is_laid_out_anew_before_a_click() {
+        let whole = Some(Instant::now());
+        let mut seen = Seen { drawn: true, whole, fits: Fits::Yes, ..Seen::new(1) };
+        for _ in 0..2 {
+            seen.begins();
+            assert!((seen.fits == Fits::Yes, seen.whole) == (true, whole), "in each frame");
+            seen.drawn = true;
+        }
+        seen.begins();
+        seen.begins();
+        assert!((seen.fits == Fits::Unknown, seen.whole) == (true, None), "left out of one");
     }
 
     #[test]

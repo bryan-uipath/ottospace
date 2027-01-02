@@ -2689,7 +2689,7 @@ and stay shut. Listing only asks: as the app opens, one dialog over it lists eve
 **Allow selected**, or **Block all**; a line switched off is blocked. A single line has no switch: **Allow** or **Block**. What changes things on GitHub as you starts
 switched off, the rest on. The dialog also says where what the app has, and anything it saves, could go (a repository's app: in any worktree), and how long a yes holds. The page draws behind it, and a fetch for a line not answered waits.
 **Allow** works once every line was whole on show (with more than fit, `Scroll to see all 7`); **Block all** and × always. A pane with no room for a line and the buttons asks for a larger one instead.
-Only your click answers, never a key, a sneak label, a client or an agent, half a second after the dialog came or changed, and for Allow after the last line was seen, at the earliest. The answer is kept in `~/.ottospace/apps.json` (0600), outside the
+Only your click answers, never a key, a sneak label, a client or an agent, half a second after the dialog came, changed or came back on show (its tab was behind another), and for Allow after the last line was seen, at the earliest. The answer is kept in `~/.ottospace/apps.json` (0600), outside the
 app's folder; the ⋯ of its row and of its pane lists each (**Take back**, or **Ask again** for a no), at once: a call on its way ends.
 × is not now: nothing is kept, its calls fail (`unavailable`), and it asks as the app is next opened. Resting the pointer on the app's row, or `i` on it in list mode,
 shows each line it lists: allowed, blocked or not asked yet.
