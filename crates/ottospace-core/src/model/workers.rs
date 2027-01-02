@@ -1229,18 +1229,25 @@ impl Model {
 
     /// `pick`, a group's or a project's + in the open box: what the last one's brought goes, with what was read
     /// there; the user's own choice stays.
-    fn over_last_group(&mut self, pick: impl FnOnce(&mut Self)) {
+    /// `pick` false: nothing it could pick, all stays.
+    fn over_last_group(&mut self, pick: impl FnOnce(&mut Self) -> bool) {
         let users = self.place_chosen();
         let read_for = |m: &Model| (m.compose_repo(), m.compose_line().cloned());
         let (read, paths, line) = (read_for(self), self.known.paths.clone(), self.known_line.clone());
-        // A folder taken in it is the user's choice: it keeps its repository.
-        if self.compose_picked.grouped && self.compose_folder().is_none() {
+        let was = self.compose_picked.clone();
+        // A folder taken in it is the user's choice: it keeps its repository, while it is there.
+        let held = was.grouped && self.compose_folder().is_some();
+        if was.grouped && !held {
             let picked = &mut self.compose_picked;
             (picked.repo, picked.branch, picked.no_repo, picked.grouped) = (None, None, false, false);
             (self.known.paths, self.known_line) = (Vec::new(), None);
         }
-        pick(self);
-        self.compose_picked.grouped = self.place_chosen() != users;
+        if !pick(self) {
+            (self.compose_picked, self.known.paths, self.known_line) = (was, paths, line);
+            return;
+        }
+        let still = held && self.compose_folder().is_some();
+        self.compose_picked.grouped = still || self.place_chosen() != users;
         // The same line in the same checkout: the shell does not read it again.
         if read_for(self) == read {
             (self.known.paths, self.known_line) = (paths, line);
@@ -1258,7 +1265,7 @@ impl Model {
     }
 
     /// The open box's task in the Project view's `group`.
-    fn group_project(&mut self, group: Option<String>, effects: &mut Vec<Effect>) {
+    fn group_project(&mut self, group: Option<String>, effects: &mut Vec<Effect>) -> bool {
         let Some(name) = group else {
             self.pick_over('#', None);
             self.pick_over('>', None);
@@ -1267,15 +1274,16 @@ impl Model {
             if there.is_some_and(|repo| self.repo_named(&repo).is_some()) {
                 self.pick_over('%', None);
             }
-            return;
+            return true;
         };
         let repo = self.repos.iter().find(|repo| repo.name.eq_ignore_ascii_case(&name)).map(|repo| repo.path.clone());
         if let Some(path) = repo {
             self.pick_over('#', None);
-            return self.repo_new_task(path, None, effects);
+            self.repo_new_task(path, None, effects);
+            return true;
         }
         let repo = self.project_named(&name).and_then(|of| self.project_repo(&of.path));
-        self.pick_project(&name, repo);
+        self.pick_project(&name, repo)
     }
 
     /// A project's + in Projects: as its group's in Tasks, `repo` the one its note links.
@@ -1284,19 +1292,21 @@ impl Model {
     }
 
     /// The project `name` for the box's task, whichever its line had, and `repo` unless the line says where.
-    fn pick_project(&mut self, name: &str, repo: Option<String>) {
+    /// False: its picker does not offer it (a client wrote the line).
+    fn pick_project(&mut self, name: &str, repo: Option<String>) -> bool {
         // As its picker spells it: a task's `Atlas` stands for the folder `atlas`.
         // `équipe` and `Équipe` are two groups in Tasks: its own spelling first.
-        let names: Vec<String> = self.project_names().into_iter().map(|row| row.name).collect();
+        let rows = self.picker_rows('#').into_iter().filter(|row| row.kind != super::pickers::NONE);
+        let names: Vec<String> = rows.map(|row| row.name).collect();
         let own = names.iter().find(|n| n.eq_ignore_ascii_case(name));
         let listed = own.or_else(|| names.iter().find(|n| n.to_lowercase() == name.to_lowercase())).cloned();
-        // Not offered (a client wrote the line): the line's own stays, and its place.
         if listed.is_none() || !self.pick_over('#', listed) {
-            return;
+            return false;
         }
         if let Some(repo) = repo.filter(|_| !self.compose_place_said()) {
             self.pick_over('>', Some(repo));
         }
+        true
     }
 
     /// `compose_pick`, but only the line's read tags go: one that just looks it (`>results`, no repository) stays.
@@ -4658,6 +4668,10 @@ pub(super) mod tests {
         m.update(plus("beta"));
         let project = m.compose_draft().unwrap().project;
         assert_eq!((m.compose_folder(), project.as_deref()), (Some("./src/"), Some("beta")));
+        // Given up, its repository goes with the next +.
+        m.compose_folder = None;
+        m.update(plus("beta"));
+        assert_eq!(m.compose_draft().unwrap().repo.as_deref(), Some("web"));
     }
 
     /// Typed over what a group's + brought, a repository is the user's; a machine's one folder never is.
@@ -4706,6 +4720,8 @@ pub(super) mod tests {
         m.update(group_plus(TasksView::Project, Some("app")));
         m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("fix ./README.md".into()) });
         m.known_line = Some("fix ./README.md".into());
+        let id = m.file("a task".into(), 3, crate::tasks::State::Captured);
+        m.tasks.tag(id, Some("gamma".into()), None);
         m.update(group_plus(TasksView::Project, Some("gamma")));
         assert_eq!(m.known_line, None);
         // Another group of the same repository: as read, for the shell does not read it again.

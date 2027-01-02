@@ -1930,6 +1930,14 @@ mod tests {
         m.update(Action::OpenCompose { text: "fix #bare".into() }.sent_by(crate::Origin::Socket));
         m.put_compose_aside();
         assert_eq!((plus(&mut m, "app"), m.compose_line().map(String::as_str)), (None, Some("fix #bare")));
+        // But its own project is offered, with its repository; another's + then leaves both.
+        let mut m = new();
+        m.update(Action::OpenCompose { text: "fix #app".into() }.sent_by(crate::Origin::Socket));
+        m.put_compose_aside();
+        for name in ["app", "bare"] {
+            assert_eq!(plus(&mut m, name).as_deref(), Some("web"), "{name}");
+            assert_eq!(m.compose_draft().and_then(|draft| draft.project).as_deref(), Some("app"));
+        }
         // The repository one + brought goes with the next.
         let mut m = new();
         plus(&mut m, "app");
