@@ -155,7 +155,7 @@ impl Model {
         copy.or_else(|| self.pair_shows().then_some(Gives::Pair))
     }
 
-    /// The shell's word after each step, and as its window comes or goes, by a clock that only goes forward: what a
+    /// The shell's word as it draws, and as its window goes behind another app, by a clock that only goes forward: what a
     /// key gives now is in front of the user. None: Taloplex is behind another app.
     pub fn keys_seen(&mut self, now: Option<u64>) {
         let gives = self.gives();
@@ -178,18 +178,33 @@ impl Model {
     }
 
     /// The pane whose program asks to copy, and the ask, that ⌥⌘C answers: in the terminal the user put the keyboard
-    /// in, so a client that moves it has them answer no other program's.
+    /// in, so a client that moves it has them answer no other program's. Not while the sidebar or the drawer floats
+    /// over the panes: it may cover the ask, and a client opens either without taking the keyboard.
     pub fn copy_key(&self) -> Option<(PaneId, u64)> {
+        if self.on_left.is_some() && !self.sidebar_pinned || !self.drawer_collapsed() {
+            return None;
+        }
         let pane =
             self.keyboard_terminal().filter(|pane| self.keys_to_pane() && self.users_keys.pane == Some(*pane))?;
         self.copy_asks.get(&pane).filter(|ask| !ask.too_large).map(|ask| (pane, ask.id))
     }
 
+    /// The pairing takes Esc, ↵ and ⌘↵: Machines' list has the keyboard, and nothing over it takes one of them (a
+    /// menu, the Curtain, Ask's card with a proposal).
+    pub fn pairing_keys(&self) -> bool {
+        let listed = self.pairing.is_some() && self.sidebar() == Some(Section::Machines);
+        let over = || {
+            let ask = self.ask_keys();
+            let asks = ask.escape || ask.enter || ask.send;
+            asks || self.ask_covered() || self.agent.menu.is_some() || self.curtain.is_some()
+        };
+        listed && self.list.is_some() && self.mode() == Mode::List && !over()
+    }
+
     /// Pair shows, allowed on the worker, in the Machines list the user opened, with nothing over it.
     pub fn pair_shows(&self) -> bool {
         let allowed = matches!(self.pairing, Some(crate::workers::Pairing::Compare { allowed: true, .. }));
-        let shown = allowed && self.sidebar() == Some(Section::Machines) && self.mode() == Mode::List;
-        shown && self.curtain.is_none() && !self.ask_covered() && self.list_is_users()
+        allowed && self.pairing_keys() && self.list_is_users()
     }
 
     /// ⌘↵ is Pair.
@@ -583,6 +598,15 @@ mod tests {
             m.update(Action::ToggleKeys.sent_by(Origin::Socket));
         }
         assert_eq!(m.copy_key_at(u64::MAX), None, "covered between two of the shell's words");
+        m.keys_seen(Some(1_500));
+        m.update(Action::ToggleSection { section: Section::Repos }.sent_by(Origin::Socket));
+        m.keys_seen(Some(1_600));
+        assert!(m.keyboard_terminal().is_some() && m.copy_key_at(u64::MAX).is_none(), "under a client's sidebar");
+        m.update(Action::SidebarPin);
+        m.keys_seen(Some(1_700));
+        assert_eq!(ready(&m, 1_700), (false, true), "pinned, it is beside the panes");
+        m.update(Action::SidebarPin);
+        m.update(Action::ToggleSection { section: Section::Repos }.sent_by(Origin::Socket));
         m.update(Action::ToggleKeys.sent_by(Origin::Socket));
         m.update(asked("b"));
         m.keys_seen(Some(2_000));

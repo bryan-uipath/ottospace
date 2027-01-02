@@ -2927,6 +2927,15 @@ pub(super) mod tests {
             m.update(close);
             assert!(!m.pair_key(u64::MAX) && pairs_at(&mut m, 9_000), "{open:?}");
         }
+        // A pane's agent menu (⌘⌃V), and Ask's card with a proposal: theirs are Esc, ↵ and ⌘↵.
+        m.agent.menu = Some(crate::agent_mode::Menu { pane: 1, selected: Some(0) });
+        assert!(m.mode() == Mode::List && !m.pairing_keys() && !pairs_at(&mut m, 1_000), "the agent menu");
+        m.agent.menu = None;
+        let proposal = Some(crate::model::remote_say::Decision::Idea { text: "a city".into() });
+        m.ask_bar = Some(crate::model::ask_bar::AskBar { proposal, ..Default::default() });
+        assert!(m.ask_keys().escape && m.mode() == Mode::List, "{:?}", m.ask_bar);
+        assert!(!m.pairing_keys() && !pairs_at(&mut m, 1_000), "Ask's card");
+        m.ask_bar = None;
         // The Curtain too.
         m.update(Action::CurtainDraw { now: 1_000, seed: 7 });
         assert!(m.curtain.is_some() && !pairs_at(&mut m, 1_000));
