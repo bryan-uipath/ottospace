@@ -12,8 +12,10 @@ use crate::factory_work::Rides;
 /// One entry in words.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line {
-    /// Its number in the log.
+    /// Its number in the log: a try's, where it ended.
     pub n: u64,
+    /// Where it began.
+    pub from: u64,
     pub at: u64,
     pub said: String,
     /// What was found, asked or answered. Not ours: a clone's or an outsider's words may be in it.
@@ -142,7 +144,7 @@ fn line(entries: &[Entry], i: usize, id: Option<PacketId>) -> Option<Line> {
         }
         Event::Merged { .. } => "Merged".into(),
     };
-    Some(Line { n: *n, at: *at, said, more, attempt })
+    Some(Line { n: *n, from: *n, at: *at, said, more, attempt })
 }
 
 impl Canvas {
@@ -164,20 +166,24 @@ impl Model {
         then.and_then(|canvas| canvas.then.as_deref()).or_else(|| self.factory_log(factory))
     }
 
-    /// How packet `id` came about, and what became of it, in order: what each step came to, where it began.
-    pub fn factory_trail(&self, factory: &Factory, id: PacketId) -> Vec<Line> {
+    /// How packet `id` came about, and what became of it, in order, as `pane` shows it: a line a try, and that under way
+    /// at the moment on show says no more than was known.
+    pub fn factory_trail(&self, pane: PaneId, factory: &Factory, id: PacketId) -> Vec<Line> {
         let entries = self.factory_entries(factory);
+        let at = self.factory_canvas(pane).at();
         let mut lines: Vec<Line> = Vec::new();
         for i in trail(entries, id) {
             let Some(line) = line(entries, i, Some(id)) else { continue };
             match (&entries[i].event, lines.last_mut()) {
                 // Its label is how it is merged, not what became of it.
                 (Event::Tag { .. }, _) => {}
-                // A try is one line, where it started: how it ended, and under it what it was asked.
                 (Event::Ended { .. }, Some(last)) if last.attempt == line.attempt => {
-                    let asked = std::mem::take(&mut last.more);
-                    last.said = line.said;
-                    last.more = [line.more, format!("It was asked:\n{asked}")].join("\n\n");
+                    last.n = line.n;
+                    if at.is_none_or(|at| !(last.from..line.n).contains(&at)) {
+                        let asked = std::mem::take(&mut last.more);
+                        last.said = line.said;
+                        last.more = [line.more, format!("It was asked:\n{asked}")].join("\n\n");
+                    }
                 }
                 _ => lines.push(line),
             }
@@ -206,21 +212,23 @@ impl Model {
     /// `step`, if it is of the past `pane` shows: true.
     pub(super) fn factory_replay(&mut self, pane: PaneId, step: &Step) -> bool {
         let Some(factory) = self.factory_shown(pane) else { return false };
+        if !matches!(step, Step::Moment(_) | Step::Play(_) | Step::Next(_)) {
+            return false;
+        }
         let canvas = self.factory_canvas(pane);
         let entries = self.factory_entries(factory);
         let last = entries.last().map_or(0, |entry| entry.n);
         // Where it stops as it plays: at each that shows, or those of the packet whose trail is open.
-        let stops = || -> Vec<u64> {
+        let stops: Vec<u64> = {
             let all: Vec<usize> = canvas.trail.map_or_else(|| (0..entries.len()).collect(), |id| trail(entries, id));
             all.into_iter().filter(|i| entries[*i].event.shows()).map(|i| entries[i].n).collect()
         };
-        let after = |at: u64| stops().into_iter().find(|n| *n > at);
+        let after = |at: u64| stops.iter().copied().find(|n| *n > at);
         // None: as it is now. Else as of that entry, and whether it plays on.
         let (to, plays) = match step {
             Step::Moment(to) => (to.map(|n| n.max(1)).filter(|n| *n < last), false),
             Step::Play(false) => (canvas.at().filter(|at| *at < last), false),
             Step::Play(true) => {
-                let stops = stops();
                 // From now: the packet's start, or the last that was found.
                 let found = |n: &&u64| {
                     let entry = place(**n).and_then(|i| entries.get(i));
@@ -238,8 +246,7 @@ impl Model {
                 Some(next) => (Some(next), true),
                 None => (Some(*at).filter(|at| canvas.trail.is_some() && *at < last), false),
             },
-            Step::Next(_) => return true,
-            _ => return false,
+            _ => return true,
         };
         let then = to.and_then(|to| Some(Arc::new(State::replay(entries.get(..to as usize)?).ok()?)));
         let plays = plays && then.is_some();
@@ -299,19 +306,18 @@ mod tests {
         city.m.factory_canvas(city.pane)
     }
 
-    fn said(city: &City) -> Vec<String> {
-        let lines = city.m.factory_trail(&city.m.factories.listed[0], 1);
-        lines.into_iter().map(|line| line.said).collect()
+    fn trail_of(city: &City) -> Vec<Line> {
+        city.m.factory_trail(city.pane, &city.m.factories.listed[0], 1)
     }
 
     #[test]
     fn a_trail_says_how_a_packet_came_about_in_order() {
         let city = lived();
-        let said = said(&city);
+        let lines = trail_of(&city);
+        let said: Vec<&str> = lines.iter().map(|line| line.said.as_str()).collect();
         let (first, rest) = said.split_first().unwrap();
         assert!(first.starts_with("You put it in"), "{first}");
         assert_eq!(rest, ["fix is done", "review sends it back", "fix is done", "review approves"]);
-        let lines = city.m.factory_trail(&city.m.factories.listed[0], 1);
         let more = &lines[2].more;
         assert!(more.contains("- the menu is cut") && more.contains("It was asked:"), "{more}");
         // Each try has a conversation of its own.
@@ -349,7 +355,7 @@ mod tests {
     fn a_moment_is_as_it_was_and_changes_nothing() {
         let mut city = lived();
         let (now, factory) = (city.state().clone(), city.m.factories.listed[0].clone());
-        let started = city.m.factory_trail(&factory, 1)[1].n;
+        let started = trail_of(&city)[1].from;
         city.step(Step::Moment(Some(started)));
         let then = city.m.factory_seen(city.pane, &factory).unwrap().packet(1).unwrap().clone();
         assert_eq!(then.run.unwrap().station, "fix");
@@ -408,6 +414,19 @@ mod tests {
         let (line, title) = city.m.factory_moment(city.pane, &factory).unwrap();
         assert_eq!(line.said, "review sends it back");
         assert!(title.is_some());
+    }
+
+    #[test]
+    fn a_try_under_way_then_does_not_say_how_it_ends() {
+        let mut city = lived();
+        let review = trail_of(&city)[2].clone();
+        assert!(review.from < review.n);
+        city.step(Step::Moment(Some(review.from)));
+        let then = &trail_of(&city)[2];
+        assert_eq!(then.said, "review starts");
+        assert!(!then.more.contains("the menu is cut"), "{}", then.more);
+        city.step(Step::Moment(Some(review.n)));
+        assert_eq!(trail_of(&city)[2], review);
     }
 
     #[test]

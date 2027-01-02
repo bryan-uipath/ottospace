@@ -33,16 +33,14 @@
 {"sleep_ms": 1500}
 {"write": "agent-record/ask-2", "text": ""}
 {"until": "viewers.1.factory.held.4", "is": 1}
-{"sleep_ms": 1500}
-{"sleep_ms": 600}
+{"sleep_ms": 2100}
 {"write": "agent-record/ask-3", "text": ""}
 {"until": "viewers.1.factory.held.5", "is": 1}
 {"sleep_ms": 1800}
 {"click": "factory-station:1:land"}
 {"sleep_ms": 1500}
 {"click": "factory-land:1:1"}
-{"sleep_ms": 4200}
-{"sleep_ms": 900}
+{"sleep_ms": 5100}
 {"write": "checks", "text": "FAILURE"}
 {"until": "viewers.1.factory.moving", "is": 1}
 {"sleep_ms": 1200}
@@ -75,7 +73,7 @@
 {"sleep_ms": 1200}
 {"click": "factory-landed:1"}
 {"sleep_ms": 1500}
-{"click": "factory-open:1:1"}
+{"click": "factory-packet:1:1"}
 {"sleep_ms": 2200}
 {"shot": "trail"}
 {"click": "factory-step:1:2"}
@@ -83,7 +81,7 @@
 {"sleep_ms": 2200}
 {"shot": "then"}
 {"click": "factory-play:1"}
-{"until": "viewers.1.factory.at", "is": 7}
+{"until": "viewers.1.factory.at", "is": 10}
 {"sleep_ms": 1500}
 {"shot": "plays"}
 {"until": "viewers.1.factory.plays", "is": false}

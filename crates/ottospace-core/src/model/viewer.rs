@@ -159,7 +159,7 @@ impl Model {
             }
             step => step,
         };
-        if let Some(canvas) = self.factory_canvas_mut(pane).filter(|_| !replays) {
+        if !replays && let Some(canvas) = self.factory_canvas_mut(pane) {
             canvas.step(step);
         }
         if !self.by_user {

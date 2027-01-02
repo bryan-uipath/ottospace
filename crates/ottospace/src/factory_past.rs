@@ -35,8 +35,6 @@ pub struct Pasts {
     plays: RefCell<HashMap<PaneId, Replay>>,
     /// The entries played to their end.
     over: RefCell<Vec<(PaneId, u64)>>,
-    /// Where each time bar is.
-    bars: RefCell<HashMap<PaneId, Bounds<Pixels>>>,
 }
 
 /// One entry, played again.
@@ -108,12 +106,11 @@ impl Workspace {
         }
         let shown = |id: &PaneId| self.model.factory_shown(*id).is_some();
         self.floors.past.plays.borrow_mut().retain(|id, _| shown(id));
-        self.floors.past.bars.borrow_mut().retain(|id, _| shown(id));
     }
 
     /// `pane`'s city as of `x` on its time bar.
     pub(crate) fn time_to(&mut self, pane: PaneId, x: Pixels, window: &Window, cx: &mut Context<Self>) {
-        let bar = self.floors.past.bars.borrow().get(&pane).copied();
+        let bar = self.controls.bounds(&format!("factory-time:{pane}"));
         let last = self.model.factory_shown(pane).map_or(0, |factory| self.model.factory_entries(factory).len());
         let Some(bar) = bar.filter(|bar| bar.size.width > px(0.) && last > 0) else { return };
         let share = ((x - bar.origin.x) / bar.size.width).clamp(0., 1.);
@@ -123,17 +120,22 @@ impl Workspace {
 
     /// At the city's foot: ▶, all that was written of it with what shows lit, and in its past when that is and what it was.
     /// An entry each has the same room: nights are not empty.
-    pub(crate) fn time_bar(&self, id: PaneId, factory: &Factory, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn time_bar(
+        &self,
+        id: PaneId,
+        factory: &Factory,
+        trail: Option<&[Line]>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let entries = self.model.factory_entries(factory);
         let seen = self.model.factory_canvas(id);
         let last = entries.last()?.n;
         let at = seen.at();
-        let trail = seen.trail.map(|packet| self.model.factory_trail(factory, packet));
         let shown = at.unwrap_or(last);
         let marks: Vec<(f32, theme::Token)> = entries
             .iter()
             .filter_map(|entry| {
-                let on = match &trail {
+                let on = match trail {
                     Some(lines) => lines.binary_search_by_key(&entry.n, |line| line.n).is_ok(),
                     None => matches!(entry.event, Event::Found { .. } | Event::Added { .. } | Event::Merged { .. }),
                 };
@@ -145,13 +147,10 @@ impl Workspace {
                 Some((entry.n as f32 / last as f32, color))
             })
             .collect();
-        let bars = cx.entity();
         let share = shown as f32 / last as f32;
         let past = at.is_some();
         let line = canvas(
-            move |bounds, _, cx| {
-                bars.read(cx).floors.past.bars.borrow_mut().insert(id, bounds);
-            },
+            |_, _, _| (),
             move |bounds, (), window, _| {
                 let (left, wide) = (bounds.origin.x, bounds.size.width);
                 let middle = bounds.origin.y + bounds.size.height / 2.;
@@ -191,24 +190,19 @@ impl Workspace {
             .child(line.absolute().size_full())
             .child(self.controls.mark(track))
             .on_mouse_down(MouseButton::Left, press);
-        let button = |mark: String, face: ui::Face, tip: &'static str, step: Step, cx: &mut Context<Self>| {
-            let click = cx.listener(move |this, _, window, cx| this.floor_step(id, step.clone(), window, cx));
-            ui::button(ElementId::Name(mark.clone().into()), ui::Button::Ghost(face), ui::State::Rest)
-                .child(self.controls.mark(mark))
-                .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.into()))))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(click)
+        let button = |mark: String, face: &'static str, tip: &str, step: Step, cx: &mut Context<Self>| {
+            let button = self.packet_act(id, (mark, ui::Face::Label(face.into()), true), tip, step, cx);
+            button.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         };
         let (face, tip) = match seen.plays {
             true => ("⏸", "Hold"),
             false if trail.is_some() => ("▶", "Replay this packet"),
             false => ("▶", if past { "Play on" } else { "Replay since the last find" }),
         };
-        let play = button(format!("factory-play:{id}"), ui::Face::Label(face.into()), tip, Step::Play(!seen.plays), cx);
-        let now = past.then(|| {
-            let face = ui::Face::Label("Now".into());
-            button(format!("factory-now:{id}"), face, "Back to now", Step::Moment(None), cx)
-        });
+        let play = button(format!("factory-play:{id}"), face, tip, Step::Play(!seen.plays), cx);
+        // Its room is kept: the bar does not move under a drag that begins its past.
+        let now = past.then(|| button(format!("factory-now:{id}"), "Now", "Back to now", Step::Moment(None), cx));
+        let now = div().flex_none().w(px(40.)).flex().justify_end().children(now);
         let said = self.model.factory_moment(id, factory).map(|(line, title)| {
             let (day, hour) = when(line.at);
             let words = title.map_or(line.said.clone(), |title| format!("{} · {title}", line.said));
@@ -216,7 +210,7 @@ impl Workspace {
             let time = div().flex_none().text_color(rgb(theme::WARNING)).child(format!("Past · {day}, {hour}"));
             div().flex().gap_2().px_1().child(time).child(div().flex_1().min_w_0().truncate().child(words))
         });
-        let row = div().flex().items_center().gap_2().child(play).child(track).children(now);
+        let row = div().flex().items_center().gap_2().child(play).child(track).child(now);
         let bar = div().absolute().bottom_2().left_2().right_2().flex().flex_col().text_xs();
         Some(bar.text_color(rgb(theme::TEXT)).children(said).child(row).into_any_element())
     }
@@ -230,20 +224,31 @@ impl Workspace {
         format!("{} ago", progress::duration(self.model.now().saturating_sub(at)))
     }
 
-    /// `3 landed`: a click lists them.
-    pub(crate) fn landed_word(&self, id: PaneId, landed: usize, cx: &Context<Self>) -> AnyElement {
+    /// `3 landed`, or with none `2 done with`: a click lists them, those taken out too.
+    pub(crate) fn done_word(
+        &self,
+        id: PaneId,
+        factory: &Factory,
+        landed: usize,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let done = || Some(self.model.factory_seen(id, factory)?.packets().filter(|packet| !packet.open()).count());
+        let said = match landed {
+            0 => format!("· {} done with", done().filter(|done| *done > 0)?),
+            landed => format!("· {landed} landed"),
+        };
         let mark = format!("factory-landed:{id}");
         let on = !self.model.factory_canvas(id).done;
-        div()
+        let word = div()
             .id(ElementId::Name(mark.clone().into()))
             .relative()
             .child(self.controls.mark(mark))
-            .child(format!("· {landed} landed"))
+            .child(said)
             .cursor_pointer()
             .hover(|s| s.text_color(rgb(theme::TEXT)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(move |this, _, window, cx| this.floor_step(id, Step::Past(on), window, cx)))
-            .into_any_element()
+            .on_click(cx.listener(move |this, _, window, cx| this.floor_step(id, Step::Past(on), window, cx)));
+        Some(word.into_any_element())
     }
 
     /// The packets that were at `station` then.
@@ -281,10 +286,16 @@ impl Workspace {
     }
 
     /// The open card of its past: a packet's trail, or the packets done with.
-    pub(crate) fn past_card(&self, id: PaneId, factory: &Factory, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn past_card(
+        &self,
+        id: PaneId,
+        factory: &Factory,
+        trail: Option<&[Line]>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let seen = self.model.factory_canvas(id);
-        if let Some(packet) = seen.trail {
-            return self.trail_card(id, factory, packet, cx);
+        if let Some((packet, lines)) = seen.trail.zip(trail) {
+            return self.trail_card(id, factory, (packet, lines), cx);
         }
         let log = self.model.factory_seen(id, factory).filter(|_| seen.done)?;
         let mut done: Vec<&Packet> = log.packets().filter(|packet| !packet.open()).collect();
@@ -308,12 +319,17 @@ impl Workspace {
     }
 
     /// How packet `n` came about: a line for each entry, the one on show open. A click goes there.
-    fn trail_card(&self, id: PaneId, factory: &Factory, n: PacketId, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn trail_card(
+        &self,
+        id: PaneId,
+        factory: &Factory,
+        (n, lines): (PacketId, &[Line]),
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let packet = self.model.factory_log(factory)?.packet(n)?;
-        let lines = self.model.factory_trail(factory, n);
         let at = self.model.factory_canvas(id).at();
         // The last of its own by then.
-        let open = lines.iter().rposition(|line| at.is_none_or(|at| line.n <= at));
+        let open = lines.iter().rposition(|line| at.is_none_or(|at| line.from <= at));
         let mut day = String::new();
         let rows = lines.iter().enumerate().flat_map(|(i, line)| {
             let (on, hour) = when(line.at);
@@ -347,7 +363,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (n, color) = (line.n, if later { theme::MUTED } else { theme::TEXT });
-        let mark = format!("factory-step:{id}:{n}");
+        let mark = format!("factory-step:{id}:{}", line.from);
         let go = cx.listener(move |this, _, window, cx| this.floor_step(id, Step::Moment(Some(n)), window, cx));
         let time = div().flex_none().w(px(38.)).text_color(rgb(theme::MUTED)).child(hour.to_string());
         let talk =

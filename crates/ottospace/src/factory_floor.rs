@@ -27,7 +27,7 @@ use ottospace_core::pr_links::Link;
 use ottospace_core::progress;
 use ottospace_core::space::{Camera, Solid, View, WIDE};
 use ottospace_core::theme::Token;
-use ottospace_core::{Action, Origin, PaneId, city_kinds, lod, scene, theme};
+use ottospace_core::{Action, Origin, PaneId, city_kinds, lod, scene, theme, transcript};
 
 use crate::boxes_gpu::{Gpu, Instance, Look, Shown, Standing};
 use crate::city::{
@@ -525,6 +525,8 @@ impl Workspace {
     /// What is so, the packets just moved still on their way.
     fn floor_now(&self, id: PaneId, factory: &Factory, window: &Window) -> Work {
         if let Some(work) = self.floor_then(id, factory, window) {
+            // What moves now is there when its past is left.
+            self.floors.rides.borrow_mut().remove(&id);
             return work;
         }
         let mut work = self.model.factory_work(factory);
@@ -549,6 +551,9 @@ impl Workspace {
     pub(crate) fn floor_rides(&self, file: &str, entry: &Entry) {
         for id in self.model.drawn_panes() {
             let Some(factory) = self.model.factory_shown(id).filter(|factory| factory.file == file) else { continue };
+            if self.model.factory_canvas(id).then.is_some() {
+                continue;
+            }
             let mut all = self.floors.rides.borrow_mut();
             let of = rides_of(factory);
             let riding = all.entry(id).or_default();
@@ -646,7 +651,7 @@ impl Workspace {
                 let listed = self.model.repos.iter().any(|listed| listed.path == repo);
                 let said = ottospace_core::repos::name_of(repo);
                 let said = if listed { said } else { format!("{said}: add it in Repos to see its code") };
-                let landed = (key.work.landed > 0).then(|| self.landed_word(id, key.work.landed, cx));
+                let landed = self.done_word(id, factory, key.work.landed, cx);
                 let name = name.flex().gap_1().child(said).children(landed);
                 Some(there.child(name).into_any_element())
             });
@@ -711,7 +716,8 @@ impl Workspace {
             said.child(format!("{what} changed"))
         });
         let open = factory.stations.iter().find(|station| picked.picked.as_deref() == Some(&station.id));
-        let past = self.past_card(id, factory, cx);
+        let trail = picked.trail.map(|packet| self.model.factory_trail(id, factory, packet));
+        let past = self.past_card(id, factory, trail.as_deref(), cx);
         let card = match open {
             _ if past.is_some() => past,
             Some(station) => Some(self.station_card(id, factory, station, cx)),
@@ -742,7 +748,7 @@ impl Workspace {
                     .child(said)
             }))
             .child(tools)
-            .children(self.time_bar(id, factory, cx))
+            .children(self.time_bar(id, factory, trail.as_deref(), cx))
             .children(changed)
             .children(card)
             .into_any_element()
@@ -861,7 +867,7 @@ impl Workspace {
                     let when = self.past_when(id, found.at);
                     row("Found", format!("{} · {when}", said.into_iter().flatten().collect::<Vec<_>>().join(" · ")))
                 }));
-                let why = found.filter(|found| found.failed).map(|found| found.said.clone());
+                let why = found.filter(|found| found.failed).map(|found| transcript::clean(&found.said));
                 rows.extend(why.map(|why| div().text_color(rgb(theme::WARNING)).child(why)));
                 let off = self.model.factory_power(factory) != Power::On && !factory.own;
                 let queue = station.to.first().map_or("", |(_, to)| to);
@@ -947,7 +953,7 @@ impl Workspace {
     /// A text of a station's card, scrolled when long. A clone's may hide or reorder text: such marks are written out.
     pub(crate) fn told_text(&self, area: String, said: &str) -> gpui::Div {
         let text = div().id(ElementId::Name(format!("{area}-text").into())).max_h(px(160.)).overflow_y_scroll();
-        self.bars.area(&area, text.child(ottospace_core::transcript::clean(said)), theme::RAISED)
+        self.bars.area(&area, text.child(transcript::clean(said)), theme::RAISED)
     }
 
     /// The packets that wait in queue `station`, the next to go first, and the line a new one is written in.
@@ -1036,7 +1042,7 @@ impl Workspace {
     }
 
     /// A small button of a packet's row.
-    fn packet_act(
+    pub(crate) fn packet_act(
         &self,
         id: PaneId,
         (mark, face, can): (String, ui::Face, bool),
@@ -1059,7 +1065,7 @@ impl Workspace {
         let about = packet.found.as_ref().map(|found| format!("\n\n{}", found.about)).unwrap_or_default();
         let tip = format!("{}\nHow it came about{about}", packet.title);
         let open = cx.listener(move |this, _, window, cx| this.floor_step(id, Step::Trail(Some(n)), window, cx));
-        let mark = format!("factory-open:{id}:{n}");
+        let mark = format!("factory-packet:{id}:{n}");
         div()
             .id(ElementId::Name(mark.clone().into()))
             .relative()
@@ -1466,7 +1472,7 @@ impl Workspace {
 /// How a packet's last try ended: a line of it, all on hover. Its agent's words in quotes, never taken for ours; a
 /// clone's words may be in them. `word`: ours, before them; `more`: theirs, on hover alone.
 fn packet_said(id: impl Into<ElementId>, word: &str, (how, said): &(How, String), more: &str) -> AnyElement {
-    let said = ottospace_core::transcript::clean(&format!("{said}{more}"));
+    let said = transcript::clean(&format!("{said}{more}"));
     let line = said.lines().next().unwrap_or_default();
     let (line, color) = match how {
         How::Done => (format!("“{line}”"), theme::MUTED),
