@@ -20946,6 +20946,12 @@ fn the_page_draws_the_permission_card_and_answers_it_as_the_user_does() {
     assert_eq!(page(&otto)["foot"]["draft"], true, "the composer stays the page's");
     assert!(first["rect"].is_array(), "{first}");
 
+    // No letters answer it: its buttons have no sneak label, its Message has.
+    otto.user_key("cmd-;");
+    let labels = sneak_labels(&otto.call(json!({"cmd": "state"})));
+    assert!(labels.contains_key("talk:chat-deny-note"), "{labels:?}");
+    assert!(!labels.contains_key("talk:chat-allow") && !labels.contains_key("talk:chat-deny"), "{labels:?}");
+    otto.user_key("escape");
     // A client's click and the user's ↵ answer nothing.
     otto.card_drawn();
     otto.click(at(otto.control("talk:chat-allow"), 0.5, 0.5), 1);
@@ -34653,6 +34659,10 @@ fn a_word_is_explained_by_the_users_language_server() {
     assert!(asked.as_str().is_some_and(|repo| repo.ends_with("/harbour")), "{asked}");
     assert_eq!(otto.raw(&json!({"cmd": "key", "keys": "enter"}).to_string())["ok"], false, "a client's");
     assert_eq!(otto.call(json!({"cmd": "state"}))["language"]["servers"], json!([]));
+    let labels = sneak(&otto).1;
+    assert!(labels.contains_key("language:not") && !labels.contains_key("language:on"), "no letters: {labels:?}");
+    otto.user_key("escape");
+    assert!(hover(&otto, "trust").is_some(), "still asked");
     otto.user_click(at(otto.control("language:on"), 0.5, 0.5));
     let text = otto.wait_for("the answer", |o| hover(o, "text"));
     assert!(text.as_str().is_some_and(|text| text.contains("const tide")), "{text}");
