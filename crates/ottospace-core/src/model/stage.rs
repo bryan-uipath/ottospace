@@ -96,7 +96,7 @@ impl Model {
     /// The ⋯ menu's row for `pane`: over, or back.
     pub(crate) fn stage_item(&self, pane: PaneId) -> Option<Item> {
         let back = self.stage() == Some(pane);
-        (self.side_rail().is_some() && self.stage_takes(pane)).then_some(Item::Stage { back })
+        (self.side_rail_apart().is_some() && self.stage_takes(pane)).then_some(Item::Stage { back })
     }
 
     /// As `stage_item`, of task `id`'s conversation.
@@ -113,7 +113,7 @@ impl Model {
             self.side_rail.stage = None;
             return;
         }
-        let why = match (self.side_rail().is_some(), self.stage_takes(pane)) {
+        let why = match (self.side_rail_apart().is_some(), self.stage_takes(pane)) {
             (false, _) => Some(NO_DISPLAY),
             (_, false) => Some(NOT_MOVED),
             // A picture being drawn on stays where its tools are.

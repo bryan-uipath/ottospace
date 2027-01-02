@@ -3369,6 +3369,7 @@ const MAKERS: &[Make] = &[
                 r#"{"theme": "Dracula"}"#,
                 r#"{"theme": {"file": "~/a.json"}}"#,
                 r#"{"rail_apps": ["Slack", "Notes"]}"#,
+                r#"{"rail_one_display": true}"#,
                 r#"{"editor": {"vim": true, "relative_numbers": true, "ignore_whitespace": true}}"#,
                 r#"{"summarize": {"task_names": false, "suggested_reply": false}}"#,
                 r#"{"summarize": {"task_summaries": false}}"#,
@@ -3965,7 +3966,7 @@ const MAKERS: &[Make] = &[
                     _ => Act::Forget { app, bundle },
                 }
             }
-            _ => Act::Pointer { x, y, now: g.rng.below(2000) as u64 },
+            _ => Act::Pointer { x, y, now: g.rng.below(2000) as u64, held: g.rng.one_in(4) },
         })
     },
     |g| g.desktop_windows(),
@@ -4010,7 +4011,13 @@ const MAKERS: &[Make] = &[
             let name = g.name(&["atlas", "Q4 plans", ""]).to_string();
             vec![Tag { name, folder: Some("/s/atlas".into()), ..Tag::default() }]
         };
-        Action::ConfigTs(match g.rng.below(41) {
+        Action::ConfigTs(match g.rng.below(44) {
+            41 | 42 => Step::RepoRead { repo: g.repo_path(), hash: (!g.rng.one_in(4)).then(|| hash(g)) },
+            43 => {
+                let own = OwnLayer { title: "Sentry".into(), heat: g.rng.coin(), ..OwnLayer::default() };
+                let said = if g.rng.coin() { Ok(vec![own]) } else { Err(g.text()) };
+                Step::RepoRan { repo: g.repo_path(), hash: hash(g), said }
+            }
             32 => Step::LayerAct { folder, layer, action: g.rng.below(2) as u8 },
             27 => {
                 let points = ("Tickets".into(), Mark::PointsAt, tags(g));
@@ -6028,9 +6035,11 @@ fn check(m: &Model) -> Result<(), String> {
         ensure!(rows == listed && rows.len() == places.len(), "the rail lists {rows:?} of {listed:?}");
         ensure!(places.is_sorted_by_key(|place| place.part), "the rail's list is out of order: {places:?}");
     }
-    // The side rail is never on ottospace's display, and pinned it is out.
+    // The side rail is on ottospace's display only if that is the only one, and pinned it is out.
     if let Some(rail) = m.side_rail() {
-        ensure!(Some(rail.display) != m.main_display(), "the side rail is on Taloplex's display");
+        let shared = Some(rail.display) == m.main_display();
+        ensure!(!shared || rail.alone && m.displays.len() == 1, "the side rail is on Taloplex's display");
+        ensure!(!rail.alone || !rail.code && rail.stage.is_none(), "a backdrop under a side rail alone");
         ensure!(rail.out || !rail.pinned, "a pinned side rail is in");
         let read = m.rail_lines().iter().filter(|l| matches!(l, rail_review::Line::File { done: true, .. })).count();
         ensure!(read <= m.rail_done(), "more files drawn read than are");
@@ -11621,16 +11630,25 @@ impl Run {
                     "{origin:?}'s {action:?} lets items run"
                 ),
                 // Of a layer that is on alone, of the text turned on or Taloplex's own; picked by the user alone.
-                Effect::ConfigTsPins { hash, title, folder, action: button, ask: _ } => {
+                Effect::ConfigTsPins { hash, repo, title, folder, action: button, ask: _ } => {
                     let all = m.city_layers_on(folder);
-                    let on = all.iter().any(|(own, _)| own.layer.title == *title && own.built_in == hash.is_none());
+                    let on = all.iter().any(|(own, _)| {
+                        own.layer.title == *title && own.built_in == hash.is_none() && own.repo == repo.as_deref()
+                    });
                     ensure!(on && origin != Origin::Socket, "{origin:?}'s {action:?} reads {title:?}");
-                    ensure!(hash.is_none() || m.config_ts.on == *hash, "{action:?} reads a text not on");
+                    ensure!(
+                        hash.is_none() || repo.is_some() || m.config_ts.on == *hash,
+                        "{action:?} reads a text not on"
+                    );
                     // A button runs by the user's press alone.
                     let pressed =
                         user && matches!(action, Action::ConfigTs(crate::model::config_ts::Step::LayerAct { .. }));
                     ensure!(button.is_none() || pressed, "{origin:?}'s {action:?} pressed one");
                 }
+                Effect::ConfigTsRepo { repo, .. } => ensure!(
+                    origin != Origin::Socket && m.repos.iter().any(|of| of.path == *repo),
+                    "{origin:?}'s {action:?} runs the file of {repo}"
+                ),
                 Effect::ConfigTsFailed { .. } | Effect::ConfigTsKeyTaken { .. } => {
                     ensure!(origin != Origin::Socket && matches!(action, Action::ConfigTs(_)), "{action:?} failed it")
                 }

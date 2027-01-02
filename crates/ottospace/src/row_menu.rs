@@ -569,24 +569,35 @@ impl Workspace {
         if !pins && menu.row != MenuOf::CityLayers(At::Rail) {
             return None;
         }
-        let layers = self.model.city_layers;
         let dir = self.model.empty_folder(At::Rail).unwrap_or_default();
         let on = self.model.city_layers_on(dir);
         let own = self.model.own_layers_at(dir);
-        let first = own.first().map(|own| own.id);
-        let ours = layers.picks().map(|pick| {
+        let repo = self.model.layers_repo(dir).map_or("", |repo| &repo.name);
+        let mut under = None;
+        // Its heading, where the row before is under another.
+        let mut headed = |head: &str| (under.as_deref() != Some(head)).then(|| under.insert(head.to_string()).clone());
+        let row = |item: &Item| match item {
             // How the rest looks: its four under one heading.
-            let head = (pick == Pick::Rest(Rest::Solid)).then_some(REST);
-            (head, Some(layers.has(pick)), pick.name().to_string())
-        });
-        let theirs = own.iter().map(|own| {
-            let head = (first == Some(own.id)).then_some("config.ts");
-            (head, Some(on.iter().any(|(of, _)| of.id == own.id)), own.layer.title.clone())
-        });
-        let all: Vec<_> = match pins {
-            true => items.iter().map(|item| (None, None, self.model.menu_label(*item))).collect(),
-            false => ours.chain(theirs).collect(),
+            Item::CityLayer(pick) => {
+                let head = (*pick == Pick::Rest(Rest::Solid)).then(|| REST.to_string());
+                // Checked as the menu has it: no ground is while a layer's heat is on.
+                let has = self.model.menu_label(*item).starts_with('✓');
+                (head, Some(has), pick.name().to_string())
+            }
+            Item::OwnLayer(id) => {
+                let own = own.iter().find(|own| own.id == *id);
+                let head = headed(own.and_then(|own| own.repo).map_or("config.ts", |_| repo));
+                let title = own.map(|own| own.layer.title.clone()).unwrap_or_default();
+                (head, Some(on.iter().any(|(of, _)| of.id == *id)), title)
+            }
+            // Under its repository's name: why comes first, as the menu is narrow.
+            Item::RepoConfig => {
+                let why = self.model.repo_layers_failed(dir).map(|(_, why)| why).unwrap_or_default();
+                (headed(repo), Some(false), format!("Failed: {why}"))
+            }
+            _ => (None, None, self.model.menu_label(*item)),
         };
+        let all: Vec<_> = items.iter().map(row).collect();
         let rows = all.into_iter().enumerate().map(|(index, (head, has, name))| {
             let heading = head.map(|head| {
                 let line = div().mt_1().pt_1().border_t_1().border_color(rgb(theme::BORDER));

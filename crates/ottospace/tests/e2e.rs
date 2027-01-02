@@ -26512,6 +26512,46 @@ fn the_side_rail_comes_out_at_the_far_edge_and_swaps_displays_with_ottospace() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// `rail_one_display`: with one display the rail is there, at the right edge, with no pin; its first button
+/// brings ottospace forward, its Code button turns the panes over.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_one_display_the_side_rail_is_there_if_the_settings_say_so() {
+    let home = user_folder("side-rail-one", r#"{"repos": [], "rail_one_display": true}"#);
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "side_rail"),
+        ("OTTOSPACE_REDUCE_MOTION", "1"),
+    ];
+    let otto = Otto::launch_with("side-rail-one", &env);
+    let state = || otto.call(json!({"cmd": "state"}));
+    let press = |id: &str| otto.user_click(at(otto.wait_for(id, |o| o.control_opt(id)), 0.5, 0.5));
+    let built_in = json!({"uid": "built-in", "frame": [0, 0, 1600, 1000], "scale": 2});
+    otto.call(json!({"cmd": "displays_set", "displays": [built_in.clone()], "main": "built-in"}));
+    otto.wait_for("the rail", |_| (state()["side_rail"]["alone"] == true).then_some(()));
+    for now in [1000, 1200] {
+        otto.call(json!({"cmd": "side_rail", "at": [1599.0, 500.0], "now": now}));
+    }
+    let rail = &state()["side_rail"];
+    assert_eq!((&rail["side"], &rail["out"]), (&json!("right"), &json!(true)));
+    press("side-rail:home");
+    otto.wait_for("ottospace forward", |_| (state()["counts"]["main_fronts"] == 1).then_some(()));
+    // By its sneak label too, typed by the user: the rail heeds no client.
+    let label = sneak(&otto).1["side-rail:home"].clone();
+    otto.user_key(&letters(&label));
+    otto.wait_for("ottospace forward again", |_| (state()["counts"]["main_fronts"] == 2).then_some(()));
+    assert!(otto.control_opt("side-rail:pin").is_none(), "a pin on a rail alone");
+    press("side-rail:code");
+    otto.wait_for("the code in the panes' place", |_| (state()["code_button"]["here"] == true).then_some(()));
+    assert_eq!(state()["side_rail"]["code"], false);
+    // A second display: the rail goes there, its pin with it.
+    let right = json!({"uid": "right", "frame": [1600, 0, 1920, 1080], "scale": 1});
+    let two = otto.call(json!({"cmd": "displays_set", "displays": [built_in, right], "main": "built-in"}));
+    assert_eq!((&two["side_rail"]["display"], &two["side_rail"]["alone"]), (&json!(1), &json!(false)));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// The function the caret of the rail's diff is in: who calls it and what it uses, as arcs over the city, listed at
 /// a click, each way alone too; the caret out of it, none.
 #[test]
@@ -43392,6 +43432,76 @@ fn config_ts_gives_a_city_heat_in_place_of_its_ground() {
     heated();
     pick("Layer of config.ts");
     cool();
+}
+
+/// A repository's own `.ottospace/config.ts`, with the user's off: its layer is in its city's menu, read in the sandbox by the
+/// app's own bun, from what git tracks; a save that fails keeps it and says so in the menu, and the next is read again.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn config_ts_of_a_repository_gives_its_city_a_layer() {
+    let root = support::temp(&format!("ottospace-e2e-config-ts-repo-{}", std::process::id()));
+    let app = root.join("repos/app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::create_dir(app.join(".ottospace")).unwrap();
+    for name in ["a", "b", "c"] {
+        std::fs::write(app.join(format!("src/{name}.rs")), "fn made_up() {}\n".repeat(40)).unwrap();
+    }
+    let write = |text: &str| std::fs::write(app.join(".ottospace/config.ts"), text).unwrap();
+    let layer = |ends: &str| {
+        write(&format!(
+            "import {{ cityLayer }} from \"taloplex\";\ncityLayer(\"Secret layer\", {{ pins: async ({{ files, read }}) => {{\n\
+             const paths = (await files()).filter((path) => path.endsWith(\"{ends}\"));\n\
+             return (await read(paths)).map((text, n) => ({{ path: paths[n], title: `Secret ${{text.length}}` }})); }} }});\n"
+        ))
+    };
+    layer("a.rs");
+    git(&app, &["init", "-q", "-b", "main"]);
+    git(&app, &["add", "."]);
+    let app = app.canonicalize().unwrap();
+    let home = user_folder("config-ts-repo", &json!({"repos": [app], "restore_layout": false}).to_string());
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "config_ts"),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+    ];
+    let otto = Otto::launch_with("config-ts-repo", &env);
+    let state = || {
+        let state = otto.drawn();
+        assert!(!state.to_string().contains("Secret"), "the user's words");
+        state
+    };
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    otto.call(json!({"cmd": "close"}));
+    otto.wait_for("its layer, off", |_| {
+        let state = state();
+        (state["config_ts"]["layers"].as_array()?.len() == 1 && state["city"]["layers"] == json!([])).then_some(())
+    });
+    let pick = |label: &str| {
+        otto.user_click(at(otto.control("city:layers:tab"), 0.5, 0.5));
+        let items = otto.wait_for("the menu", |_| state()["row_menu"]["items"].as_array().cloned());
+        let row = items.iter().position(|item| item["label"] == label).expect(label);
+        otto.user_click(at(otto.control(&format!("row-menu:{row}")), 0.5, 0.5));
+    };
+    pick("Layer of config.ts");
+    let on = |what: &str, pins: usize, failed: bool| {
+        otto.wait_for(what, |_| {
+            let on = state()["city"]["layers"][0].clone();
+            (on["pins"] == pins && on["failed"] == failed && on["reading"] == false).then_some(())
+        })
+    };
+    on("its pin", 1, false);
+    write("no()");
+    on("the pin kept, as the save failed", 1, true);
+    layer(".rs");
+    on("each file's pin", 3, false);
+    write("no()");
+    on("it fails again", 3, true);
+    pick("config.ts failed");
+    otto.wait_for("the file, opened", |_| {
+        let shown =
+            |pane: &Value| pane["kind"]["path"].as_str().is_some_and(|path| path.ends_with(".ottospace/config.ts"));
+        state()["state"]["panes"].as_array()?.iter().any(shown).then_some(())
+    });
 }
 
 /// The Apps section (`apps` flag): a made-up app opens in its pane by the user's click alone, keeps

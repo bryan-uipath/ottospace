@@ -18,11 +18,13 @@ import {
   checkedTags,
   contextOf,
   failed,
+  hold,
   idle,
   layers,
   lines,
   pinned,
   registered,
+  repoAt,
   sections,
   statuses,
   tagLists,
@@ -48,10 +50,11 @@ type Said =
 
 // `boxed.rs` names it so. Not a variable: an older bun sees none in the box.
 const boxed = import.meta.file === "boxed.ts";
+if (boxed) hold();
 
 function end(said: Said): never {
   // In the box (`boxed.rs`) nothing is written: it goes by the pipe.
-  writeFileSync(boxed ? 3 : `${import.meta.dir}/said.json`, JSON.stringify(said));
+  writeFileSync(boxed ? 3 : `${import.meta.dir}/said.json`, boxed ? `${JSON.stringify({ said })}\n` : JSON.stringify(said));
   process.exit(0);
 }
 
@@ -109,7 +112,7 @@ try {
     if (!chosen) throw new Error("config.ts did not register it this time");
     begin();
     // An object for each: what an action does to its own is not the read's.
-    const repo = { name, folder };
+    const repo = repoAt(name, folder);
     if (button !== undefined) {
       // By name: this run may register others, or in another order.
       const run = Object.entries(chosen.actions ?? {}).find(([known]) => known === button)?.[1];
