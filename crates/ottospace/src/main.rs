@@ -14652,6 +14652,8 @@ fn main() {
         eprintln!("Taloplex is already running{pid}{hint}; another folder: set OTTOSPACE_HOME");
         std::process::exit(0);
     }
+    // Before any thread: one that uses the heap while it loads crashes. Why it failed, if it did: `Pages::start`.
+    let _ = web::load();
     // E2E runs get no window hosting, so tests cannot move or strand the user's real windows.
     // The exception is `OTTOSPACE_HOST_ONLY=<pid>`: hosting is on for that one process only (the
     // canary the test started), which lets tests cover real window handling.
