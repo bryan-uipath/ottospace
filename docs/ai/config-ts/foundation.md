@@ -63,6 +63,9 @@ Each ships alone. The load is a step towards the goal, and step 4 is the first p
 1. **The live process's guard, for some hours**, as a trial outside the app: go or no go ([live.md](live.md)).
 2. **`status` with `every`**, `id`, and **What Runs**, to look at only.
 3. **The live process, with the Mac's load on it**, at 2 s, beside the one in Rust.
+   Then **our own file from a checkout**, so that to change a built-in needs no build and no restart. Only the copy in the app
+   needs no yes: one from a checkout has `config.ts`'s trust and a store of its own, and each new text of it waits for the user's yes.
+   One checkout the user picks may run at each save (Bryan, 2027-01-01): the question says that whoever can write it can then run code as them.
 4. **`tasks.list` and `on: ["tasks"]`**, and one built-in that uses them, e.g. an item for an agent that has waited for you over 10 minutes.
 5. **Acts**: a few by name, with `run` on items and rows. The test at the top can be written.
 6. **Many files**, wrapping and Customize, Run Without Mine.
