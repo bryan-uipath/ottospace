@@ -125,9 +125,19 @@ fn alone(program: &str) -> Command {
     command
 }
 
-/// Asked before a line is read as JSON.
+/// Asked before a line is read as JSON. What is in its texts is not counted: a file kept may be all `[`.
 fn too_much(line: &str) -> bool {
-    MOST_GIVEN.iter().any(|(mark, most)| line.bytes().filter(|byte| byte == mark).count() > *most)
+    let (mut counts, mut text, mut escaped) = ([0; MOST_GIVEN.len()], false, false);
+    for byte in line.bytes() {
+        match byte {
+            _ if escaped => escaped = false,
+            b'\\' => escaped = text,
+            b'"' => text = !text,
+            _ if text => {}
+            _ => counts.iter_mut().zip(MOST_GIVEN).for_each(|(count, (mark, _))| *count += usize::from(mark == byte)),
+        }
+    }
+    counts.iter().zip(MOST_GIVEN).any(|(count, (_, most))| *count > most)
 }
 
 /// Answers each line of `pipe` until the one that is what the run gave, `{"said":…}`: that, as JSON, empty if it ended
@@ -360,6 +370,8 @@ cityLayer("Mine", {
         let reach = Reach { data: None, checkout: Checkout::at("/nowhere") };
         let asked = format!(r#"{{"op":"repo_files","a":{}"#, "[".repeat(100_001));
         assert_eq!(allowed(&asked, &reach, &mut 0), Err(Refused::TooBig), "before it is read: it is no JSON");
+        assert!(!too_much(&format!(r#"["\"{}\\"]"#, "[".repeat(100_001))), "a text's");
+        assert!(too_much(&format!(r#"["\"\\",{}"#, "[".repeat(100_001))), "past a text");
         let keeps = r#"async () => {
   let kept = 0;
   try { for (;; kept++) await store.set("a", kept); } catch (thrown) { return [{ path: "a", title: `${kept} ${thrown.code}` }]; }
