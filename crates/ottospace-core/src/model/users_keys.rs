@@ -102,7 +102,7 @@ impl Model {
         // Out of a box another opened, only a move they name is theirs.
         let boxed = mode == Mode::Compose && self.users_keys.boxed && !goes && !goes_pane;
         let composed = self.compose.is_some();
-        let outer = std::mem::replace(&mut self.users_keys.step, user);
+        let outer = std::mem::replace(&mut self.users_keys.step, user && !boxed);
         let mut effects = self.update_step(sent);
         self.users_keys.step = outer;
         let (put, stay) = (std::mem::take(&mut self.users_keys.put), std::mem::take(&mut self.users_keys.stay));
