@@ -4,7 +4,7 @@ A factory is a file that connects routines, agents, queues and gates: a routine 
 is an item, and the item goes from station to station until a pull request lands or it comes to the user.
 
 Built (`factories` flag): files are read, checked, listed and drawn as a city; its routines ("Finds") and the user add work
-to its queues, kept in its log, and the user, or the queue itself, sends each to an agent ("Runs"). Next: replaying the log, then reviews.
+to its queues, kept in its log, and the user, or the queue itself, sends each to an agent ("Runs"). A fix goes on to a reviewer by itself ("Reviews"). What it approves is handed to whoever merges ("Landing"). Next: replaying the log.
 
 ## Files
 
@@ -58,7 +58,7 @@ stations:
     rounds: 2              # then it goes to the user
 
   land:
-    gate: ready-to-land    # the lander merges
+    gate: ready-to-land    # labelled so; whoever lands merges
     release: ask
 ```
 
@@ -164,7 +164,7 @@ A `routine:` whose `to:` is a queue fills it, while its factory is on.
   settings'. Any of them changed: nothing starts until the user turns it on again, a packet whose worktree git still makes too. Off: no more starts, what runs goes on.
   A repository's own factory is never on.
 - **▶ sends a packet**, from its queue's card, to the agent after it. Within `runs_at_once` (none said: one) and
-  `runs_per_day` (the last 24 hours). Not yet: a reviewer, another's worktree, another machine.
+  `runs_per_day` (the last 24 hours). Not yet: another machine.
 - **`release: auto`** (`release_at`): a factory that is on sends the next packet of such a queue, within the same limits;
   one a routine just found ten seconds later, so it is seen to arrive and can be dropped. Its file and the saved agents are looked at
   right before: changed, none goes until the user turns it on again.
@@ -173,7 +173,7 @@ A `routine:` whose `to:` is a queue fills it, while its factory is on.
   left the file; all, if the way there can't run yet; all, after three tries in a row not done, until
   they send one or turn it on again (one done meanwhile does not count). ▶ sends any at once. The question to turn it on says which ways go by themselves and how many a day.
   An `unasked` agent is in no sandbox yet: its worktree is a folder, not a wall.
-- **A try is a task** (`Task::packet`) in a worktree of its own, never shown by itself. It runs without permission prompts only if its
+- **A try is a task** (`Task::packet`) in a worktree of its own (a review and what it sends back: the maker's), never shown by itself. It runs without permission prompts only if its
   station is `unasked`, the factory on and unchanged, the task as it was filed, and its worktree there.
 - **Its agent says how it went**: `factory_result`, tied to its task by its pass. `done` needs each field of `output:`
   (its names, not yet its types) and moves it to the next station; else it is back in its queue, with why. What is
@@ -181,6 +181,44 @@ A `routine:` whose `to:` is a queue fills it, while its factory is on.
 - A turn that ends with no answer waits for the user, as a task that asks does. At work longer than `timeout`, it is
   stopped; the time it waits for the user does not count, and their answer starts it again.
 - After a restart a try that was under way waits for the user: that try goes on by itself no more.
+
+## Reviews
+
+An `access: read` agent in another station's worktree reads finished work and changes nothing. Claude only.
+
+- **It starts by itself**, as any agent work comes to with no queue between: turning the factory on says so (`fix → review`,
+  `Factory::releases`). Begun work goes before new work, within the same limits, each review a run. `State::holds` says what waits for the user there.
+- **It can't write** (`agents::reader_args`): `dontAsk`, the tools Read, Grep, Glob and Bash, of ours `factory_result` alone, and no
+  settings, hooks, skills or servers, the user's or the branch's; its permission mode can't be changed. The shell runs what only reads: no tests.
+  Its git (`child::git_only_reads`) runs no program the repository's own config names (hooks, monitor, filters, merge drivers, signatures) and
+  fetches nothing. No review starts, and it says why, where that config sets a diff program (`diff.external`, `diff.<name>.command`, `.textconv`)
+  or a submodule is checked out. What else writes that config meanwhile already runs as the user. The same when gone on with, and always drawn natively.
+- **It is of a commit.** The entry that starts it has its worktree's (`Started.commit`). `done` from the work before is refused while something is not
+  committed (inside a submodule, not looked at), and a review's if the commit changed as it read. Its yes is to that commit alone ("Landing").
+- **It decides**: `approve`, on by that way; `changes`, with `findings`, back by that way, in the same worktree whichever station takes it, told them as data;
+  `escalate`, or `changes` with no way back, stays there for the user. `rounds` is how many reviews go by themselves; then the user's ▶.
+- Never proof: a reviewer reads what another agent wrote, which may try to talk it round.
+
+## Landing
+
+`gate: ready-to-land` hands an approved packet's pull request to whoever merges (`model/factory_land.rs`; the shell's `factory_land.rs`). **The factory never merges.**
+
+- **Who says so**: `release: ask`, the user (Land on its card); `release: auto`, the gate itself, named in the question to turn the factory on
+  (`land → merged`). Their yes is given once: what is not green yet is waited for.
+- **What is looked at**: GitHub, by the user's `gh`, every minute while a packet is at the gate. It must be the user's own pull request, in a repository that is
+  a remote of theirs (by itself: into its default branch), at the commit the reviewer read, with no conflict, its checks green and the base branch's last commit not red. Looked at again right before each write: GitHub
+  binds no label to a commit, so a push in the moment between is caught at the next look, and whoever merges must check the commit.
+- **Then** it is made ready and labelled `ready-to-land`, which the repository must have. In line, **Take it back** takes both off.
+- **Not so**: a later push that is in its worktree goes back to the reviewer; a failed check, a conflict, a commit that is not there, or the label taken
+  away by whoever merges, back the way the reviewer sends changes, told why. `rounds` bounds it, then the user's. **Send back** does it with the user's note.
+  Its label comes off, and it is a draft again, before anyone works on it.
+- **A red base** is waited for: nobody is asked.
+- **The log first**: the label is in it as `asked` before GitHub is told, so a quit in between is set right at the next look. Off or changed since, the factory
+  labels nothing new; what the user or it said yes to goes on. Its gate gone from the file: the label comes off.
+- Merged, by anyone, it rides into the code and is done. Closed, it is the user's.
+- A label taken away is told with the pull request's last comment, if the user or the repository's owner made it: nobody else's reaches an agent. Checks' names and that comment are told as data.
+
+The reviewer here is the only one: a repository whose rules ask for more has them in its fixer's or reviewer's instructions.
 
 ## Log
 
@@ -195,8 +233,8 @@ A factory's work is its log and nothing else: `<home>/factory-runs/<file's name>
 - **One writer.** The file is locked while the app runs: a second Taloplex on the same home shows no work and says why.
 - **Private.** 0600 in a 0700 folder outside every repository. A waiting packet's title is never in the socket's
   state; one sent is a task, its title and its factory's file in the state as any task's.
-- **The user's alone**, but that an agent ends the try it was sent, a routine's run adds what it found (`factory_result`), and a queue with
-  `release: auto` starts a try.
+- **The user's alone**, but that a look at GitHub moves what is at a gate, an agent ends the try it was sent, a routine's run adds what it found (`factory_result`), and a try starts
+  by itself from a queue with `release: auto` or after an agent (`Factory::releases`).
 - A packet whose station went from the file shows in the first queue, one an agent works on too, with Stop: none is out of sight.
 
 Not yet: how old or large a log may grow. It holds what the user types, what each agent was told and what it said.

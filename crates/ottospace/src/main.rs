@@ -130,6 +130,7 @@ mod evidence;
 mod explorer_pane;
 mod factories;
 mod factory_floor;
+mod factory_land;
 mod factory_store;
 mod features;
 mod field;
@@ -155,6 +156,7 @@ mod listen;
 mod listen_file;
 mod listen_live;
 mod listen_meter;
+mod live;
 mod local_access;
 mod look;
 mod machines;
@@ -1640,6 +1642,7 @@ struct Workspace {
     routines: routines::Reader,
     /// Reads `<home>/factories` and the repositories' own while the Factories section is open.
     factories: factories::Reader,
+    lander: factory_land::Lander,
     /// The factories' cities on show (`factory_floor`).
     floors: factory_floor::Floors,
     /// Reads `<home>/apps` while the Apps section is open, and answers apps' pages.
@@ -2054,9 +2057,9 @@ impl Workspace {
             let Ok(bell) = this.update(cx, |this, _| this.city_painter.bell.clone()) else { return };
             loop {
                 bell.rung().await;
-                let took = this.update(cx, |this, cx| {
-                    this.read_city(cx);
-                    this.take_floors(cx);
+                let took = this.update_in(cx, |this, window, cx| {
+                    this.read_city(window, cx);
+                    this.take_floors(window, cx);
                 });
                 if took.is_err() {
                     return;
@@ -2118,6 +2121,7 @@ impl Workspace {
                     }
                     this.serve_control(window, cx);
                     this.serve_remote(window, cx);
+                    this.answer_config_ts();
                     this.sync_viewers(window, cx);
                     this.sync_saves(window, cx);
                     this.sync_language(window, cx);
@@ -2144,8 +2148,8 @@ impl Workspace {
                         this.weigh_status_roots();
                     }
                     // Each step: a read or picture made wakes the loop, and shows at once.
-                    this.read_city(cx);
-                    this.take_floors(cx);
+                    this.read_city(window, cx);
+                    this.take_floors(window, cx);
                     this.end_demos(window, cx);
                     this.city_card_glide(window, cx);
                     this.city_stop_go(window, cx);
@@ -2321,6 +2325,7 @@ impl Workspace {
                         this.take_worktrees(window, cx);
                         this.take_clones(window, cx);
                         this.take_curtain_answers(window, cx);
+                        this.read_hosted(window, cx);
                         this.sync_curtain_covers(cx);
                         this.sync_curtain_guard(window);
                         this.sync_behind(window);
@@ -2337,9 +2342,12 @@ impl Workspace {
                         this.tick_projects(window, cx);
                         this.tick_routines(window, cx);
                         this.tick_factories(window, cx);
+                        this.tick_lands(window, cx);
                         this.tick_applets(window, cx);
                         this.tick_own_section(window, cx);
                         this.tick_status_items(window, cx);
+                        this.tick_tags(window, cx);
+                        this.tick_live_items(window);
                         this.tick_workers(window, cx);
                         this.tick_history(window, cx);
                         this.tick_changes(window, cx);
@@ -2655,6 +2663,7 @@ impl Workspace {
             projects: projects::Reader::new(),
             routines: routines::Reader::new(),
             factories: factories::Reader::new(),
+            lander: factory_land::Lander::new(),
             applets: applets::Reader::new(),
             workers: workers::Link::default(),
             history: history::Reader::new(),
@@ -2972,6 +2981,7 @@ impl Workspace {
         self.listen_quit();
         self.curtain_quit();
         remote::quit();
+        self.config_ts_pressed();
         self.config_ts.quit();
         // Its agents end with it: none is left on a session, to hold it from the next run.
         self.drawer.agents.values().for_each(|agent| agent.terminal.signal(libc::SIGHUP));
@@ -3070,6 +3080,7 @@ impl Workspace {
             ottospace_core::model::finish::USERS_ALONE,
             ottospace_core::model::finish::NEW_TASK_USERS,
             ottospace_core::model::worktrees::NEW_TASK_USERS,
+            ottospace_core::model::worktrees::GROUP_USERS,
             ottospace_core::tasks::CLEAR_USERS,
         ];
         if let Some(why) =
@@ -3442,8 +3453,13 @@ impl Workspace {
                 | Effect::ConfigTsRun { .. }
                 | Effect::ConfigTsCall { .. }
                 | Effect::ConfigTsRows { .. }
+                | Effect::ConfigTsPress { .. }
                 | Effect::ConfigTsItem { .. }
+                | Effect::ConfigTsAgain { .. }
                 | Effect::ConfigTsItems { .. }
+                | Effect::ConfigTsTagsRead { .. }
+                | Effect::ConfigTsContext { .. }
+                | Effect::ConfigTsTagsKeep { .. }
                 | Effect::ConfigTsPins { .. }
                 | Effect::ConfigTsKeyTaken { .. }
                 | Effect::ConfigTsFailed { .. } => self.config_ts_effect(effect),
@@ -3506,6 +3522,13 @@ impl Workspace {
                     Ok(()) => self.read_settings_now(true, window, cx),
                     Err(why) => self.broke(format!("{}{why}", Self::NOT_WRITTEN)),
                 },
+                Effect::SaveHereLimit { most, was } => {
+                    if let Err(why) = config::save_here_limit(*most) {
+                        self.broke(format!("{}{why}", Self::NOT_WRITTEN));
+                        let limits = ottospace_core::model::room::Limits { working: *was, ..self.model.limits };
+                        self.model.update(Action::MaxRunning { limits }.sent_by(Origin::System));
+                    }
+                }
                 Effect::SaveWorkersInterfaces { interfaces } => {
                     if let Err(why) = config::save_workers_interfaces(interfaces) {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
@@ -3557,6 +3580,7 @@ impl Workspace {
                 Effect::LocalForget { pane } => self.web.local_forget(*pane),
                 Effect::CookieWrite { id, profile, writes, .. } => self.cookie_write(*id, profile.as_deref(), writes),
                 Effect::FactoryLog { file, entry } => self.factory_append(file, entry, window, cx),
+                Effect::FactoryTag { watched, head, on } => self.land_tag(watched, head, *on),
                 Effect::SaveProjects { kept } => {
                     if let Err(err) = config::save_projects(kept) {
                         self.error = Some(format!("projects.json: {err}"));
@@ -3639,7 +3663,9 @@ impl Workspace {
                     let root = Some(root.clone()).filter(|root| config::worktrees_dir().as_ref() == Some(root));
                     let warm = config::live().warm_target.unwrap_or(true);
                     let (repo, branch, path, from) = (repo.clone(), branch.clone(), path.clone(), from.clone());
-                    worktree::start(repo, branch, path, root, *fresh, *there, *restore, from, warm, done);
+                    // The untracked files of `from` its handoff names go too.
+                    let with = self.model.worktree_with(&path).to_vec();
+                    worktree::start(repo, branch, path, root, *fresh, *there, *restore, (from, with), warm, done);
                 }
                 Effect::SaveHiddenSessions { hidden } => sessions::hidden_write(hidden),
                 Effect::StopStray { group, started } => self.strays.stop(*group, *started),
@@ -3736,6 +3762,7 @@ impl Workspace {
                 Effect::SaveTranslate { yes } => self.dictate_save_translate(*yes),
                 Effect::NoticeDismissed { kind } => self.notice_dismissed(*kind),
                 Effect::Told { text } => self.told = Some((text.clone(), Instant::now())),
+                Effect::Untold { text } => self.told = self.told.take().filter(|(told, _)| told != text),
                 // A picture of the pane is asked for: the cursor's going scrolls the terminal to
                 // its bottom, so it waits until the picture of what is on show is taken.
                 Effect::Visual { pane, on: false } if self.snapshot_pending(*pane) => self.visual_after.push(*pane),
@@ -3962,10 +3989,10 @@ impl Workspace {
     /// that has changed since), and for the socket calls that waited for it.
     fn take_tags(&mut self, window: &Window, cx: &mut Context<Self>) {
         // Before the lines read with them: an `@name` of a saved agent starts what its file says now.
-        if let Some((saved, memories)) = self.tags.as_ref().and_then(tags::Reader::take_saved) {
+        if let Some((saved, memories, machines)) = self.tags.as_ref().and_then(tags::Reader::take_saved) {
             let dir = tags::agents_dir().map(|dir| dir.to_string_lossy().into_owned());
             self.dispatch(Action::SetSavedAgents { saved, dir }, Origin::System, window, cx);
-            self.dispatch(Action::SetAgentMemories { memories }, Origin::System, window, cx);
+            self.dispatch(Action::SetAgentMemories { memories, machines }, Origin::System, window, cx);
         }
         let read = self.tags.as_ref().map(tags::Reader::take).unwrap_or_default();
         for tags::Read { call, line, typing, names, paths, entries, repo } in read {
@@ -4068,6 +4095,23 @@ impl Workspace {
             let _ = reply.send(message);
             cx.notify();
         }
+    }
+
+    /// Writes task `id`'s agent's checked note and keeps it: the reply, or why it did not land.
+    fn memory_save(
+        &mut self,
+        id: TaskId,
+        save: ottospace_core::model::memory::Save,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Result<String, String> {
+        let text = memory_write(Path::new(&save.path), &save.agent, &save.op)?;
+        self.dispatch(Action::AgentMemory { id, text, machine: save.machine }, Origin::Socket, window, cx);
+        let memory = match save.machine {
+            true => serde_json::json!({ "machine": save.agent }),
+            false => serde_json::json!({ "agent": save.agent, "section": save.op.section }),
+        };
+        Ok(serde_json::json!({ "ok": true, "memory": memory }).to_string())
     }
 
     /// How many tasks of `by`'s agent wait to be filed.
@@ -4231,8 +4275,12 @@ impl Workspace {
         let layout = self.kept_layout.next_write();
         let keys = self.kept_keys.due.filter(|_| self.kept_keys.writing);
         let instants = [layout, keys, self.toast.next_look(), self.unsaved_texts.due, self.task_store.due];
-        let walls =
-            [self.config_ts.items_at, model.next_due(), self.sessions.as_ref().and_then(sessions::Poller::next_ask)];
+        let walls = [
+            self.config_ts.items_at,
+            self.config_ts.tags_at,
+            model.next_due(),
+            self.sessions.as_ref().and_then(sessions::Poller::next_ask),
+        ];
         let due = instants.into_iter().chain([self.viewers_due(), self.rail_links_due()]).flatten().map(soon);
         let due = due.chain(walls.into_iter().flatten().map(wall)).min();
         cadence::Load { busy, slow, due }
@@ -5331,12 +5379,13 @@ impl Workspace {
                     let _ = reply.send(serde_json::json!({ "ok": true, "task": id, "prs": own }).to_string());
                     continue;
                 }
-                Request::FactoryResult { done, summary, pr, output, packets } => {
+                Request::FactoryResult { done, summary, pr, output, packets, decision, findings } => {
                     let Caller::Task(id) = self.caller(pass.as_ref()) else {
                         let _ = reply.send(control::error("factory_result requires a live task pass"));
                         continue;
                     };
-                    let said = self.factory_result(id, (done, summary, pr, output, packets), window, cx);
+                    let said =
+                        self.factory_result(id, (done, summary, pr, output, packets), (decision, findings), window, cx);
                     let _ = reply.send(said.map_or_else(|why| control::error(&why), |said| said.to_string()));
                     continue;
                 }
@@ -5349,17 +5398,8 @@ impl Workspace {
                     let save = ottospace_core::memory::Scope::read(scope.as_deref())
                         .and_then(|scope| self.model.memory_op(id, scope, key.as_deref(), note.as_deref()))
                         .map_err(String::from)
-                        .and_then(|save| Ok((memory_write(Path::new(&save.path), &save.agent, &save.op)?, save)));
-                    let (text, save) = match save {
-                        Ok(saved) => saved,
-                        Err(why) => {
-                            let _ = reply.send(control::error(&why));
-                            continue;
-                        }
-                    };
-                    self.dispatch(Action::AgentMemory { id, text }, Origin::Socket, window, cx);
-                    let memory = serde_json::json!({ "agent": save.agent, "section": save.op.section });
-                    let _ = reply.send(serde_json::json!({ "ok": true, "memory": memory }).to_string());
+                        .and_then(|save| self.memory_save(id, save, window, cx));
+                    let _ = reply.send(save.unwrap_or_else(|why| control::error(&why)));
                     continue;
                 }
                 Request::CommentReply { comment, text } => {
@@ -9115,11 +9155,10 @@ impl Workspace {
         self.dispatch(Action::OpenCompose { text: String::new() }, self.input, window, cx);
     }
 
-    /// A repository's →: its workspace, the new-task box there (`Action::RepoNewTask`), as ⌘N
-    /// reads the repositories first. The user's alone: the core refuses a client's.
-    fn repo_new_task(&mut self, path: String, axis: Axis, window: &Window, cx: &mut Context<Self>) {
-        self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
-        self.tell_compose_context(cx);
+    /// A repository's →: its workspace, the new-task box there; its + (no `axis`): the box here
+    /// (`Action::RepoNewTask`), as ⌘N reads the repositories first. The user's alone: the core refuses a client's.
+    fn repo_new_task(&mut self, path: String, axis: Option<Axis>, window: &Window, cx: &mut Context<Self>) {
+        self.read_for_box(cx);
         self.dispatch(Action::RepoNewTask { path, axis }, self.input, window, cx);
     }
 
@@ -9145,6 +9184,13 @@ impl Workspace {
     ) {
         self.read_for_box(cx);
         self.dispatch(Action::MachineNewTask { worker }, self.input, window, cx);
+    }
+
+    /// The + on a group's name in Tasks: the box with it picked (`Action::GroupNewTask`), as ⌘N reads the repositories first.
+    pub(crate) fn group_new_task(&mut self, group: Option<String>, window: &Window, cx: &mut Context<Self>) {
+        self.read_for_box(cx);
+        let view = self.model.tasks_shown();
+        self.dispatch(Action::GroupNewTask { view, group }, self.input, window, cx);
     }
 
     /// "Done · <task>"'s New task here: as ⌘N, but the user's alone (the core refuses a client's).
@@ -9919,7 +9965,7 @@ impl Workspace {
         .detach();
     }
 
-    /// The user's + on a repository's name: the field for a new worktree's branch, with the
+    /// `a` on a repository in list mode: the field for a new worktree's branch, with the
     /// worktrees folder as the settings say now.
     pub(crate) fn add_worktree(&mut self, repo: &str, window: &Window, cx: &mut Context<Self>) {
         self.model.update(Action::SetRepoDirs { dirs: config::repo_dirs() }.sent_by(Origin::System));
@@ -11061,8 +11107,8 @@ impl Workspace {
 
     /// A repository's name: a chevron that folds its rows (a click anywhere on the line does),
     /// the name and the number of its checkouts, `2 of 3 running` when its tasks have a limit; → (its own
-    /// folder); under the pointer, + (a worktree), the trash (stop listing it) and ⋯, also a right click: its
-    /// menu (the limit). `at`: its place among the list's rows.
+    /// folder); under the pointer, + (a task), the trash (stop listing it) and ⋯, also a right click: its
+    /// menu (a worktree, the limit). `at`: its place among the list's rows.
     fn repo_heading(
         &self,
         (n, at): (usize, usize),
@@ -11075,9 +11121,10 @@ impl Workspace {
         let path = repo.path.clone();
         let add = {
             let path = path.clone();
-            let click =
-                move |this: &mut Self, window: &Window, cx: &mut Context<Self>| this.add_worktree(&path, window, cx);
-            self.icon_word(format!("repo-add:{path}", path = repo.path), ("icons/plus.svg", "New worktree…"), click, cx)
+            let click = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
+                this.repo_new_task(path.clone(), None, window, cx);
+            };
+            self.icon_word(format!("repo-add:{}", repo.path), ("icons/plus.svg", "New task in it"), click, cx)
         };
         // Not while `OTTOSPACE_REPOS` names the directories: there is no setting to take it from.
         let remove = (!self.model.repo_dirs.fixed).then(|| {
@@ -11092,7 +11139,7 @@ impl Workspace {
             let path = path.clone();
             let click = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
                 let axis = if window.modifiers().shift { Axis::Down } else { Axis::Right };
-                this.repo_new_task(path.clone(), axis, window, cx);
+                this.repo_new_task(path.clone(), Some(axis), window, cx);
             };
             let tip = ("icons/go.svg", "New task in its own folder's workspace");
             self.quiet_icon_word(format!("repo-go:{}", repo.path), tip, ("repo-name", selected), click, cx).flex_none()
@@ -11103,9 +11150,10 @@ impl Workspace {
         let own = self.model.repo_dirs.dirs.iter().any(|dir| dir.path == repo.path) && !self.model.repo_dirs.fixed;
         let dragged = own.then(|| reorder::DraggedItem { item: ReorderItem::Repo { path: path.clone() }, place: 0 });
         let menu = MenuOf::Row(ottospace_core::list::ListRow::RepoHead(path.clone()));
-        let dots = own.then(|| self.row_dots(("repo-menu", n), format!("repo-menu:{path}"), menu.clone(), cx));
-        // Its menu open, its ⋯ stays drawn: the menu hangs from it.
-        let shown = selected || self.model.row_menu_of() == Some(&menu);
+        let dots = self.row_dots(("repo-menu", n), format!("repo-menu:{path}"), menu.clone(), cx);
+        // Its menu open, its ⋯ stays drawn: the menu hangs from it, and no path covers it.
+        let menu_open = self.model.row_menu_of() == Some(&menu);
+        let shown = selected || menu_open;
         let tip = path.clone();
         ui::section_heading(("repo-head", n), !folded, repo.name.clone(), count, dot, ui::State::focus(selected))
             .when_some(dragged, |d, dragged| {
@@ -11134,12 +11182,12 @@ impl Workspace {
                     .items_center()
                     .child(add)
                     .children(remove)
-                    .children(dots)
+                    .child(dots)
                     // A press on one of them is theirs: an unsteady one must not carry the name.
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
             )
             .child(mark(&self.marks, Mark::Repo(n)))
-            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
+            .when(!menu_open, |d| d.tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into())))))
             .child(self.controls.mark(format!("repo-fold:{path}")))
             .on_mouse_down(MouseButton::Right, {
                 let menu = menu.clone();
@@ -12745,6 +12793,7 @@ impl Workspace {
                 Some(InlineInput::Project { .. }) => ("", "↵ make · esc cancels"),
                 Some(InlineInput::Todo { .. }) => ("", "↵ add, then the next · esc ends"),
                 Some(InlineInput::Address { .. }) => ("", "↵ go · esc cancels"),
+                Some(InlineInput::Packet { back: Some(_), .. }) => ("", "↵ send back · esc cancels"),
                 Some(InlineInput::Packet { .. }) => ("", "↵ add, then the next · esc ends"),
                 Some(InlineInput::Board { .. }) => ("", "↵ leave it, then the next · ⇧↵ new line · esc ends"),
                 Some(InlineInput::Comment { .. }) if self.model.edits_comment() => ("COMMENT", "⌃G back to its field"),
@@ -13318,8 +13367,13 @@ fn running_apps(hosting: bool, only: Option<i32>) -> Vec<capture::App> {
         (false, _) => Vec::new(),
         (true, Some(pid)) => {
             // One snapshot: with its real window count, or by name if no window of it counts yet.
-            let found: Vec<capture::App> = capture::apps().into_iter().filter(|app| app.pid == pid).collect();
-            let named = || capture::name_of(pid).map(|name| capture::App { name, pid, windows: 1 });
+            // Its `pid` that app's, whichever of its name came first; a second one only if the test named it.
+            let only = |mut app: capture::App| {
+                app.pids.retain(|p| *p == pid || Some(*p) == apps::host_beside());
+                app.pids.contains(&pid).then_some(capture::App { pid, ..app })
+            };
+            let found: Vec<capture::App> = capture::apps().into_iter().filter_map(only).collect();
+            let named = || capture::name_of(pid).map(|name| capture::App { name, pid, pids: vec![pid], windows: 1 });
             if found.is_empty() { named().into_iter().collect() } else { found }
         }
         (true, None) => capture::apps(),

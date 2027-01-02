@@ -65,7 +65,7 @@ pub enum Step {
     Callers { on: bool },
     /// Its callers, what it uses, or both.
     Links { show: super::rail_uses::Show },
-    /// What one commit of the change (`rail_commits`) changed alone; none: all of it.
+    /// What one commit of the change (`rail_commits`), or of the history, changed alone; none: all of it.
     Commit { id: Option<String> },
     /// The list of them open, or folded.
     Commits { on: bool },
@@ -121,7 +121,7 @@ pub(super) struct Open {
     pinned: Option<String>,
     /// What that commit alone changed.
     pub(super) commit: Option<String>,
-    /// Its pull request's description, no file: `path` is its name.
+    /// Its pull request's description, or the message of a commit of the history, no file: `path` is its name.
     pub(super) brief: bool,
     /// The change its rows are of; none read yet.
     seen: Option<String>,
@@ -153,6 +153,10 @@ pub(super) struct Reading {
     /// The commit picked, of the change of a checkout; and their list folded.
     pub(super) commit: Option<(String, String)>,
     pub(super) commits_shut: bool,
+    /// The checkouts' histories read, the last first.
+    pub(super) history: Vec<super::rail_history::History>,
+    /// The commit picked, when it was picked from the history.
+    pub(super) past: Option<crate::review::Commit>,
     pub(super) rows: super::rail_rows::Rows,
     /// What was on show of each diff opened, by what its tick would be.
     seen: HashMap<Done, Seen>,
@@ -179,6 +183,8 @@ impl Default for Reading {
             listed: false,
             commit: None,
             commits_shut: false,
+            history: Vec::new(),
+            past: None,
             rows: Default::default(),
             seen: HashMap::new(),
             tours: HashMap::new(),
@@ -535,7 +541,8 @@ impl Model {
 
     /// `file` is still to be read: not one a tool wrote, unless those are open.
     fn rail_unread(&self, root: &str, area: Area, file: &File) -> bool {
-        !self.done.contains(&Self::rail_tick(root, area, file)) && !self.rail_tucked(root, area, file)
+        (self.rail_past().is_some() || !self.done.contains(&Self::rail_tick(root, area, file)))
+            && !self.rail_tucked(root, area, file)
     }
 
     /// A generated file, those folded away.
@@ -587,7 +594,11 @@ impl Model {
         let open = self.rail_open()?;
         if open.brief {
             let drawn = matches!(self.viewer(RAIL)?.read, Read::Shown { .. });
-            return self.brief_tick(&open.root).filter(|_| drawn);
+            return self.brief_tick(&open.root).filter(|_| drawn && open.commit.is_none());
+        }
+        // The history is not reviewed: nothing of it is ticked.
+        if self.rail_past().is_some() {
+            return None;
         }
         Some((open.root.clone(), open.area, open.path.clone(), open.seen.clone()?))
     }
@@ -612,7 +623,9 @@ impl Model {
     /// What there is to read, as listed: the description, then each file (`row`, its place in `rail_files`), generated
     /// ones only while they are open; and how many of `rail_files`, the first, are not committed.
     pub fn rail_pages(&self) -> (usize, Vec<Sheet>) {
-        let Some((root, files)) = self.rail_change() else { return Default::default() };
+        let Some((root, files)) = self.rail_change().filter(|_| self.rail_past().is_none()) else {
+            return Default::default();
+        };
         let brief = self.rail_brief().map(|_| Sheet::brief(0, self.brief_done(root)));
         let page = |at: usize| {
             let (area, file) = files[at];
@@ -638,7 +651,12 @@ impl Model {
             // Its words came and are not drawn yet: it waits. None came: on.
             match self.rail_shown_tick() {
                 Some(tick) => drop(self.done.insert(tick)),
-                None if view.read == Read::Reading && self.brief_tick(&open.root).is_some() => return,
+                None if view.read == Read::Reading
+                    && open.commit.is_none()
+                    && self.brief_tick(&open.root).is_some() =>
+                {
+                    return;
+                }
                 None => {}
             }
         } else if self.rail_marks() {
@@ -657,7 +675,7 @@ impl Model {
     pub fn rail_marks(&self) -> bool {
         let Some((open, view)) = self.rail_open().zip(self.viewer(RAIL)) else { return false };
         let whole = self.rail_base(open.area, &open.path);
-        open.brief || whole.is_some() && (open.pinned.is_none() || view.base == whole)
+        self.rail_past().is_none() && (open.brief || whole.is_some() && (open.pinned.is_none() || view.base == whole))
     }
 
     fn rail_brief_left(&self) -> bool {
@@ -684,13 +702,20 @@ impl Model {
         self.rail_open().is_some_and(|open| open.brief)
     }
 
-    fn rail_brief_open(&mut self) {
-        let Some(root) = self.rail_brief().map(|of| of.root) else { return };
-        if self.rail_brief_shown() {
+    /// Its first page: the pull request's description, or the message of the commit of the history being read.
+    pub(super) fn rail_brief_open(&mut self) {
+        let past = self.rail_past().map(|commit| commit.id.clone());
+        let root = match &past {
+            Some(_) => self.empty_folder(At::Rail).map(String::from),
+            None => self.rail_brief().map(|of| of.root),
+        };
+        let Some(root) = root else { return };
+        if self.rail_open().is_some_and(|open| open.brief && open.commit == past) {
             return;
         }
         // Its words' record comes in `settle_briefs`.
-        let view = Viewer::brief(None, Base { root: root.clone(), base: BRIEF.into(), ..Default::default() });
+        let base = Base { root: root.clone(), base: BRIEF.into(), head: past.clone(), ..Default::default() };
+        let view = Viewer::brief(None, base);
         let (path, area) = (BRIEF_NAME.to_string(), Area::Branch);
         self.rail_set(
             Open {
@@ -699,7 +724,7 @@ impl Model {
                 path,
                 area,
                 pinned: None,
-                commit: None,
+                commit: past,
                 brief: true,
                 seen: None,
                 outlined: false,
@@ -721,7 +746,8 @@ impl Model {
     /// The change's files as drawn, top first: with some not committed, each group under its heading.
     pub fn rail_lines(&self) -> Vec<Line> {
         let Some((root, files)) = self.rail_change() else { return Vec::new() };
-        let ticked = |(area, file): &(Area, &File)| self.done.contains(&Self::rail_tick(root, *area, file));
+        let past = self.rail_past().is_some();
+        let ticked = |(area, file): &(Area, &File)| !past && self.done.contains(&Self::rail_tick(root, *area, file));
         let done: Vec<bool> = files.iter().map(ticked).collect();
         let reading = &self.side_rail.reading;
         let groups = files.first().is_some_and(|(area, _)| *area == Area::Uncommitted);
@@ -742,7 +768,7 @@ impl Model {
                 (*all, *count) = (*all & done, *count + 1);
             }
         }
-        let brief = self.rail_brief().map(|_| self.brief_done(root));
+        let brief = past.then_some(false).or_else(|| self.rail_brief().map(|_| self.brief_done(root)));
         let mut lines: Vec<Line> = brief.map(|done| Line::Brief { done }).into_iter().collect();
         for (area, shape) in self.rail_groups(&files) {
             let local = area == Area::Uncommitted;
@@ -1007,6 +1033,8 @@ impl Model {
                     }
                 }
             }
+            // The history is not reviewed.
+            Step::Done { .. } if self.rail_past().is_some() => {}
             Step::Done { path, folder, local } => {
                 let Some((_, files)) = self.rail_change() else { return };
                 let of = files.iter().filter(|(of, _)| *of == area(local)).map(|(_, file)| file);
@@ -1046,7 +1074,7 @@ impl Model {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::model::diff_comments::DiffComment;
     use crate::model::rail_commits::CommitLine;
@@ -1054,9 +1082,9 @@ mod tests {
     use crate::model::{Action, Origin};
     use crate::review::Status;
 
-    const APP: &str = "/code/app";
+    pub(in crate::model) const APP: &str = "/code/app";
 
-    fn file(path: &str) -> File {
+    pub(in crate::model) fn file(path: &str) -> File {
         let (path, from) = (path.to_string(), None);
         File {
             path,
@@ -1071,7 +1099,7 @@ mod tests {
         }
     }
 
-    fn listed(m: &mut Model, files: Vec<File>) {
+    pub(in crate::model) fn listed(m: &mut Model, files: Vec<File>) {
         let (root, base) = (APP.to_string(), Some("main".to_string()));
         let asked = m.changes_asked().iter().find(|(of, ..)| *of == APP).map(|(_, bases, _)| bases.to_vec());
         let asked = asked.expect("the backdrop asks its checkout's change");
@@ -1083,7 +1111,7 @@ mod tests {
     }
 
     /// The code backdrop open over `/code/app`, on the display ottospace is not on.
-    fn reading() -> Model {
+    pub(in crate::model) fn reading() -> Model {
         let mut m = Model::default();
         let app = crate::repos::Repo { name: "app".into(), path: APP.into(), branch: None, worktrees: vec![] };
         m.update(Action::SetRepos { repos: vec![app] }.sent_by(Origin::System));
@@ -1113,11 +1141,11 @@ mod tests {
         assert_eq!(m.rail_diff().map(|(path, _)| path), Some("z.md"));
     }
 
-    fn step(m: &mut Model, step: Step) -> Vec<Effect> {
+    pub(in crate::model) fn step(m: &mut Model, step: Step) -> Vec<Effect> {
         m.update(Action::SideRail(Act::Review(step)).sent_by(Origin::User))
     }
 
-    fn open(m: &mut Model, id: &str) {
+    pub(in crate::model) fn open(m: &mut Model, id: &str) {
         m.update(Action::CityDiff { at: At::Rail, id: id.into(), hunk: None }.sent_by(Origin::User));
     }
 
@@ -2170,7 +2198,7 @@ mod tests {
     }
 
     /// The shell read what is not committed, commit `head` checked out.
-    fn local(m: &mut Model, head: &str, files: Vec<File>) {
+    pub(in crate::model) fn local(m: &mut Model, head: &str, files: Vec<File>) {
         let (root, head) = (APP.to_string(), Some(head.to_string()));
         let act = Act::Local { root, head, files: Some(files), cut: false };
         m.update(Action::SideRail(act).sent_by(Origin::System));
@@ -2326,7 +2354,7 @@ mod tests {
     }
 
     /// Commit `n`, its parent the one before it.
-    fn commit(n: usize, files: &[&str]) -> crate::review::Commit {
+    pub(in crate::model) fn commit(n: usize, files: &[&str]) -> crate::review::Commit {
         let id = |n: usize| n.to_string().repeat(40);
         let files = files.iter().map(|path| File { seen: format!("{n}"), ..file(path) }).collect();
         crate::review::Commit {
@@ -2337,6 +2365,8 @@ mod tests {
             files,
             cut: false,
             pr: None,
+            by: String::new(),
+            body: String::new(),
         }
     }
 

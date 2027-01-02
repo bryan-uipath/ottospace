@@ -7,6 +7,7 @@ use crate::edit::Field;
 use crate::features::Feature;
 use crate::goto::GoTo;
 use crate::model::Owner;
+use crate::model::references::References;
 
 /// Why a client's request to the palette is refused.
 pub const USERS_ALONE: &str = "only the user runs the command palette";
@@ -168,6 +169,7 @@ commands! {
     // Before the Developer one: a tie of "Open Settings" goes to the earlier.
     EditSettings: "Open Settings", App, "Edit settings.json in a tab here";
     ConfigTs: "Turn config.ts On or Off", App, "Your commands, sections, status bar items, city layers";
+    WhatRuns: "What Runs…", App, "What config.ts and Taloplex's own file add, and how each last run went";
     OpenSettings: "Open the Settings File", Developer, "Open settings.json in the Mac's text editor";
     OpenFolder: "Open the Taloplex Folder", Developer, "Show Taloplex's own folder in the Finder";
     BringBack: "Bring All Windows Back", Developer, "Move app windows stranded off screen to the main display";
@@ -191,9 +193,15 @@ pub struct Palette {
     /// Color Theme…: the themes to choose from. Never in the state: one may be a file of the user's.
     #[serde(skip)]
     pub themes: Option<Vec<ThemeChoice>>,
+    /// What Runs…: what `config.ts` and ours give, and Taloplex's folder, where the files are. Never in the state: they are the user's words.
+    #[serde(skip)]
+    pub runs: Option<(String, Vec<crate::model::what_runs::Row>)>,
     /// Go to (⌘P): places, then a file; a query starting `>` lists the commands. Never in the state.
     #[serde(skip)]
     pub goto: Option<GoTo>,
+    /// Where a name is used (⇧F12). Never in the state: it is the user's code.
+    #[serde(skip)]
+    pub references: Option<References>,
     /// The user's own commands (`config_ts`), by title, as they were when it opened: no row moves under the highlight. Never in the state: they are the user's words.
     #[serde(skip)]
     pub own: Vec<String>,
@@ -224,6 +232,8 @@ pub enum View {
     Tasks,
     Features,
     Themes,
+    References,
+    Runs,
     Places,
     Files,
 }
@@ -260,6 +270,8 @@ impl Palette {
             (Some(_), ..) => View::Tasks,
             (_, Some(_), _) => View::Features,
             _ if self.themes.is_some() => View::Themes,
+            _ if self.references.is_some() => View::References,
+            _ if self.runs.is_some() => View::Runs,
             (.., Some(goto)) if goto.drill.is_some() => View::Files,
             (.., Some(_)) if !self.query.text().starts_with('>') => View::Places,
             _ => View::Commands,
@@ -286,6 +298,16 @@ impl Palette {
         self.best(&self.themes, |c| c.name.clone())
     }
 
+    /// What runs that the query matches, by its title, its kind or its file.
+    pub fn run_matches(&self) -> Vec<&crate::model::what_runs::Row> {
+        let query = letters(self.query.text());
+        let rows = self.runs.iter().flat_map(|(_, rows)| rows);
+        let mut scored: Vec<_> =
+            rows.filter_map(|row| Some((score(&query, &format!("{} {}", row.title, row.about()))?, row))).collect();
+        scored.sort_by_key(|(score, _)| -score);
+        scored.into_iter().map(|(_, row)| row).collect()
+    }
+
     /// The tasks the query matches; none while it lists commands.
     pub fn task_matches(&self) -> Vec<&TaskChoice> {
         self.best(&self.tasks, |c| c.title.clone())
@@ -306,6 +328,8 @@ impl Palette {
             (View::Tasks, _) => self.task_matches().len(),
             (View::Features, _) => self.feature_matches().len(),
             (View::Themes, _) => self.theme_matches().len(),
+            (View::References, _) => self.references.as_ref().map_or(0, |list| list.matches(self.query.text()).0.len()),
+            (View::Runs, _) => self.run_matches().len(),
             (View::Places, Some(goto)) => goto.place_matches(self.query.text()).len(),
             (View::Files, Some(goto)) => goto.rows.len(),
             _ => self.matches().len(),
