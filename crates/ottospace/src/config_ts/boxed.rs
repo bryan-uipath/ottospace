@@ -2,6 +2,7 @@
 //! run's folder, and nothing else; it writes nothing, starts nothing and has no network. What it says comes by its pipe, which
 //! answers what `Reach` has and refuses the rest.
 
+use ottospace_core::applets::Call;
 use ottospace_core::ax::truncate;
 use ottospace_core::spoken::one_line;
 
@@ -11,12 +12,28 @@ use super::*;
 const PROFILE: &str = r#"(version 1)
 (deny default)
 (allow process-exec (literal (param "BUN")))
-(allow sysctl-read)
+(allow sysctl-read (sysctl-name-prefix "hw.") (sysctl-name "kern.osrelease") (sysctl-name "kern.osversion")
+  (sysctl-name "kern.osproductversion") (sysctl-name "kern.version") (sysctl-name "kern.ostype"))
 (allow file-read-metadata (path-ancestors (param "RUN")) (path-ancestors (param "BUN")))
 (allow file-read* (literal "/") (literal (param "BUN")) (subpath (param "RUN")) (subpath "/usr/lib")
   (subpath "/System/Library") (subpath "/System/Volumes/Preboot/Cryptexes")
   (literal "/dev/null") (literal "/dev/random") (literal "/dev/urandom"))
 (allow file-write* (literal "/dev/null"))"#;
+
+/// As `PIPED`, and closes each other file Taloplex has open, which the box would not hold back; and ends a run that
+/// outlives Taloplex. `bash`, as another `sh` may not close one over 9.
+const ALONE: &str = r#"exec 3<&0 </dev/null || exit 1
+for fd in /dev/fd/*; do
+  fd=${fd##*/}
+  case $fd in *[!0-9]*) exit 1 ;; esac
+  [ "$fd" -le 3 ] || eval "exec $fd>&-"
+done
+ulimit -t 300 && exec "$@""#;
+
+/// The most objects and commas in what a run gives: read, an empty pin takes some fifty times its text.
+const MOST_GIVEN: [(u8, usize); 2] = [(b'{', 100_000), (b',', 1_000_000)];
+/// The most a run keeps: each `store.set` writes the file.
+const MOST_SETS: usize = 100;
 
 /// What a layer's run may ask for, with no yes: what it keeps, in the folder `data`, and its checkout's files.
 pub(super) struct Reach {
@@ -77,8 +94,8 @@ fn said(bun: &Path, text: &str, call: Option<(Pins, Reach)>, stop: &dyn Fn() -> 
         .map_err(|err| format!("it could not be written: {err}"))?;
     let bun = bun.canonicalize().map_err(|err| format!("bun: {err}"))?;
     let (ours, theirs) = UnixStream::pair().map_err(|err| format!("it has no pipe: {err}"))?;
-    let mut command = Command::new("/bin/sh");
-    command.args(["-c", PIPED, "sh", "/usr/bin/sandbox-exec", "-p", PROFILE, "-D"]);
+    let mut command = Command::new("/bin/bash");
+    command.args(["-c", ALONE, "bash", "/usr/bin/sandbox-exec", "-p", PROFILE, "-D"]);
     command.arg(param("BUN", &bun)).arg("-D").arg(param("RUN", &dir.0)).arg(&bun).args(["--no-install", "boxed.ts"]);
     let (mut timeout, mut reach) = (TIMEOUT, None);
     if let Some((of, may)) = call {
@@ -92,16 +109,19 @@ fn said(bun: &Path, text: &str, call: Option<(Pins, Reach)>, stop: &dyn Fn() -> 
     command.stdin(Stdio::from(std::os::fd::OwnedFd::from(theirs)));
     let heard = std::thread::spawn(move || serve(&ours, reach.as_ref()));
     // In this process's group, where ⌃C reaches it: in the box it has started no other.
-    let ended =
-        child::run_fed(command, None, timeout, MAX_SAID, stop, false).map_err(|why| why.replacen("sh ", "bun ", 1))?;
+    let ended = child::run_fed(command, None, timeout, MAX_SAID, stop, false)
+        .map_err(|why| why.replacen("bash ", "bun ", 1))?;
     let said = heard.join().ok().flatten().ok_or("what it gave is over 16 MB, or no text")?;
+    if MOST_GIVEN.iter().any(|(mark, most)| said.bytes().filter(|byte| byte == mark).count() > *most) {
+        return Err("it gave too much".into());
+    }
     answered(&said, &ended, &dir)
 }
 
 /// Answers each line of `pipe` until the one that is what the run gave, `{"said":…}`: that, as JSON, empty if it ended
 /// without. None: a line is over the limit, or no text.
 fn serve(pipe: &UnixStream, reach: Option<&Reach>) -> Option<String> {
-    let mut lines = BufReader::new(pipe);
+    let (mut lines, mut sets) = (BufReader::new(pipe), 0);
     loop {
         let mut line = String::new();
         let read = lines.by_ref().take(MAX_ANSWER + 1).read_line(&mut line);
@@ -116,16 +136,22 @@ fn serve(pipe: &UnixStream, reach: Option<&Reach>) -> Option<String> {
             return Some(said.into());
         }
         let Some(reach) = reach else { return Some(String::new()) };
-        if writeln!(&*pipe, "{}", told(allowed(&line, reach))).is_err() {
+        if writeln!(&*pipe, "{}", told(allowed(&line, reach, &mut sets))).is_err() {
             return Some(String::new());
         }
     }
 }
 
 /// By name, so that a call to come is refused until it is let in here.
-fn allowed(line: &str, reach: &Reach) -> Result<String, Refused> {
+fn allowed(line: &str, reach: &Reach, sets: &mut usize) -> Result<String, Refused> {
     match ask(line)? {
-        Ask::Store(call) => store(reach.data.as_deref().ok_or(Refused::Unavailable)?, call),
+        Ask::Store(Call::Set { .. }) if *sets == MOST_SETS => Err(Refused::Busy),
+        Ask::Store(call) => {
+            *sets += usize::from(matches!(call, Call::Set { .. }));
+            // Its own lock: the user's `config.ts` never waits for a repository's.
+            static KEEPS: Mutex<()> = Mutex::new(());
+            store(&KEEPS, reach.data.as_deref().ok_or(Refused::Unavailable)?, call)
+        }
         Ask::RepoFiles => reach.checkout.files(),
         Ask::RepoRead(paths) => reach.checkout.read(&paths),
         _ => Err(Refused::NotApproved),
@@ -184,8 +210,13 @@ mod tests {
         let dir = dir.canonicalize().unwrap();
         std::fs::write(dir.join("secret"), "s").unwrap();
         let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        // Open here with no close-on-exec, as some of Chromium's are.
+        let secret = std::fs::File::open(dir.join("secret")).unwrap();
+        // SAFETY: a new number, 200 or more, for a file that is open.
+        let open = unsafe { libc::fcntl(std::os::fd::AsRawFd::as_raw_fd(&secret), libc::F_DUPFD, 200) };
+        assert!(open >= 200);
         let text = format!(
-            r#"import {{ readFileSync, readdirSync, statSync, writeFileSync }} from "node:fs";
+            r#"import {{ fstatSync, readFileSync, readdirSync, statSync, writeFileSync }} from "node:fs";
 import {{ spawnSync }} from "node:child_process";
 import {{ cityLayer }} from "taloplex";
 const tried = [];
@@ -196,6 +227,8 @@ await on(() => readdirSync("{dir}"));
 await on(() => writeFileSync("{dir}/made", ""));
 await on(() => writeFileSync(import.meta.dir + "/said.json", "{{}}"));
 await on(() => {{ const ran = spawnSync("/bin/ls"); if (ran.error) throw ran.error; }});
+await on(() => {{ const ran = spawnSync(process.execPath, ["--version"]); if (ran.error) throw ran.error; }});
+await on(() => fstatSync({open}));
 await on(() => fetch("http://127.0.0.1:{port}", {{ signal: AbortSignal.timeout(1000) }}));
 await on(() => readFileSync(import.meta.dir + "/config.ts"));
 cityLayer(tried.join(" ") + " " + Object.keys(process.env).filter((key) => key !== "NO_COLOR").length, {{ pins: () => [] }});"#,
@@ -204,7 +237,9 @@ cityLayer(tried.join(" ") + " " + Object.keys(process.env).filter((key) => key !
         );
         let run = |bun: &Path, text: &str| run(bun, text, &|| false);
         let all = run(&bun, &text).unwrap();
-        assert_eq!(all.layers[0].title, "no no no no no no no went 0");
+        // SAFETY: this test's own.
+        unsafe { libc::close(open) };
+        assert_eq!(all.layers[0].title, "no no no no no no no no no went 0");
         assert!(!dir.join("made").exists());
         let why = |text: &str| run(&bun, &format!("import * as t from \"taloplex\";\n{text}")).map(|_| ()).unwrap_err();
         assert!(why("t.command(\"A\", () => {});").ends_with("city layers of its own alone for now"));
@@ -249,6 +284,52 @@ cityLayer("Mine", {
         };
         assert_eq!(read(None).unwrap(), "a.rs 100000   not_approved not_approved not_approved");
         assert_eq!(read(Some("Keep")).unwrap(), "a.rs 100000  100000 not_approved not_approved not_approved");
+    }
+
+    /// Other programs' arguments and environments are read by one.
+    #[test]
+    fn the_box_tells_of_the_system_what_bun_asks_alone() {
+        // `sysctl` itself asks how each value is written.
+        let profile = format!("{PROFILE}(allow sysctl-read (sysctl-name-prefix \"sysctl.\"))");
+        let told = |name: &str| {
+            let mut command = Command::new("/usr/bin/sandbox-exec");
+            command.args([
+                "-p",
+                &profile,
+                "-D",
+                "BUN=/usr/sbin/sysctl",
+                "-D",
+                "RUN=/usr/lib",
+                "/usr/sbin/sysctl",
+                "-n",
+            ]);
+            !command.arg(name).output().unwrap().stdout.is_empty()
+        };
+        assert!(told("kern.osrelease") && told("hw.ncpu"));
+        assert!(!told("kern.hostname") && !told("kern.boottime"));
+    }
+
+    /// With the bun of this machine.
+    #[test]
+    fn a_repositorys_run_gives_and_keeps_no_more_than_its_share() {
+        let Ok(bun) = bun() else { return eprintln!("skipped: no bun") };
+        let dir = Scratch::dir(&format!("ottospace-config-ts-share-{}", std::process::id()));
+        let read = |pins_of: &str| {
+            let text = format!(
+                "import {{ writeFileSync }} from \"node:fs\";\nimport {{ cityLayer, store }} from \"taloplex\";\ncityLayer(\"Mine\", {{ pins: {pins_of} }});"
+            );
+            let reach = Reach { data: Some(dir.join("data")), checkout: Checkout::at("/nowhere") };
+            pins(&bun, &text, Pins { title: "Mine", repo: ["/nowhere", "app"], action: None }, reach, &|| false)
+        };
+        // By the pipe itself: `host.ts` has a limit of its own.
+        let many =
+            r#"() => { writeFileSync(3, `{"said":{"pins":[${"{},".repeat(100_000)}{}]}}\n`); process.exit(0); }"#;
+        assert_eq!(read(many).unwrap_err(), "it gave too much");
+        let keeps = r#"async () => {
+  let kept = 0;
+  try { for (;; kept++) await store.set("a", kept); } catch (thrown) { return [{ path: "a", title: `${kept} ${thrown.code}` }]; }
+}"#;
+        assert_eq!(read(keeps).unwrap()[0].title.as_deref(), Some("100 busy"));
     }
 
     /// With the bun of this machine.

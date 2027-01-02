@@ -3,7 +3,9 @@
 
 use std::cell::OnceCell;
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::io::Read;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use ottospace_core::applets::Refused;
@@ -21,7 +23,9 @@ pub(crate) struct Checkout {
 
 impl Checkout {
     pub(crate) fn at(folder: &str) -> Self {
-        Self { top: folder.into(), tracked: OnceCell::new() }
+        // With no link in it: `bytes` opens past none.
+        let top = Path::new(folder).canonicalize().unwrap_or_else(|_| folder.into());
+        Self { top, tracked: OnceCell::new() }
     }
 
     fn tracked(&self) -> Result<&BTreeSet<String>, Refused> {
@@ -51,10 +55,13 @@ impl Checkout {
     }
 
     fn bytes(&self, path: &str) -> Option<Vec<u8>> {
-        // Each folder on the way is a real one: a link may lead out.
-        let mut over = Path::new(path).ancestors().skip(1).filter(|folder| !folder.as_os_str().is_empty());
-        let real = |folder: &Path| std::fs::symlink_metadata(self.top.join(folder)).is_ok_and(|at| at.is_dir());
-        over.all(real).then(|| crate::collect::read_plain(&self.top.join(path), MOST_FILE))?
+        // No link anywhere on the way, which may lead out; no wait for a pipe's other end.
+        let flags = libc::O_NOFOLLOW_ANY | libc::O_NONBLOCK;
+        let file = std::fs::OpenOptions::new().read(true).custom_flags(flags).open(self.top.join(path)).ok()?;
+        let plain = file.metadata().is_ok_and(|at| at.is_file() && at.len() <= MOST_FILE);
+        let mut bytes = Vec::new();
+        plain.then(|| file.take(MOST_FILE + 1).read_to_end(&mut bytes))?.ok()?;
+        (bytes.len() as u64 <= MOST_FILE).then_some(bytes)
     }
 }
 
@@ -68,7 +75,9 @@ fn tracked(top: &Path) -> Option<BTreeSet<String>> {
     let plain = |line: &str| {
         let (_, path) =
             line.split_once('\t').filter(|(_, path)| line.starts_with("100") && !path.contains('\u{fffd}'))?;
-        Some(path.to_string())
+        // The index is a file as any other: one made by hand may name what is outside, or `.git`.
+        let inside = |part| matches!(part, Component::Normal(name) if !name.eq_ignore_ascii_case(".git"));
+        Path::new(path).components().all(inside).then(|| path.to_string())
     };
     (said.out.len() as u64 != MOST_LIST).then(|| said.out.split('\0').filter_map(plain).collect())
 }
@@ -77,6 +86,34 @@ fn tracked(top: &Path) -> Option<BTreeSet<String>> {
 mod tests {
     use super::*;
     use crate::scratch::Scratch;
+
+    #[test]
+    fn an_index_made_by_hand_leads_to_nothing_outside() {
+        let dir = Scratch::dir(&format!("ottospace-config-ts-index-{}", std::process::id()));
+        let top = dir.join("app");
+        for folder in ["app/++/+++", "app/+git", "out"] {
+            std::fs::create_dir_all(dir.join(folder)).unwrap();
+        }
+        for file in ["app/++/+++/b.rs", "app/+git/config", "app/a.rs", "out/b.rs"] {
+            std::fs::write(dir.join(file), "text").unwrap();
+        }
+        for args in [&["init", "-q"][..], &["add", "."]] {
+            assert!(crate::child::git(&top).args(args).status().unwrap().success());
+        }
+        let mut index = std::fs::read(top.join(".git/index")).unwrap();
+        for (was, now) in [(&b"++/+++/b.rs"[..], &b"../out/b.rs"[..]), (b"+git/config", b".git/config")] {
+            let at = index.windows(was.len()).position(|part| part == was).unwrap();
+            index[at..at + was.len()].copy_from_slice(now);
+        }
+        std::fs::write(top.join(".git/index"), index).unwrap();
+        let mut git = crate::child::git_read(&top);
+        let listed = git.args(["ls-files"]).output().unwrap().stdout;
+        assert_eq!(String::from_utf8(listed).unwrap(), "../out/b.rs\n.git/config\na.rs\n", "git does not look");
+        let checkout = Checkout::at(top.to_str().unwrap());
+        assert_eq!(checkout.files(), Ok(r#"["a.rs"]"#.into()));
+        let read = checkout.read(&["../out/b.rs", ".git/config", "a.rs"].map(String::from));
+        assert_eq!(read, Ok(r#"[null,null,"text"]"#.into()));
+    }
 
     #[test]
     fn only_what_git_tracks_is_read_and_never_through_a_link() {

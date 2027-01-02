@@ -477,7 +477,10 @@ impl Answers {
     fn serve(&self, pipe: UnixStream, acts: bool) {
         for line in BufReader::new(&pipe).lines().map_while(Result::ok) {
             let answer = ask(&line).and_then(|ask| match ask {
-                Ask::Store(call) => store(&self.data, call),
+                Ask::Store(call) => {
+                    static KEEPS: Mutex<()> = Mutex::new(());
+                    store(&KEEPS, &self.data, call)
+                }
                 Ask::RepoFiles => self.checkout.as_ref().ok_or(Refused::Unavailable)?.files(),
                 Ask::RepoRead(paths) => self.checkout.as_ref().ok_or(Refused::Unavailable)?.read(&paths),
                 Ask::Windows => Ok(serde_json::json!((self.windows)()).to_string()),
@@ -531,11 +534,9 @@ impl Answers {
     }
 }
 
-/// Answers a call of `store`, of what is kept in `dir`.
-fn store(dir: &Path, call: ottospace_core::applets::Call) -> Result<String, Refused> {
-    // Two runs at once keep in one file.
-    static KEEPS: Mutex<()> = Mutex::new(());
-    let _one = KEEPS.lock().unwrap_or_else(|held| held.into_inner());
+/// Answers a call of `store`, of what is kept in `dir`; `keeps`, as two runs at once keep in one file.
+fn store(keeps: &Mutex<()>, dir: &Path, call: ottospace_core::applets::Call) -> Result<String, Refused> {
+    let _one = keeps.lock().unwrap_or_else(|held| held.into_inner());
     applets::answered(dir, call)
 }
 
