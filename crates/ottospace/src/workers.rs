@@ -1549,7 +1549,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> bool {
         let typing = matches!(self.model.pairing, Some(core_workers::Pairing::Code { .. }));
-        if self.input != Origin::User || !self.model.pairing_keys() {
+        let asked = matches!(key, "escape" | "enter") && !self.model.pairing_keys();
+        if self.input != Origin::User || !self.model.pairing_types() || asked {
             return false;
         }
         // Pair pressed, both saving the key: esc cancels nothing (it would leave it paired).

@@ -181,7 +181,8 @@ impl Model {
     /// in, so a client that moves it has them answer no other program's. Not while the sidebar or the drawer floats
     /// over the panes: it may cover the ask, and a client opens either without taking the keyboard.
     pub fn copy_key(&self) -> Option<(PaneId, u64)> {
-        if self.on_left.is_some() && !self.sidebar_pinned || !self.drawer_collapsed() {
+        let floats = self.on_left.is_some() && !self.sidebar_pinned || !self.drawer_collapsed();
+        if floats || self.curtain.is_some() || self.slot_dialog.is_some() {
             return None;
         }
         let pane =
@@ -189,16 +190,21 @@ impl Model {
         self.copy_asks.get(&pane).filter(|ask| !ask.too_large).map(|ask| (pane, ask.id))
     }
 
-    /// The pairing takes Esc, ↵ and ⌘↵: Machines' list has the keyboard, and nothing over it takes one of them (a
-    /// menu, the Curtain, Ask's card with a proposal).
-    pub fn pairing_keys(&self) -> bool {
+    /// The pairing takes its code's letters and a paste: Machines' list has the keyboard, with no menu nor the
+    /// Curtain over it.
+    pub fn pairing_types(&self) -> bool {
         let listed = self.pairing.is_some() && self.sidebar() == Some(Section::Machines);
-        let over = || {
-            let ask = self.ask_keys();
-            let asks = ask.escape || ask.enter || ask.send;
-            asks || self.ask_covered() || self.agent.menu.is_some() || self.curtain.is_some()
-        };
+        let over = || self.ask_covered() || self.agent.menu.is_some() || self.curtain.is_some();
         listed && self.list.is_some() && self.mode() == Mode::List && !over()
+    }
+
+    /// And Esc, ↵ and ⌘↵, which Ask's card takes while it proposes.
+    pub fn pairing_keys(&self) -> bool {
+        let asks = || {
+            let ask = self.ask_keys();
+            ask.escape || ask.enter || ask.send
+        };
+        self.pairing_types() && !asks()
     }
 
     /// Pair shows, allowed on the worker, in the Machines list the user opened, with nothing over it.
@@ -605,6 +611,10 @@ mod tests {
         m.update(Action::SidebarPin);
         m.keys_seen(Some(1_700));
         assert_eq!(ready(&m, 1_700), (false, true), "pinned, it is beside the panes");
+        m.update(Action::CurtainDraw { now: 1_000, seed: 7 });
+        assert!(m.curtain.is_some() && m.copy_key().is_none(), "under the Curtain");
+        m.curtain = None;
+        assert!(m.copy_key().is_some());
         m.update(Action::SidebarPin);
         m.update(Action::ToggleSection { section: Section::Repos }.sent_by(Origin::Socket));
         m.update(Action::ToggleKeys.sent_by(Origin::Socket));
