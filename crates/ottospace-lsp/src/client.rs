@@ -142,6 +142,15 @@ pub fn definition(answer: &Value) -> Option<(PathBuf, Position)> {
     Some((path(first["uri"].as_str()?)?, place(&first["range"]["start"])?))
 }
 
+/// The places a `textDocument/references` answer names, the name's end with each.
+pub fn references(answer: &Value) -> Vec<(PathBuf, [Position; 2])> {
+    let named = |of: &Value| {
+        let range = &of["range"];
+        Some((path(of["uri"].as_str()?)?, [place(&range["start"])?, place(&range["end"])?]))
+    };
+    answer.as_array().into_iter().flatten().filter_map(named).collect()
+}
+
 /// The most of a highlight's answer that is kept.
 const USES: usize = 2_000;
 
@@ -330,6 +339,7 @@ impl Client {
                     // Without it TypeScript's answers in plain text.
                     "hover": { "contentFormat": ["markdown", "plaintext"] },
                     "definition": {},
+                    "references": {},
                     "documentHighlight": {},
                     "diagnostic": {},
                     // Without it TypeScript names no range for `aria-label`, whose word is `label` to us.
@@ -695,6 +705,22 @@ mod tests {
             highlights(&answer).iter().map(|[from, to]| (from.line, from.character, to.character)).collect();
         assert_eq!(found, [(1, 2, 6), (4, 0, 4)]);
         assert!(highlights(&Value::Null).is_empty());
+    }
+
+    #[test]
+    fn references_are_those_in_files() {
+        let range =
+            |line: u32| json!({ "start": { "line": line, "character": 2 }, "end": { "line": line, "character": 5 } });
+        let answer = json!([
+            { "uri": "file:///a%20b.ts", "range": range(1) },
+            { "uri": "untitled:c.ts", "range": range(2) },
+            { "uri": "file:///d.ts" },
+            { "uri": "file:///e.ts", "range": range(3) },
+        ]);
+        let found =
+            references(&answer).into_iter().map(|(path, [from, to])| (path, from.line, from.character, to.character));
+        assert_eq!(found.collect::<Vec<_>>(), [("/a b.ts".into(), 1, 2, 5), ("/e.ts".into(), 3, 2, 5)]);
+        assert!(references(&Value::Null).is_empty());
     }
 
     #[test]

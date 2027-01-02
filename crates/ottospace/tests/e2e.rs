@@ -34811,7 +34811,7 @@ fn what_is_wrong_is_marked_and_gone_to() {
 }
 
 /// A word's definition (`language`): ⌘-click and F12 go to it, in a file not open yet too, the caret on it and
-/// in sight; ⌃- comes back. A client's F12 asks nothing.
+/// in sight; ⌃- comes back. ⇧F12 lists its uses, each gone to and back from the same way. A client's F12 asks nothing.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_words_definition_is_gone_to_and_back_from() {
@@ -34864,6 +34864,18 @@ fn a_words_definition_is_gone_to_and_back_from() {
     });
     otto.user_key("ctrl--");
     assert_eq!(caret(&otto), (2, Some(6)), "on the character clicked");
+    // Where it is used, in the files beside too: listed, one found by its file and gone to, and back.
+    let rows = |o: &Otto| o.call(json!({"cmd": "state"}))["language"]["references"]["rows"].clone();
+    assert_eq!(otto.raw(&json!({"cmd": "key", "keys": "shift-f12"}).to_string())["ok"], false, "a client's");
+    otto.user_key("shift-f12");
+    let used = json!([["sail.ts:1", "sail(tide);", [5, 6, 7, 8]], ["tides.ts:201", "const tide = 1;", [6, 7, 8, 9]]]);
+    otto.wait_for("where it is used", |o| (rows(o) == used).then_some(()));
+    otto.user_key("t i d e s");
+    otto.wait_for("the one in that file", |o| (rows(o) == json!([used[1]])).then_some(()));
+    otto.user_key("enter");
+    otto.wait_for("the other file's `tide` again", |o| (caret(o) == (there.0, Some(at))).then_some(()));
+    otto.user_key("ctrl--");
+    assert_eq!(caret(&otto), (2, Some(6)));
 }
 
 /// ⌃Space (`language`) lists what may finish the word, under its start; typed on, it narrows; ↓ ↵ or a click

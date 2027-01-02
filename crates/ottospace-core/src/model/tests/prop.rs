@@ -4114,11 +4114,21 @@ const MAKERS: &[Make] = &[
         use crate::model::completion::Offer;
         use crate::model::language::{Doing, Edit, Place, Spot, Step, Use};
         use crate::model::problems::{Fault, Level};
+        use crate::model::references::Reference;
         let file: String = g.name(&["/code/app/a.ts", "/code/app-2/b.tsx", "/code/other/c.js"]).into();
         let repo: String = g.name(&["/code/app", "/code/other"]).into();
         let place = g.rng.coin().then(|| Place { repo: repo.clone(), checkout: repo.clone() });
         let ask = g.rng.below(4) as u64;
-        Action::Language(match g.rng.below(25) {
+        Action::Language(match g.rng.below(27) {
+            25 => Step::References,
+            26 => {
+                let mut one = |line: u32| {
+                    let column = g.rng.below(9) as u32;
+                    let at = Spot { file: file.clone(), line, column, utf16: true };
+                    Reference { at, ends: column + 3, line: "let é = tide".into() }
+                };
+                Step::Referred { ask, said: Ok(vec![one(0), one(2)]) }
+            }
             21 => Step::Problem { delta: g.rng.below(5) as i32 - 2 },
             22 => Step::Again { repo },
             23 | 24 => {
@@ -11713,11 +11723,15 @@ impl Run {
                 }
                 Effect::CodeKeys => {
                     let back = matches!(action, Action::Language(_) | Action::ViewerKey { .. });
-                    let asks = back || matches!(action, Action::ReviewOpen { .. } | Action::RowMenuChoose { .. });
+                    let closed = matches!(action, Action::ClosePalette);
+                    let asks =
+                        back || closed || matches!(action, Action::ReviewOpen { .. } | Action::RowMenuChoose { .. });
                     ensure!(user && asks && m.code_open(), "{origin:?} took the keyboard to the code view: {action:?}");
                 }
                 Effect::PanesKeys => {
-                    let found = matches!(action, Action::Language(crate::model::language::Step::Found { .. }));
+                    use crate::model::language::Step;
+                    let found = matches!(action, Action::Language(Step::Found { .. } | Step::Referred { .. }))
+                        || matches!(action, Action::PaletteChoose { .. });
                     ensure!(found && !m.code_here(), "{origin:?} took the keyboard to the panes: {action:?}");
                 }
                 // Only the user starts fresh; after that the layout is never told to the shell.

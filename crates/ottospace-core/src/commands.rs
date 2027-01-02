@@ -7,6 +7,7 @@ use crate::edit::Field;
 use crate::features::Feature;
 use crate::goto::GoTo;
 use crate::model::Owner;
+use crate::model::references::References;
 
 /// Why a client's request to the palette is refused.
 pub const USERS_ALONE: &str = "only the user runs the command palette";
@@ -198,6 +199,9 @@ pub struct Palette {
     /// Go to (⌘P): places, then a file; a query starting `>` lists the commands. Never in the state.
     #[serde(skip)]
     pub goto: Option<GoTo>,
+    /// Where a name is used (⇧F12). Never in the state: it is the user's code.
+    #[serde(skip)]
+    pub references: Option<References>,
     /// The user's own commands (`config_ts`), by title, as they were when it opened: no row moves under the highlight. Never in the state: they are the user's words.
     #[serde(skip)]
     pub own: Vec<String>,
@@ -228,6 +232,7 @@ pub enum View {
     Tasks,
     Features,
     Themes,
+    References,
     Runs,
     Places,
     Files,
@@ -265,6 +270,7 @@ impl Palette {
             (Some(_), ..) => View::Tasks,
             (_, Some(_), _) => View::Features,
             _ if self.themes.is_some() => View::Themes,
+            _ if self.references.is_some() => View::References,
             _ if self.runs.is_some() => View::Runs,
             (.., Some(goto)) if goto.drill.is_some() => View::Files,
             (.., Some(_)) if !self.query.text().starts_with('>') => View::Places,
@@ -322,6 +328,7 @@ impl Palette {
             (View::Tasks, _) => self.task_matches().len(),
             (View::Features, _) => self.feature_matches().len(),
             (View::Themes, _) => self.theme_matches().len(),
+            (View::References, _) => self.references.as_ref().map_or(0, |list| list.matches(self.query.text()).0.len()),
             (View::Runs, _) => self.run_matches().len(),
             (View::Places, Some(goto)) => goto.place_matches(self.query.text()).len(),
             (View::Files, Some(goto)) => goto.rows.len(),

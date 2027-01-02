@@ -645,7 +645,7 @@ impl FileView {
 }
 
 /// Its real path, links followed: panes on one file share its text. Gone: its own.
-fn real_path(path: &str) -> String {
+pub(crate) fn real_path(path: &str) -> String {
     fs::canonicalize(path).map_or_else(|_| path.to_string(), |p| p.to_string_lossy().into())
 }
 
@@ -1411,10 +1411,11 @@ fn wrap_key(event: &KeyDownEvent, types: bool) -> Option<String> {
     (name == "alt-z" && !letter && !event.is_held).then_some(name)
 }
 
-/// ⌘Y, F12, F8, ⇧F8, ⇧⇥ in a snippet, and ⌥Esc for ⌃Space, where macOS keeps that for its input sources.
+/// ⌘Y, F12, ⇧F12, F8, ⇧F8, ⇧⇥ in a snippet, and ⌥Esc for ⌃Space, where macOS keeps that for its input sources.
 fn language_key(event: &KeyDownEvent) -> Option<String> {
     let name = with_mods(&event.keystroke);
-    (matches!(name.as_str(), "cmd-y" | "f12" | "f8" | "shift-f8" | "alt-escape" | "shift-tab") && !event.is_held)
+    (matches!(name.as_str(), "cmd-y" | "f12" | "shift-f12" | "f8" | "shift-f8" | "alt-escape" | "shift-tab")
+        && !event.is_held)
         .then_some(name)
 }
 
