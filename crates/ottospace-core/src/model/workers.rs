@@ -1235,15 +1235,18 @@ impl Model {
         let read_for = |m: &Model| (m.compose_repo(), m.compose_line().cloned());
         let (read, paths, line) = (read_for(self), self.known.paths.clone(), self.known_line.clone());
         let (was, worktree) = (self.compose_picked.clone(), self.compose_worktree);
-        // A `./` folder taken in it is the user's choice: it keeps its repository, while it is there.
+        // A folder taken in it is the user's choice: it keeps its repository, while it is there.
         let holds = |m: &Model| {
-            let of = m.compose_taken().and_then(|taken| taken.repo.clone());
-            of.is_some() && of == m.compose_picked.repo.as_deref().and_then(|repo| m.repo_named(repo))
+            let repo = m.compose_picked.repo.as_deref().and_then(|repo| m.repo_named(repo));
+            let of = |repo: String, taken: &super::Taken| {
+                taken.repo.as_ref() == Some(&repo) || crate::paths::inside(&repo, &taken.place)
+            };
+            repo.zip(m.compose_taken()).is_some_and(|(repo, taken)| of(repo, taken))
         };
         let held = was.grouped && holds(self);
         if was.grouped && !held {
-            // "This checkout" was of it too.
-            self.compose_worktree = true;
+            // "This checkout" was of it too, unless the line names another.
+            self.compose_worktree |= users.0.is_none();
             let picked = &mut self.compose_picked;
             (picked.repo, picked.branch, picked.no_repo, picked.grouped) = (None, None, false, false);
             (self.known.paths, self.known_line) = (Vec::new(), None);
@@ -4698,6 +4701,25 @@ pub(super) mod tests {
         m.compose_worktree = false;
         m.update(group_plus(TasksView::Project, Some("beta")));
         assert_eq!((m.compose_draft().unwrap().repo.as_deref(), m.compose_worktree), (Some("web"), true));
+        // Of one typed over it, it is the user's.
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("fix zoom >zed".into()) });
+        m.compose_worktree = false;
+        m.update(group_plus(TasksView::Project, Some("alpha")));
+        assert_eq!((m.compose_draft().unwrap().repo.as_deref(), m.compose_worktree), (Some("zed"), false));
+    }
+
+    /// A folder taken by its whole path holds the repository it is in, as `./src/` does.
+    #[test]
+    fn a_groups_plus_leaves_a_folder_taken_by_its_whole_path_in_its_repository() {
+        let mut m = Model::default();
+        linked(&mut m);
+        m.update(group_plus(TasksView::Project, Some("alpha")));
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("fix /code/app/src/".into()) });
+        let (typed, place) = ("/code/app/src/".into(), "/code/app/src".into());
+        m.compose_folder = Some(super::super::Taken { typed, place, repo: None });
+        assert!(m.compose_folder().is_some());
+        m.update(group_plus(TasksView::Project, Some("beta")));
+        assert_eq!(m.compose_draft().unwrap().repo.as_deref(), Some("app"));
     }
 
     /// Typed over what a group's + brought, a repository is the user's; a machine's one folder never is.
