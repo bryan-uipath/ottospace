@@ -14421,6 +14421,8 @@ impl Model {
                         self.move_started(task);
                         self.settings_taken(task);
                     }
+                    // Before a queued reply goes and its state is another.
+                    let rests = subject.task().is_some_and(|id| self.rests_there(id));
                     self.chat_started(&subject, runner.is_none(), effects);
                     // A session's conversation is gone on with: nothing of a task to change.
                     let Some(task) = subject.task() else { return };
@@ -14452,7 +14454,12 @@ impl Model {
                     }
                     // A new session: the task runs, and follows the session if its id is known.
                     if let Some(runner) = runner {
-                        self.tasks.set_state(task, State::Running);
+                        // A machine's job taken up again at rest is no new one: it waits for the user still.
+                        if !rests {
+                            self.tasks.set_state(task, State::Running);
+                        } else if self.tasks.get(task).is_some_and(|task| task.group().is_some()) {
+                            self.chat_state(&subject);
+                        }
                         let id = session.filter(|id| runner.spec().chooses_session() && agents::is_uuid(id));
                         if let Some(id) = id {
                             let link = sessions::Link { runner: runner.name().into(), id, state: Some(State::Running) };

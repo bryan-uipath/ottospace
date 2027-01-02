@@ -539,6 +539,14 @@ impl Model {
         }
     }
 
+    /// Its job ran on its machine before this run, its turn over by then: taken up again, it rests. What came since
+    /// the quit is replayed, and moves it on.
+    pub(super) fn rests_there(&self, task: TaskId) -> bool {
+        let Some(task) = self.tasks.get(task).filter(|task| task.machine.is_some()) else { return false };
+        let ran = task.job.as_ref().is_some_and(|job| job.stage == crate::workers::JobState::Running);
+        ran && matches!(task.state, crate::tasks::State::NeedsYou | crate::tasks::State::Parked)
+    }
+
     /// The `machines` tool's list (`workers` flag): this Mac first, its load `here` as the status
     /// bar read it, then each paired worker. Refused with the flag off.
     pub fn machines_listed(&self, now: u64, here: &crate::status_bar::Usage) -> Result<Vec<Listed>, &'static str> {
@@ -2593,6 +2601,49 @@ pub(super) mod tests {
             .collect();
         assert_eq!(started, [&Subject::Task(sent)], "not one gone, done or stopped: {effects:?}");
         assert_eq!(m.agent_start(&Subject::Task(gone)), None, "its worker has none: Run here, the user's");
+    }
+
+    /// Its turn over at the quit, a job taken up again waits for the user still: its machine replays only what was not
+    /// heard, so nothing would end a turn begun here. One at work then is at work.
+    #[test]
+    fn a_job_taken_up_again_at_rest_waits_for_the_user_and_one_at_work_runs() {
+        use crate::tasks::State;
+        use crate::transcript::{Event, Outcome};
+        for (was, now, working) in [(State::NeedsYou, State::NeedsYou, 0), (State::Running, State::Running, 1)] {
+            let mut m = paired();
+            let id = on_atlas(&mut m, crate::workers::JobState::Running);
+            m.tasks.set_state(id, was);
+            let restore = Action::WorkersRestore { workers: vec![atlas()], jobs: Vec::new() };
+            assert!(starts(&m.update(restore.sent_by(Origin::System))));
+            let subject = Subject::Task(id);
+            m.update(Action::AgentStarted { task: subject.clone(), session: None, at: 2 }.sent_by(Origin::System));
+            let counts = |m: &Model| (m.tasks.get(id).unwrap().state, m.agents().working, m.at_work_on(WorkerId(9)));
+            assert_eq!(counts(&m), (now, working, working), "{was:?}");
+            assert_eq!(m.chat(&subject).unwrap().transcript.turn.is_some(), working == 1, "{was:?}");
+            // What its machine says next moves it on.
+            let mut said = |event| {
+                m.update(
+                    Action::AgentEvents { task: subject.clone(), events: vec![event], at: 3 }.sent_by(Origin::System),
+                );
+                counts(&m)
+            };
+            assert_eq!(said(Event::TurnStarted), (State::Running, 1, 1));
+            assert_eq!(said(Event::TurnFinished { outcome: Outcome::Completed }), (State::NeedsYou, 0, 0));
+            // A card open at the quit comes again, its turn's start not: answered, the turn runs on.
+            let card = Event::Permission {
+                ticket: 1,
+                tool: "Bash".into(),
+                label: "git push".into(),
+                detail: Default::default(),
+                len: 0,
+                cut: false,
+                claim: Default::default(),
+                questions: Vec::new(),
+            };
+            assert_eq!(said(card), (State::NeedsYou, 0, 0));
+            assert_eq!(said(Event::PermissionClosed { ticket: 1 }), (State::Running, 1, 1));
+            assert_eq!(said(Event::TurnFinished { outcome: Outcome::Completed }), (State::NeedsYou, 0, 0));
+        }
     }
 
     /// The tasks folder may be shared: a job named in a task's file is never read, so it sends

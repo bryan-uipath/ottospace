@@ -1209,6 +1209,7 @@ impl Model {
         self.runs += 1;
         let run = self.runs;
         let called = subject.task().is_some_and(|id| self.call_phase(id).is_some());
+        let rests = subject.task().is_some_and(|id| self.rests_there(id));
         let away = subject.task().filter(|id| self.tasks.get(*id).is_some_and(|task| task.machine.is_some()));
         // The flag off: started here, whatever machine it names still.
         let there =
@@ -1224,6 +1225,10 @@ impl Model {
                 chat.transcript.send_with(&line, pictures, now);
                 chat.asked = chat.transcript.items().last().map(|item| item.id).zip(parts);
                 (chat.added, chat.unheard) = (added, called.then(Vec::new));
+                // Answered before the quit: no turn runs, and its machine will not say again that it ended.
+                if rests {
+                    chat.transcript.fold(Event::TurnFinished { outcome: crate::transcript::Outcome::Completed }, now);
+                }
             }
             if let Some(text) = chat.queued.take() {
                 let images = std::mem::take(&mut chat.images);
@@ -2241,6 +2246,12 @@ impl Model {
                     let ends = matches!(event, Event::TurnFinished { .. });
                     // An agent that exited in this batch asks nothing and starts no turn: nothing to answer or stop.
                     if chat.transcript.live || !matches!(event, Event::Permission { .. } | Event::TurnStarted) {
+                        // A machine's card open at the quit, shown again (`rests_there`): its turn runs on once answered.
+                        let t = &mut chat.transcript;
+                        let asks = matches!(event, Event::Permission { .. });
+                        if asks && t.there.is_some() && !t.busy() && t.waiting().is_none() {
+                            t.fold(Event::TurnStarted, at);
+                        }
                         chat.transcript.fold(event, at);
                     }
                     answered |= ends && super::rounds::answer_in(&chat.transcript);
