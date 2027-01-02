@@ -308,7 +308,10 @@ fn answer(
                 }
                 json!({ "value": "null" })
             }
-            Turn::New(n, new) => json!({ "follow": n, "new": new }),
+            Turn::New(n, new) => {
+                let new = kept.lock().unwrap_or_else(|held| held.into_inner()).hidden(new);
+                json!({ "follow": n, "new": new })
+            }
             Turn::Follow((_, n), Some(_), _) if !follows.contains(&n) && follows.len() == FOLLOWS => {
                 json!({ "code": Refused::Unavailable.code() })
             }
@@ -634,7 +637,13 @@ mod tests {
              const tasks = batch.find((event) => event.list === \"tasks\");\n  \
              say(`${{batch.length}} ${{tasks.rows.map((task) => task.title)}}`);\n  \
              if (!n++) setTimeout(async () => {{ await store.set(\"n\", 1); say(\"kept\"); }}, 1);\n  else break;\n}}\n\
-             for await (const batch of events.follow()) {{ say(`anew ${{batch.length}}`); break; }}\nawait new Promise(() => {{}});",
+             for await (const batch of events.follow()) {{ say(`anew ${{batch.length}}`); break; }}\n\
+             for (let round = 0; round < 3; round++) {{\n  \
+             const four = [1, 2, 3, 4].map(() => events.follow());\n  \
+             await Promise.all(four.map((one) => one.next()));\n  \
+             const late = four.map((one) => one.next());\n  \
+             await Promise.all(four.map((one) => one.return()));\n  \
+             say((await Promise.all(late)).every((one) => one.done));\n}}\nawait new Promise(() => {{}});",
             said.display()
         );
         let quits = Arc::new(AtomicBool::new(false));
@@ -644,7 +653,7 @@ mod tests {
         });
         let mut heard = |m: &ottospace_core::model::Model, lines: usize| {
             until("it said", || {
-                follows.step(m, &|_| (), Instant::now());
+                follows.step(m, Instant::now());
                 let said = std::fs::read_to_string(&said).unwrap_or_default();
                 (said.lines().count() == lines).then_some(said)
             })
@@ -652,6 +661,8 @@ mod tests {
         assert_eq!(heard(&m, 2), "5 \nkept\n", "the store answers while it waits for what is new");
         m.tasks.add("Made up".into(), 1, ottospace_core::tasks::State::Captured);
         assert_eq!(heard(&m, 4), "5 \nkept\n2 Made up\nanew 5\n", "the list, and its conversation");
+        let all = heard(&m, 7);
+        assert!(all.ends_with("true\ntrue\ntrue\n"), "one that waits ends at once, and its place is free: {all}");
         quits.store(true, Relaxed);
         assert_eq!(runs.join().unwrap(), None);
     }

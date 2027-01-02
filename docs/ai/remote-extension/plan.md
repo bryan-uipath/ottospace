@@ -105,7 +105,7 @@ export type Events = {
    * What is there now, then what changes, four times a second at most. Each turn of the loop asks for the next, so a slow reader gets
    * fewer, newer ones. Called again, it starts from the whole.
    */
-  follow(how?: { /** Whose conversations; none if left out. */ tasks?: number[] | "open" }): AsyncIterable<TaskEvent[]>;
+  follow(how?: { /** Whose conversations; none if left out. */ tasks?: number[] | "open" }): AsyncIterableIterator<TaskEvent[]>;
 };
 
 // ---- A service: runs while it is on, window hidden, screen locked. Turned on by your click
@@ -179,6 +179,7 @@ service("Phone", {
       answer: (said) => cards.answer(said),
       type: ({ terminal, text }) => terminals.type(terminal, text),
     };
+    const follows = new WeakMap<object, AsyncIterableIterator<unknown>>();
     // On this Mac alone: `cloudflared tunnel --url http://127.0.0.1:7900`, or Tailscale, takes it further.
     Bun.serve({
       hostname: "127.0.0.1",
@@ -188,12 +189,15 @@ service("Phone", {
       websocket: {
         // Each its own follower: it starts from the whole.
         open: async (client) => {
-          for await (const batch of events.follow({ tasks: "open" })) {
-            if (client.readyState !== 1) return;
+          const latest = events.follow({ tasks: "open" });
+          follows.set(client, latest);
+          for await (const batch of latest) {
             if (client.getBufferedAmount() > 8e6) return client.close();
             client.send(JSON.stringify(batch));
           }
         },
+        // At once: while nothing is new, the loop above waits.
+        close: (client) => void follows.get(client)?.return?.(),
         message: async (client, text) => {
           const said = JSON.parse(String(text));
           try { client.send(JSON.stringify({ re: said.re, ok: await act[said.op](said) })); }

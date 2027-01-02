@@ -61,20 +61,33 @@ impl At {
 const LISTS: [(&str, Ask); 5] =
     [("tasks", Ask::Tasks), ("agents", Ask::Agents), ("cards", Ask::Cards), ("prs", Ask::Prs), ("repos", Ask::Repos)];
 
+/// The lists as they are now: read once for all who look.
+pub struct Lists(Vec<(&'static str, Value)>);
+
+impl Lists {
+    /// `hide` takes the live passes out of each.
+    pub fn now(m: &Model, hide: &dyn Fn(&mut Value)) -> Self {
+        let read = |(name, ask): &(&'static str, Ask)| {
+            let mut rows = m.own_list(ask, 0, &Usage::default()).unwrap_or_default();
+            hide(&mut rows);
+            (*name, rows)
+        };
+        Self(LISTS.iter().map(read).collect())
+    }
+}
+
 impl Follower {
     pub fn new(whose: Whose) -> Self {
         Self { whose, ..Self::default() }
     }
 
-    /// What is new since it last asked; the first time, all. `hide` takes the live passes out of each.
-    pub fn next(&mut self, m: &Model, hide: &dyn Fn(&mut Value)) -> Vec<Value> {
+    /// What is new since it last asked; the first time, all. `hide` takes the live passes out of each row.
+    pub fn next(&mut self, m: &Model, lists: &Lists, hide: &dyn Fn(&mut Value)) -> Vec<Value> {
         let mut out = Vec::new();
-        for (name, ask) in &LISTS {
-            let mut rows = m.own_list(ask, 0, &Usage::default()).unwrap_or_default();
-            hide(&mut rows);
-            if self.lists.get(name) != Some(&rows) {
+        for (name, rows) in &lists.0 {
+            if self.lists.get(name) != Some(rows) {
                 out.push(json!({ "type": "list", "list": name, "rows": rows }));
-                self.lists.insert(name, rows);
+                self.lists.insert(name, rows.clone());
             }
         }
         let whose: BTreeSet<TaskId> = match &self.whose {
@@ -175,7 +188,10 @@ pub(super) mod tests {
         /// Takes what is new; then it must hold what the lists say. Nothing changed since: nothing is sent.
         pub(crate) fn catch_up(&mut self, m: &Model) -> Result<Vec<Value>, String> {
             let follower = self.follower.as_mut().unwrap();
-            let (new, again) = (follower.next(m, &|_| ()), follower.next(m, &|_| ()));
+            let (new, again) = (
+                follower.next(m, &Lists::now(m, &|_| ()), &|_| ()),
+                follower.next(m, &Lists::now(m, &|_| ()), &|_| ()),
+            );
             let whose = follower.whose.clone();
             if !again.is_empty() {
                 return Err(format!("sent again, with no change: {again:?}"));
@@ -267,10 +283,10 @@ pub(super) mod tests {
             *said = serde_json::from_str(&text).unwrap();
         }
         let mut follower = Follower::new(Whose::Open);
-        let sent = json!(follower.next(&m, &hide)).to_string();
+        let sent = json!(follower.next(&m, &Lists::now(&m, &hide), &hide)).to_string();
         assert!(!sent.contains(&pass) && sent.matches("[hidden]").count() > 1, "{sent}");
         m.chat_mut(&Subject::Task(1)).unwrap().transcript.cards.clear();
-        let next = follower.next(&m, &hide);
+        let next = follower.next(&m, &Lists::now(&m, &hide), &hide);
         assert!(next.contains(&json!({ "type": "list", "list": "cards", "rows": [] })), "{next:?}");
     }
 
@@ -311,7 +327,7 @@ pub(super) mod tests {
                     followers.push(Follower::new(Whose::Open));
                 }
                 for follower in &mut followers {
-                    let sent = json!(follower.next(&m, &hide)).to_string();
+                    let sent = json!(follower.next(&m, &Lists::now(&m, &hide), &hide)).to_string();
                     if leaks(&sent) {
                         return Some(format!("seed {seed}: {sent}\n{}", steps.join("\n")));
                     }
@@ -350,7 +366,7 @@ pub(super) mod tests {
         let mut follower = Follower::new(Whose::Open);
         let mut timed = |what: &str, m: &Model| {
             let from = std::time::Instant::now();
-            let sent = follower.next(m, &|_| ());
+            let sent = follower.next(m, &Lists::now(m, &|_| ()), &|_| ());
             println!("{what}: {:?}, {} bytes", from.elapsed(), json!(sent).to_string().len());
         };
         println!("{} conversations of {} rows", m.chats.len(), crate::transcript::MAX_ITEMS);

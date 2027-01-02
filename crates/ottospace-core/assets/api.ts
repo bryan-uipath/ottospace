@@ -206,8 +206,9 @@ export type Events = {
    * What is there now, then what is new, four times a second at most: `for await (const batch of events.follow())`. Each turn of the
    * loop asks for the next, so a slow reader is given fewer, newer ones. In a `service` alone, 4 at once. Called again, it starts from
    * the whole. `tasks`: whose conversations too, `"open"` for each not done; none if left out.
+   * Its `return()` ends it, also while it waits, e.g. as the one it is for hangs up.
    */
-  follow(how?: { tasks?: number[] | "open" }): AsyncIterable<TaskEvent[]>;
+  follow(how?: { tasks?: number[] | "open" }): AsyncIterableIterator<TaskEvent[], undefined>;
 };
 
 /** A repository in your Repos section. */

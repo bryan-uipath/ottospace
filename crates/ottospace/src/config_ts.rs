@@ -518,6 +518,13 @@ impl Answers {
         }
     }
 
+    /// What a `follow` is told, with no live pass nor the remote's token: read here, off the main loop.
+    pub(crate) fn hidden(&self, new: Vec<serde_json::Value>) -> serde_json::Value {
+        let mut new = serde_json::Value::Array(new);
+        hide(&mut new, &(self.token)());
+        new
+    }
+
     /// Whether the main loop was asked.
     pub(crate) fn follow(&self, asked: follows::Asked) -> bool {
         let sent = self.follows.as_ref().is_some_and(|follows| follows.send(asked).is_ok());
@@ -1049,11 +1056,7 @@ impl Workspace {
 
     /// Answers what runs ask of the model, as it is now. Each step: a run waits for it.
     pub(crate) fn answer_config_ts(&mut self) {
-        let token = std::cell::OnceCell::new();
-        let hides = |said: &mut serde_json::Value| {
-            hide(said, token.get_or_init(|| self.remote.secret(config::get().home.as_deref())));
-        };
-        self.config_ts.follows.step(&self.model, &hides, Instant::now());
+        self.config_ts.follows.step(&self.model, Instant::now());
         for (ask, answer) in self.config_ts.fresh.1.try_iter().take(ANSWERS) {
             let data = config::settings_dir().unwrap_or_default().join("config-data");
             let folder = self.model.workspace_folder();

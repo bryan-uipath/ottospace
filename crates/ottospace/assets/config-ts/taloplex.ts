@@ -698,7 +698,7 @@ async function exchange(line: string): Promise<Answer> {
 type Waits<T> = { done: (said: T) => void; failed: (why: unknown) => void };
 /** Who waits for the answer, and which `follow`s for what is new: both come by the one pipe, a line each. */
 let asker: Waits<Answer> | null = null;
-const news = new Map<number, Waits<TaskEvent[]>>();
+const news = new Map<number, Waits<TaskEvent[] | null>>();
 /** What came of a line that has no end yet. */
 let half: string[] = [];
 let listens = false;
@@ -780,20 +780,47 @@ export const alive = () => writeFileSync(PIPE, `${JSON.stringify({ op: "alive" }
 
 let follows = 0;
 export const events: Events = {
-  async *follow({ tasks } = {}) {
+  // No generator: the `return` of one waits for the `next` before it, and so for something new.
+  follow({ tasks } = {}) {
     const n = ++follows;
-    try {
-      while (true) {
-        const next = new Promise<TaskEvent[]>((done, failed) => news.set(n, { done, failed }));
-        // Refused, the ask says so.
-        next.catch(() => {});
-        await ask("events.follow", () => ({ op: "follow", n, tasks }));
-        yield await next;
-      }
-    } finally {
+    const over = { done: true, value: undefined } as const;
+    let ended = false;
+    let before: Promise<unknown> = Promise.resolve();
+    const end = () => {
+      if (ended) return;
+      ended = true;
+      news.get(n)?.done(null);
       news.delete(n);
       ask("events.follow", () => ({ op: "unfollow", n })).catch(() => {});
-    }
+    };
+    const next = async (): Promise<IteratorResult<TaskEvent[], undefined>> => {
+      if (ended) return over;
+      try {
+        const batch = new Promise<TaskEvent[] | null>((done, failed) => news.set(n, { done, failed }));
+        // Refused, the ask says so.
+        batch.catch(() => {});
+        await ask("events.follow", () => ({ op: "follow", n, tasks }));
+        const value = await batch;
+        return value ? { done: false, value } : over;
+      } catch (thrown) {
+        end();
+        throw thrown;
+      }
+    };
+    return {
+      next: () => {
+        const turn = before.then(next);
+        before = turn.catch(() => {});
+        return turn;
+      },
+      return: async () => {
+        end();
+        return over;
+      },
+      [Symbol.asyncIterator]() {
+        return this;
+      },
+    };
   },
 };
 

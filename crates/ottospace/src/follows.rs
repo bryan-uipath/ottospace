@@ -7,9 +7,9 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use ottospace_core::model::Model;
-use ottospace_core::model::follow::{Follower, Whose};
+use ottospace_core::model::follow::{Follower, Lists, Whose};
 
-/// How often each is looked at, at most.
+/// How often all are looked at, together, at most.
 const EVERY: Duration = Duration::from_millis(250);
 
 /// One `follow` of a run asks for what is new, or is over.
@@ -18,7 +18,7 @@ pub(crate) struct Asked {
     pub(crate) of: (u64, u32),
     /// None: it is over.
     pub(crate) whose: Option<Whose>,
-    /// Takes what is new, once.
+    /// Takes what is new, once, off this thread: with the live passes still in it.
     pub(crate) tell: Box<dyn Fn(Vec<Value>) + Send>,
     /// Its run ended.
     pub(crate) gone: Box<dyn Fn() -> bool + Send>,
@@ -28,19 +28,19 @@ struct Following {
     asked: Asked,
     follower: Follower,
     waits: bool,
-    looked: Option<Instant>,
 }
 
 pub(crate) struct Follows {
     asked: (Sender<Asked>, Receiver<Asked>),
     all: Vec<Following>,
+    looked: Option<Instant>,
     /// When to look again, where something may have changed just after a look. None: the next step of the loop is soon enough.
     pub(crate) due: Option<Instant>,
 }
 
 impl Default for Follows {
     fn default() -> Self {
-        Self { asked: channel(), all: Vec::new(), due: None }
+        Self { asked: channel(), all: Vec::new(), looked: None, due: None }
     }
 }
 
@@ -50,8 +50,7 @@ impl Follows {
     }
 
     /// Each step of the loop: whatever changes the model makes one.
-    pub(crate) fn step(&mut self, model: &Model, hide: &dyn Fn(&mut Value), now: Instant) {
-        self.all.retain(|one| !(one.asked.gone)());
+    pub(crate) fn step(&mut self, model: &Model, now: Instant) {
         for asked in self.asked.1.try_iter() {
             let at = self.all.iter().position(|one| one.asked.of == asked.of);
             match (&asked.whose, at) {
@@ -59,19 +58,23 @@ impl Follows {
                 (Some(_), Some(at)) => self.all[at].waits = true,
                 (Some(whose), None) => {
                     let follower = Follower::new(whose.clone());
-                    self.all.push(Following { asked, follower, waits: true, looked: None });
+                    self.all.push(Following { asked, follower, waits: true });
                 }
             }
         }
+        self.all.retain(|one| !(one.asked.gone)());
         self.due = None;
+        if !self.all.iter().any(|one| one.waits) {
+            return;
+        }
+        self.due = self.looked.map(|at| at + EVERY).filter(|again| *again > now);
+        if self.due.is_some() {
+            return;
+        }
+        self.looked = Some(now);
+        let lists = Lists::now(model, &|_| ());
         for one in self.all.iter_mut().filter(|one| one.waits) {
-            let again = one.looked.map(|at| at + EVERY).filter(|again| *again > now);
-            if again.is_some() {
-                self.due = self.due.into_iter().chain(again).min();
-                continue;
-            }
-            one.looked = Some(now);
-            let new = one.follower.next(model, hide);
+            let new = one.follower.next(model, &lists, &|_| ());
             if !new.is_empty() {
                 one.waits = false;
                 (one.asked.tell)(new);
@@ -99,33 +102,34 @@ mod tests {
         let at = |ms: u64| now + Duration::from_millis(ms);
         let file = |m: &mut Model, title: &str| m.tasks.add(title.into(), 1, ottospace_core::tasks::State::Captured);
         ask(&all, Some(Whose::None));
-        all.step(&m, &|_| (), at(0));
+        all.step(&m, at(0));
         assert_eq!(heard.try_recv(), Ok(5), "each list");
         file(&mut m, "Made up");
-        all.step(&m, &|_| (), at(300));
+        all.step(&m, at(300));
         assert!(heard.try_recv().is_err() && all.due.is_none(), "it has not asked");
         ask(&all, Some(Whose::None));
-        all.step(&m, &|_| (), at(310));
+        all.step(&m, at(310));
         assert_eq!(heard.try_recv(), Ok(1));
         // Changed just after: not yet, and the loop is to come back for it.
         ask(&all, Some(Whose::None));
         file(&mut m, "Another");
-        all.step(&m, &|_| (), at(320));
+        all.step(&m, at(320));
         assert!(heard.try_recv().is_err());
         assert_eq!(all.due, Some(at(560)));
-        all.step(&m, &|_| (), at(560));
+        all.step(&m, at(560));
         assert_eq!((heard.try_recv(), all.due), (Ok(1), None));
         // Nothing new: it waits, and wakes nobody.
         ask(&all, Some(Whose::None));
-        all.step(&m, &|_| (), at(900));
+        all.step(&m, at(900));
         assert!(heard.try_recv().is_err() && all.due.is_none());
         // Over, and asked anew: all again.
         ask(&all, None);
         ask(&all, Some(Whose::None));
-        all.step(&m, &|_| (), at(910));
+        all.step(&m, at(1200));
         assert_eq!(heard.try_recv(), Ok(5));
+        ask(&all, Some(Whose::None));
         over.store(true, Relaxed);
-        all.step(&m, &|_| (), at(2000));
-        assert!(all.all.is_empty(), "its run ended");
+        all.step(&m, at(2000));
+        assert!(all.all.is_empty(), "its run ended, also as it had just asked");
     }
 }

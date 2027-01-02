@@ -43456,11 +43456,16 @@ fn config_ts_tells_a_service_what_is_new() {
     assert_eq!(lists, ["tasks", "agents", "cards", "prs", "repos"]);
     otto.call(json!({"cmd": "task_new", "line": "Made-up one"}));
     let new = otto.wait_for("the new task", |_| {
-        let all = batches().split_off(1).into_iter().flat_map(|batch| batch.as_array().cloned().unwrap_or_default());
-        let all: Vec<Value> = all.collect();
+        let all: Vec<Value> =
+            batches().split_off(1).iter().flat_map(|batch| batch.as_array().unwrap().clone()).collect();
         all.iter().any(|event| event["type"] == "rows").then_some(all)
     });
-    assert!(new.iter().any(|event| event["list"] == "tasks" && event["rows"][0]["title"] == "Made-up one"), "{new:?}");
+    let listed: Vec<&Value> = new.iter().filter(|event| event["list"] == "tasks").collect();
+    assert_eq!(listed[0]["rows"][0]["title"], "Made-up one");
+    let talk = new.iter().find(|event| event["type"] == "rows").unwrap();
+    assert_eq!(talk["task"], listed[0]["rows"][0]["id"]);
+    // What did not change is not sent again, as it would be by a run that began anew.
+    assert!(new.iter().all(|event| event["list"] != "repos"), "{new:?}");
 }
 
 /// A city layer of `config.ts`: off until the user picks it in the layers menu, then its pins are over the city, one whose
