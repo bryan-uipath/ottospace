@@ -1,0 +1,19 @@
+# The File Explorer's own file work: its header's +, a new folder's name typed in the tree, a row's menu.
+{"tree": "repos/notes", "files": 30}
+{"cmd": "repo_add", "path": "{ROOT}/repos/notes"}
+{"until": "repos_bar.0"}
+{"cmd": "open_repo", "path": "{ROOT}/repos/notes"}
+{"cmd": "key", "keys": "cmd-o", "as": "user"}
+{"until": "explorers.2.rows", "exists": true}
+{"settle": 500}
+{"shot": "tree"}
+{"cmd": "key", "keys": "shift-a", "as": "user"}
+{"cmd": "key", "keys": "m o c k s", "as": "user"}
+{"settle": 500}
+{"shot": "naming"}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"settle": 1000}
+{"shot": "made"}
+{"click": "explorer-add:2"}
+{"settle": 500}
+{"shot": "menu"}

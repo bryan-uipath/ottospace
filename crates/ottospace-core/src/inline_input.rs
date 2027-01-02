@@ -47,6 +47,15 @@ pub enum InlineInput {
         #[serde(skip)]
         text: crate::edit::Field,
     },
+    /// A file's name is being typed in explorer `pane`: a new one's, or another for one. The user's alone;
+    /// it and the file are never in the state.
+    File {
+        pane: PaneId,
+        #[serde(skip)]
+        of: crate::explorer::Naming,
+        #[serde(skip)]
+        text: crate::edit::Field,
+    },
     /// A comment on viewer `pane`'s selection is being typed (`model::diff_comments`), `comment`'s
     /// if it writes one again. Its words are never in the state.
     Comment {
@@ -125,6 +134,7 @@ impl InlineInput {
             InlineInput::Worktree { .. } => "worktree",
             InlineInput::Project { .. } | InlineInput::Todo { .. } => "project",
             InlineInput::Address { .. } => "address",
+            InlineInput::File { .. } => "file",
             InlineInput::Comment { .. } => "comment",
             InlineInput::Design { .. } => "design",
             InlineInput::Name { .. } => "name",
@@ -143,6 +153,7 @@ impl InlineInput {
             | InlineInput::Worktree { text, .. }
             | InlineInput::Project { text, .. }
             | InlineInput::Address { text, .. }
+            | InlineInput::File { text, .. }
             | InlineInput::Comment { text, .. }
             | InlineInput::Design { text, .. }
             | InlineInput::Packet { text, .. }
@@ -161,6 +172,7 @@ impl InlineInput {
             | InlineInput::Worktree { text, .. }
             | InlineInput::Project { text, .. }
             | InlineInput::Address { text, .. }
+            | InlineInput::File { text, .. }
             | InlineInput::Comment { text, .. }
             | InlineInput::Design { text, .. }
             | InlineInput::Packet { text, .. }
@@ -248,6 +260,7 @@ impl Model {
             Some(InlineInput::Name { .. }) => self.name_typed(),
             Some(InlineInput::Packet { .. }) => self.packet_submit(effects),
             Some(InlineInput::Board { .. }) => self.board_submit(effects),
+            Some(InlineInput::File { .. }) => self.explorer_named(effects),
             Some(InlineInput::Own { .. }) => self.own_typed(effects),
             _ => {}
         }

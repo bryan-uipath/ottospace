@@ -943,6 +943,17 @@ impl Workspace {
                 }),
                 _ => None,
             },
+            ("explorer-add", _) => {
+                if let Some(pane) = name.parse().ok() {
+                    self.open_row_menu(
+                        ottospace_core::row_menu::MenuOf::Explorer(pane, String::new()),
+                        true,
+                        window,
+                        cx,
+                    );
+                }
+                None
+            }
             ("own-menu", _) => {
                 if let Some(Section::Own(id)) = self.model.sidebar()
                     && let Some(key) =

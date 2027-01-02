@@ -202,6 +202,7 @@ impl Model {
             let in_pane = matches!(
                 input,
                 InlineInput::Address { .. }
+                    | InlineInput::File { .. }
                     | InlineInput::Comment { .. }
                     | InlineInput::Design { .. }
                     | InlineInput::Packet { .. }

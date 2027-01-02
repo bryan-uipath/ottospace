@@ -82,6 +82,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::Row(ListRow::RoutineRun(id)) => Some(format!("routine-runmenu:{id}")),
         MenuOf::Pane(id) => Some(format!("slot-dots:{id}")),
         MenuOf::Tab(id) => Some(format!("tab:{id}")),
+        MenuOf::Explorer(pane, path) if path.is_empty() => Some(format!("explorer-add:{pane}")),
         // A right click's: its pane (rows scroll; the pointer says where).
         MenuOf::Explorer(pane, _) => Some(format!("pane:{pane}")),
         MenuOf::Title(pane) => Some(format!("title:{pane}")),

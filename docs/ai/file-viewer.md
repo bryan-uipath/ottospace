@@ -154,5 +154,7 @@ blank lines.
   `o`, and `/` to a name (letters used to go to names); ↵ sends a file to
   `OpenFile { beside: explorer, reuse: true }`. `Model::explorer_selection` is the pane's fact a
   city behind it may follow (not built).
+  It makes, renames, trashes and takes in files (`explorer::Change`, `Effect::ExplorerChange`): the user's alone, through
+  the same link-refusing folders as a listing, never over one that is there.
 - **E, comments**: `V` in the viewer starts a line selection (a `Keys` motion extends it); a
   comment is kept by path and line range, never in the file.

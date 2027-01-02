@@ -3181,6 +3181,19 @@ const MAKERS: &[Make] = &[
     |g| Action::ExplorerClick { pane: g.explorer_pane(), row: g.rng.below(6) as usize },
     |g| Action::ExplorerIgnored { pane: g.explorer_pane() },
     |g| {
+        let pane = g.explorer_pane();
+        let from = (0..g.rng.below(3)).map(|_| g.name(CWDS)).collect();
+        Action::ExplorerDrop { pane, dir: g.explorer_dir(pane), from }
+    },
+    |g| {
+        let pane = g.explorer_pane();
+        let dir = g.explorer_dir(pane);
+        let made = g.rng.coin().then(|| g.explorer_dir(pane));
+        let gone = g.rng.coin().then(|| g.explorer_dir(pane));
+        Action::ExplorerChanged { pane, dir, made, gone, open: g.rng.coin(), why: g.rng.coin().then(|| g.text()) }
+    },
+    |_| Action::ExplorersLook,
+    |g| {
         let listed: Vec<String> = g.m.repos.iter().flat_map(|r| r.checkouts()).map(|c| c.path).collect();
         let root = match g.rng.below(3) {
             0 if !listed.is_empty() => Some(g.rng.pick(&listed).clone()),
@@ -6991,6 +7004,9 @@ fn check(m: &Model) -> Result<(), String> {
             let web = matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Web { .. }));
             ensure!(web, "an address is typed for pane {pane}, which is no web pane");
         }
+        Some(InlineInput::File { pane, of, .. }) => {
+            ensure!(m.naming_stands(*pane, of), "a file's name is typed in {pane}, where it has no place");
+        }
         Some(InlineInput::Comment { pane, comment, text, .. }) => {
             let selects = m.viewers.get(pane).is_some_and(|view| view.select.is_some());
             ensure!(selects, "a comment is typed for viewer {pane}, which selects nothing");
@@ -9730,6 +9746,9 @@ impl Run {
             // An address being typed goes with its pane (`settle_web_address`).
             let gone = gone
                 || matches!(&inline_input, Some(InlineInput::Address { pane, .. }) if !m.panes.iter().any(|p| p.id == *pane));
+            // A file's name being typed goes with its place (`settle_explorers`).
+            let gone = gone
+                || matches!(&inline_input, Some(InlineInput::File { pane, of, .. }) if !m.naming_stands(*pane, of));
             // A packet being typed goes with its card (`settle_packet`).
             let gone = gone
                 || matches!(&inline_input, Some(InlineInput::Packet { pane, station, back, .. }) if !m.packet_typed_in(*pane, station, *back));
@@ -9745,6 +9764,7 @@ impl Run {
                 action,
                 Action::ViewerComment { .. }
                     | Action::ViewerKey { .. }
+                    | Action::ExplorerKey { .. }
                     | Action::ViewerInput { .. }
                     | Action::Thread { .. }
             );
@@ -11417,6 +11437,9 @@ impl Run {
                     let unheard = origin != Origin::Socket
                         && matches!(&action, Action::DictateClosed { .. })
                         && text == crate::dictation::NOTHING_HEARD;
+                    // Or why their change of a file did not go through.
+                    let unheard =
+                        unheard || (origin != Origin::Socket && matches!(&action, Action::ExplorerChanged { .. }));
                     // Or that their `config.ts` changed, so it is off, or what it said once run.
                     ensure!(
                         (user || answered || shut || failed || unheard) && !text.is_empty(),
@@ -11804,13 +11827,16 @@ impl Run {
                 // An explorer's folder, while it waits for it: never outside an explorer pane.
                 Effect::ListDir { pane, root, dir } => {
                     let open = matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Explorer { root: r }) if r == root);
-                    let reading = m
-                        .explorer(*pane)
-                        .is_some_and(|e| e.listings.get(dir) == Some(&crate::explorer::Listing::Reading));
+                    let reading = m.explorer(*pane).is_some_and(|e| {
+                        e.listings.get(dir) == Some(&crate::explorer::Listing::Reading) || e.again.contains_key(dir)
+                    });
                     ensure!(
                         open && reading && dir.split('/').all(|p| p.is_empty() || crate::explorer::listable(p)),
                         "{action:?} listed {dir:?} of {pane}"
                     );
+                }
+                Effect::ExplorerChange { root, .. } => {
+                    ensure!(user && m.explorable(root), "{origin:?}'s {action:?} changed a file in {root:?}")
                 }
                 Effect::ExplorerMarks { pane, root } => {
                     let open = matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Explorer { root: r }) if r == root);

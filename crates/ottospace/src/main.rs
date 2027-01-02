@@ -1692,7 +1692,7 @@ struct Workspace {
     /// Explorer panes' folders, read off the main thread; each one's list scroll and the row it last showed.
     explorer_reader: explorer_pane::Reader,
     explorer_scroll: RefCell<HashMap<PaneId, gpui::UniformListScrollHandle>>,
-    explorer_shown: RefCell<HashMap<PaneId, usize>>,
+    explorer_shown: RefCell<HashMap<PaneId, (usize, bool)>>,
     /// Review lists' changes, read off the main thread; each one's list scroll and the row it last showed.
     review_reader: review_pane::Reader,
     stack_fetcher: stack_fetch::Fetcher,
@@ -2004,6 +2004,8 @@ impl Workspace {
                     this.watch_curtain_front(window, cx);
                     return;
                 }
+                // What another app, Finder say, did to the files on show.
+                this.dispatch(Action::ExplorersLook, Origin::System, window, cx);
                 let settled = this.live_since.is_some_and(|at| at.elapsed() > Duration::from_millis(400));
                 if settled {
                     // The click that caused this may still be on its way: see `click_pane`.
@@ -3791,6 +3793,7 @@ impl Workspace {
                 Effect::Run { command } => self.run_command(*command, window, cx),
                 Effect::ListFiles { folder } => self.list_files(folder),
                 Effect::ListDir { pane, root, dir } => self.list_dir(*pane, root, dir),
+                Effect::ExplorerChange { pane, root, change } => self.change_explorer(*pane, root, change),
                 Effect::ExplorerMarks { pane, root } => self.read_explorer_marks(*pane, root),
                 // Finder, only for the user's own menu: never a client's.
                 Effect::Reveal { path } if self.input == Origin::User => cx.reveal_path(std::path::Path::new(path)),
@@ -4955,6 +4958,17 @@ impl Workspace {
                     None
                 }
                 // A test's drop on a pane: the user's, as a drag from Finder is.
+                Request::ComposeDrop { paths, pane: Some(pane) }
+                    if matches!(self.model.pane(pane).map(|p| &p.kind), Some(Kind::Explorer { .. })) =>
+                {
+                    self.dispatch(
+                        Action::ExplorerDrop { pane, dir: String::new(), from: paths },
+                        Origin::User,
+                        window,
+                        cx,
+                    );
+                    None
+                }
                 Request::ComposeDrop { paths, pane: Some(pane) }
                     if matches!(self.model.pane(pane).map(|p| &p.kind), Some(Kind::Web { .. })) =>
                 {
@@ -12819,6 +12833,7 @@ impl Workspace {
                     | InlineInput::Name { .. },
                 ) => ("", ""),
                 Some(InlineInput::Worktree { .. }) => ("", "↵ add · esc cancels"),
+                Some(InlineInput::File { .. }) => ("", "↵ done · esc cancels"),
                 Some(InlineInput::Project { set: Some(_), .. }) => ("", "↵ set · esc cancels"),
                 Some(InlineInput::Project { .. }) => ("", "↵ make · esc cancels"),
                 Some(InlineInput::Todo { .. }) => ("", "↵ add, then the next · esc ends"),
