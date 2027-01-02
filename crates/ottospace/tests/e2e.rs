@@ -10081,9 +10081,11 @@ fn sneak_keys(reply: &Value) -> Labels {
     targets.iter().filter_map(key).collect()
 }
 
-/// Enters sneak mode: the reply, and each control's label by the control's id.
+/// Enters sneak mode as the user, whose letters end no label a client began: the reply, and each control's label by
+/// the control's id.
 fn sneak(o: &Otto) -> (Value, Labels) {
-    let reply = o.call(json!({"cmd": "sneak"}));
+    let on = o.call(json!({"cmd": "state"}))["mode"] == "sneak";
+    let reply = if on { o.call(json!({"cmd": "sneak"})) } else { o.user_key("cmd-;") };
     let labels = sneak_labels(&reply);
     (reply, labels)
 }
@@ -21005,6 +21007,46 @@ fn the_page_draws_the_permission_card_and_answers_it_as_the_user_does() {
     assert!(!said.contains("use zed"), "no Deny's words in the state");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The user types in a terminal, a request waiting in the conversation beside it. A client's ⌘L there is refused, by its
+/// label too, so the user's `a` answers nothing until their own ⌘L.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_clients_focus_never_makes_the_users_next_letter_an_answer() {
+    let fixtures = [("turn1.jsonl", asks_to_run("git push")), ("turn1-allowed.jsonl", said("Done."))];
+    let (otto, home, record) = web_started("request-keys", &fixtures, "", &[]);
+    let stdin = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    let allowed = || stdin().matches(r#""behavior":"allow""#).count();
+    let mode = |o: &Otto| o.call(json!({"cmd": "state"}))["mode"].clone();
+    otto.wait_for("the card", page_card_of);
+    otto.card_drawn();
+    otto.user_key("cmd-d");
+    assert_eq!(mode(&otto), "normal", "in the terminal");
+    let _ = otto.raw(&json!({"cmd": "key", "keys": "cmd-l"}).to_string());
+    assert_eq!(mode(&otto), "normal", "a client's ⌘L");
+    // By its label, all of it a client's, and its last letter the user's.
+    for users in [false, true] {
+        let label = sneak_labels(&otto.call(json!({"cmd": "sneak"})))["talk"].clone();
+        let (first, last) = label.split_at(label.len() - 1);
+        if !first.is_empty() {
+            otto.call(json!({"cmd": "key", "keys": letters(first)}));
+        }
+        let _ = if users { otto.user_key(last) } else { otto.raw(&json!({"cmd": "key", "keys": last}).to_string()) };
+        assert_eq!(mode(&otto), "normal", "a client's label");
+    }
+    otto.card_drawn();
+    otto.user_key("a");
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(allowed(), 0, "typed for the terminal: {}", stdin());
+
+    // The user's own ⌘L, and `a` allows.
+    otto.user_key("cmd-l");
+    assert_eq!(mode(&otto), "talk");
+    otto.user_key("a");
+    otto.wait_for("allowed", |_| (allowed() == 1).then_some(()));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
 }
 
 /// `s` then `a` before the page draws the whole request (its renderer held): nobody saw it, nothing is allowed.
@@ -46187,6 +46229,21 @@ fn an_agents_machine_is_a_chip_the_user_picks_and_then_it_runs_there() {
     // Started: on the worker.
     otto.user_start();
     otto.wait_for("the prompt on the worker", |_| Some(rig.stdin()).filter(|s| s.contains("say hi")));
+}
+
+/// A worker's agent at rest when the app quits is at rest after it: the worker, still running, replays only what was
+/// not heard, so nothing would end a turn begun by the relaunch.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_workers_task_at_rest_needs_the_user_still_after_a_relaunch() {
+    let mut rig = Rig::new("machines-rests", &[("turn1.jsonl", vec![rig_init(), rig_text("Done."), rig_result()])]);
+    rig.file("r e s t s space % a t l a s space > a p p");
+    let is = |rig: &Rig, state: &str| (rig.tasks()[0]["state"] == state).then_some(());
+    rig.otto().wait_for("its turn over", |_| is(&rig, "needs_you"));
+    rig.relaunch();
+    let online = |o: &Otto| (o.drawn()["machines"]["workers"][0]["state"] == "busy").then_some(());
+    rig.otto().wait_for("the worker back, its job there", online);
+    assert_eq!(rig.tasks()[0]["state"], "needs_you");
 }
 
 /// A worker's task filed while it is offline waits for it: its `Start` is kept with the task, so

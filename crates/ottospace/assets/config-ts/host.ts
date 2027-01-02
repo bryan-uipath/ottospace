@@ -46,8 +46,12 @@ type Said =
   | { pins: Pin[] }
   | { error: string; line?: number };
 
+// `boxed.rs` names it so. Not a variable: an older bun sees none in the box.
+const boxed = import.meta.file === "boxed.ts";
+
 function end(said: Said): never {
-  writeFileSync(`${import.meta.dir}/said.json`, JSON.stringify(said));
+  // In the box (`boxed.rs`) nothing is written: it goes by the pipe.
+  writeFileSync(boxed ? 3 : `${import.meta.dir}/said.json`, JSON.stringify(said));
   process.exit(0);
 }
 

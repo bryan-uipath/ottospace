@@ -8360,8 +8360,19 @@ impl Run {
             _ => m.shown_chat(),
         };
         let front_before = fronted.and_then(crate::model::chat::Chat::card_shown);
+        let users_before = m.keys_are_users();
+        // Kept only of the user's place: what is over it, closed by anyone, gives it back.
+        let over = |m: &Model| {
+            m.keys_over_talk.is_some() || m.rename_over_talk.is_some() || m.palette_over_talk || m.over_card
+        };
+        let over_before = over(m);
         let effects = m.update(sent);
         check(m)?;
+        // A request that waits has the keyboard only where the user put it, never where a client did.
+        let users = users_before || over_before && !over(m);
+        ensure!(origin != Origin::Socket || users || !m.keys_are_users(), "a client's {action:?} is the user's");
+        let keyed = m.talk.as_ref().is_some_and(|talk| talk.keys) && m.talk_asks() || m.city_card_keys();
+        ensure!(!keyed || m.keys_are_users(), "{origin:?}'s {action:?} keys a request");
         // An answer reaches the agent and the card it names, no other.
         if let Some(card) = action.card() {
             let other = effects.iter().find(|e| match e {
@@ -13576,6 +13587,26 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// The user's place under the key reference is theirs again as a client closes it: no client's (seed 1171).
+#[test]
+fn a_client_closing_the_key_reference_gives_back_the_users_place() {
+    replay(&[
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::CaptureStart {
+            pane: None,
+            draft: "d1".into(),
+            word: "k3f9a2c41b7d".into(),
+            facts: vec![],
+            images: true,
+        }
+        .sent_by(Origin::User),
+        Action::ComposeEnter.sent_by(Origin::User),
+        Action::ToggleKeys.sent_by(Origin::User),
+        Action::CloseKeys.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
 
 /// A call read back whose members get no worktree is over in the step that finds nothing to answer
 /// it, not at whatever comes next (seed 869).
