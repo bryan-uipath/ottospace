@@ -322,6 +322,7 @@ impl Workspace {
             "history": self.model.rail_history_listed().then(|| self.model.rail_stands()).flatten(),
             "past": self.model.rail_past().is_some(),
             "commit": self.model.rail_commit().map(|commit| &commit.subject),
+            "lights": self.model.rail_lit_commit().map(|commit| &commit.subject),
             "commit_prs": self.model.rail_commit_lines().iter().filter_map(|line| match line {
                 CommitLine::Pr { number, commits, shut, .. } => {
                     Some(serde_json::json!({ "number": number, "commits": commits, "shut": shut }))

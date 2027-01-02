@@ -1693,7 +1693,7 @@ struct Workspace {
     /// Explorer panes' folders, read off the main thread; each one's list scroll and the row it last showed.
     explorer_reader: explorer_pane::Reader,
     explorer_scroll: RefCell<HashMap<PaneId, gpui::UniformListScrollHandle>>,
-    explorer_shown: RefCell<HashMap<PaneId, usize>>,
+    explorer_shown: RefCell<HashMap<PaneId, (usize, bool)>>,
     /// Review lists' changes, read off the main thread; each one's list scroll and the row it last showed.
     review_reader: review_pane::Reader,
     stack_fetcher: stack_fetch::Fetcher,
@@ -2005,6 +2005,8 @@ impl Workspace {
                     this.watch_curtain_front(window, cx);
                     return;
                 }
+                // What another app, Finder say, did to the files on show.
+                this.dispatch(Action::ExplorersLook, Origin::System, window, cx);
                 let settled = this.live_since.is_some_and(|at| at.elapsed() > Duration::from_millis(400));
                 if settled {
                     // The click that caused this may still be on its way: see `click_pane`.
@@ -3793,6 +3795,7 @@ impl Workspace {
                 Effect::Run { command } => self.run_command(*command, window, cx),
                 Effect::ListFiles { folder } => self.list_files(folder),
                 Effect::ListDir { pane, root, dir } => self.list_dir(*pane, root, dir),
+                Effect::ExplorerChange { pane, root, change } => self.change_explorer(*pane, root, change),
                 Effect::ExplorerMarks { pane, root } => self.read_explorer_marks(*pane, root),
                 // Finder, only for the user's own menu: never a client's.
                 Effect::Reveal { path } if self.input == Origin::User => cx.reveal_path(std::path::Path::new(path)),
@@ -4958,6 +4961,17 @@ impl Workspace {
                     None
                 }
                 // A test's drop on a pane: the user's, as a drag from Finder is.
+                Request::ComposeDrop { paths, pane: Some(pane) }
+                    if matches!(self.model.pane(pane).map(|p| &p.kind), Some(Kind::Explorer { .. })) =>
+                {
+                    self.dispatch(
+                        Action::ExplorerDrop { pane, dir: String::new(), from: paths },
+                        Origin::User,
+                        window,
+                        cx,
+                    );
+                    None
+                }
                 Request::ComposeDrop { paths, pane: Some(pane) }
                     if matches!(self.model.pane(pane).map(|p| &p.kind), Some(Kind::Web { .. })) =>
                 {
@@ -9620,6 +9634,11 @@ impl Workspace {
             Section::Apps => Some(("New app", "bar:add")),
             _ => None,
         };
+        let add = add.map(|(tip, mark)| (SharedString::from(tip), mark)).or_else(|| {
+            let Section::Own(id) = section else { return None };
+            let titles: Vec<_> = self.model.own_offers(id, None).iter().map(|offer| offer.title.as_str()).collect();
+            (!titles.is_empty()).then(|| (titles.join(", ").into(), "bar:add"))
+        });
         let header = ui::panel_header(&title)
             // Beside the tab row, its foot on the row's line, not the pane headers' under it.
             .when(self.space_tabs_shown(), |d| d.h(px(SPACE_TABS)))
@@ -9637,7 +9656,7 @@ impl Workspace {
             .children((section == Section::Repos).then(|| self.repos_clean_button(looks, cx)).flatten())
             .children(add.map(|(tip, mark)| {
                 ui::button("bar-add", ui::Button::Ghost(ui::Face::Icon("icons/plus.svg")), ui::State::Rest)
-                    .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
+                    .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
                     // Tasks' + is ⌘N: sneak mode shows the key.
                     .child(self.controls.mark_key(mark, new_task_key(cx).filter(|_| section == Section::Tasks)))
                     .on_click(cx.listener(move |this, _, window, cx| this.bar_add(section, window, cx)))
@@ -9699,14 +9718,14 @@ impl Workspace {
     pub(crate) fn empty_row(
         &self,
         mark: String,
-        label: &'static str,
+        label: impl Into<SharedString>,
         key: Option<&'static str>,
         selected: bool,
     ) -> Stateful<Div> {
         let plus = svg().path("icons/plus.svg").size(px(theme::ICON_SM)).flex_none();
         sidebar_row(SharedString::from(mark.clone()), selected)
             .child(plus.text_color(rgb(theme::PRIMARY)))
-            .child(div().flex_1().child(label))
+            .child(div().flex_1().child(label.into()))
             .children(key.map(row_meta))
             .child(self.controls.mark(mark))
     }
@@ -9716,7 +9735,7 @@ impl Workspace {
         &self,
         at: usize,
         mark: String,
-        label: &'static str,
+        label: impl Into<SharedString>,
         key: Option<&'static str>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -9730,6 +9749,7 @@ impl Workspace {
             Some(Section::Repos) => [Action::RepoPickFolder, Action::CloneOpen].into_iter().nth(at),
             Some(Section::Projects) => crate::projects::EMPTY.get(at).map(|(.., add)| Action::ProjectAdd { add: *add }),
             Some(section @ (Section::Routines | Section::Apps)) => return self.bar_add(section, window, cx),
+            Some(Section::Own(_)) => u8::try_from(at).ok().map(crate::own_sections::act_of_section),
             _ => None,
         };
         if let Some(act) = act {
@@ -9752,6 +9772,10 @@ impl Workspace {
             }
             Section::Agents => self.agent_draft(Action::AgentDraft { name: None }, window, cx),
             Section::Apps => drop(self.dispatch(Action::AppletNew, self.input, window, cx)),
+            Section::Own(id) if self.model.own_offers(id, None).len() == 1 => {
+                self.row_menu_act(crate::own_sections::act_of_section(0), window, cx)
+            }
+            Section::Own(_) => self.own_menu(None, None, window, cx),
             _ => {}
         }
     }
@@ -12812,11 +12836,16 @@ impl Workspace {
                     | InlineInput::Name { .. },
                 ) => ("", ""),
                 Some(InlineInput::Worktree { .. }) => ("", "↵ add · esc cancels"),
+                Some(InlineInput::File { .. }) => ("", "↵ done · esc cancels"),
                 Some(InlineInput::Project { set: Some(_), .. }) => ("", "↵ set · esc cancels"),
                 Some(InlineInput::Project { .. }) => ("", "↵ make · esc cancels"),
                 Some(InlineInput::Todo { .. }) => ("", "↵ add, then the next · esc ends"),
                 Some(InlineInput::Address { .. }) => ("", "↵ go · esc cancels"),
                 Some(InlineInput::Rename { .. }) => ("", "↵ rename everywhere · esc cancels"),
+                Some(InlineInput::Own { ref offer, .. }) => match offer.input.as_ref().is_some_and(|input| input.again) {
+                    true => ("", "↵ add, then the next · esc ends"),
+                    false => ("", "↵ done · esc cancels"),
+                },
                 Some(InlineInput::Packet { back: Some(_), .. }) => ("", "↵ send back · esc cancels"),
                 Some(InlineInput::Packet { .. }) => ("", "↵ add, then the next · esc ends"),
                 Some(InlineInput::Board { .. }) => ("", "↵ leave it, then the next · ⇧↵ new line · esc ends"),
@@ -14642,6 +14671,8 @@ fn main() {
         eprintln!("Taloplex is already running{pid}{hint}; another folder: set OTTOSPACE_HOME");
         std::process::exit(0);
     }
+    // Before any thread: one that uses the heap while it loads crashes. Why it failed, if it did: `Pages::start`.
+    let _ = web::load();
     // E2E runs get no window hosting, so tests cannot move or strand the user's real windows.
     // The exception is `OTTOSPACE_HOST_ONLY=<pid>`: hosting is on for that one process only (the
     // canary the test started), which lets tests cover real window handling.

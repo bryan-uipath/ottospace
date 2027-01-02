@@ -691,10 +691,16 @@ impl Model {
     /// A new workspace for a listed checkout, after the selected space, selected, empty: the
     /// checkout is its default, so its city shows and a terminal opened there starts in it.
     fn repo_workspace(&mut self, path: String, effects: &mut Vec<Effect>) {
-        let Some(name) = self.checkout_title(&path) else { return };
+        if let Some(name) = self.checkout_title(&path) {
+            self.named_workspace(name, Some(path), effects);
+        }
+    }
+
+    /// A new workspace called `name` after the selected space, selected, empty; `default`: its checkout.
+    pub(super) fn named_workspace(&mut self, name: String, default: Option<String>, effects: &mut Vec<Effect>) {
         let of = self.stray_workspace(Some(name));
         if let Owner::Workbook { id } = of {
-            self.workbooks.set_worktree(id, Some(path));
+            self.workbooks.set_worktree(id, default);
         }
         // After the selected workspace; from Home, at the row's end, as what Home makes goes.
         let after = self.spaces.iter().position(|space| space.of == *self.space() && space.of != Owner::Home);

@@ -47,6 +47,15 @@ pub enum InlineInput {
         #[serde(skip)]
         text: crate::edit::Field,
     },
+    /// A file's name is being typed in explorer `pane`: a new one's, or another for one. The user's alone;
+    /// it and the file are never in the state.
+    File {
+        pane: PaneId,
+        #[serde(skip)]
+        of: crate::explorer::Naming,
+        #[serde(skip)]
+        text: crate::edit::Field,
+    },
     /// A comment on viewer `pane`'s selection is being typed (`model::diff_comments`), `comment`'s
     /// if it writes one again. Its words are never in the state.
     Comment {
@@ -99,6 +108,21 @@ pub enum InlineInput {
         #[serde(skip)]
         text: crate::edit::Field,
     },
+    /// The line an action of a section of `config.ts` asks for is being typed in its list, for the row `key` or the section
+    /// (`model::own_sections`). The user's alone; its words are never in the state.
+    Own {
+        #[serde(skip)]
+        of: crate::model::own_sections::Of,
+        #[serde(skip)]
+        key: Option<String>,
+        #[serde(skip)]
+        offer: crate::model::own_sections::Offer,
+        #[serde(skip)]
+        text: crate::edit::Field,
+        /// Lines that failed while this one was typed: each is next after it.
+        #[serde(skip)]
+        left: Vec<String>,
+    },
     /// A new app's, routine's or agent's name is being typed, over its box (`Model::compose_name`). The user's alone; its words are never
     /// in the state.
     Name {
@@ -117,12 +141,14 @@ impl InlineInput {
             InlineInput::Worktree { .. } => "worktree",
             InlineInput::Project { .. } | InlineInput::Todo { .. } => "project",
             InlineInput::Address { .. } => "address",
+            InlineInput::File { .. } => "file",
             InlineInput::Comment { .. } => "comment",
             InlineInput::Design { .. } => "design",
             InlineInput::Name { .. } => "name",
             InlineInput::Packet { .. } => "packet",
             InlineInput::Board { .. } => "board",
             InlineInput::Rename { .. } => "rename",
+            InlineInput::Own { .. } => "own",
         }
     }
 
@@ -135,11 +161,13 @@ impl InlineInput {
             | InlineInput::Worktree { text, .. }
             | InlineInput::Project { text, .. }
             | InlineInput::Address { text, .. }
+            | InlineInput::File { text, .. }
             | InlineInput::Comment { text, .. }
             | InlineInput::Design { text, .. }
             | InlineInput::Packet { text, .. }
             | InlineInput::Board { text, .. }
             | InlineInput::Rename { text, .. }
+            | InlineInput::Own { text, .. }
             | InlineInput::Todo { text }
             | InlineInput::Name { text } => text,
         }
@@ -153,11 +181,13 @@ impl InlineInput {
             | InlineInput::Worktree { text, .. }
             | InlineInput::Project { text, .. }
             | InlineInput::Address { text, .. }
+            | InlineInput::File { text, .. }
             | InlineInput::Comment { text, .. }
             | InlineInput::Design { text, .. }
             | InlineInput::Packet { text, .. }
             | InlineInput::Board { text, .. }
             | InlineInput::Rename { text, .. }
+            | InlineInput::Own { text, .. }
             | InlineInput::Todo { text }
             | InlineInput::Name { text } => text,
         }
@@ -241,6 +271,8 @@ impl Model {
             Some(InlineInput::Packet { .. }) => self.packet_submit(effects),
             Some(InlineInput::Board { .. }) => self.board_submit(effects),
             Some(InlineInput::Rename { .. }) => self.rename_submit(effects),
+            Some(InlineInput::File { .. }) => self.explorer_named(effects),
+            Some(InlineInput::Own { .. }) => self.own_typed(effects),
             _ => {}
         }
     }

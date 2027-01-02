@@ -57,7 +57,7 @@ const S={
  behind:{label:'Behind main',here:6,branch:'rustic-river',note:'A fresh worktree. Its branch and where it stands, then what led here. What main has since is folded above the line. Click a commit.'},
  level:{label:'On main',here:0,branch:'main',note:'The main checkout, up to date: “what was merged” is the list itself.'},
  merged:{label:'Just merged',here:6,branch:'repos-plus',pr:2055,note:'Your pull request was squash-merged, so its branch has nothing left to review. It says so, and its commit on main is marked.'},
- changes:{label:'With a change',here:6,branch:'rustic-river',own:2,note:'Your change comes first, as today. History goes on under its commits, folded: the same list, never a second mode.'}};
+ changes:{label:'With a change',here:6,branch:'rustic-river',own:2,note:'The branch and its pull request stay in one place. Your change comes first, as today. History goes on under its commits, folded: the same list, never a second mode.'}};
 let st='behind',pick=null,file=null,up=false,under=false,hover=null,scroll=0;
 const age=t=>{const s=NOW-t;return s<3600?Math.max(1,Math.floor(s/60))+'m':s<86400?Math.floor(s/3600)+'h':Math.floor(s/86400)+'d'};
 const day=t=>{const f=x=>new Date(x*1000).toDateString();return f(t)===f(NOW)?'Today':f(t)===f(NOW-86400)?'Yesterday':new Date(t*1000).toLocaleDateString('en',{weekday:'long',day:'numeric',month:'short'})};
@@ -66,7 +66,7 @@ const sum=(c,k)=>c.f.reduce((n,f)=>n+f[k],0);
 const pm=(a,d)=>`<span class="s"><span class="a">+${a}</span> <span class="r">−${d}</span></span>`;
 const base=p=>p.split('/').pop(),dir=p=>p.split('/').slice(0,-1).join('/');
 function row(i,cls=''){const c=C[i],[area,says]=split(c.s),mine=S[st].pr===c.pr;
- return `<button class="c ${cls} ${pick===i?'on':''}" data-c="${i}"><div class="cut">${esc(says)}</div><div class="l2 s m"><span class="cut grow">${mine?'<span class="cy">yours</span> · ':''}${c.pr?'#'+c.pr:c.h}${area?' · '+esc(area):''} · ${c.f.length} file${c.f.length>1?'s':''}</span><span>${age(c.t)}</span></div></button>`}
+ return `<button class="c ${cls} ${pick===i?'on':''}" data-c="${i}"><div class="cut">${esc(says)}</div><div class="l2 s m"><span class="cut grow">${mine?'<span class="cy">yours</span> · ':''}${c.h.slice(0,7)}${c.pr?' · #'+c.pr:''}${area?' · '+esc(area):''}</span>${pm(sum(c,'a'),sum(c,'d'))}<span>${age(c.t)}</span></div></button>`}
 const one=i=>`<button class="c one ${pick===i?'on':''}" data-c="${i}"><span class="cut grow">${esc(split(C[i].s)[1])}</span>${pm(sum(C[i],'a'),sum(C[i],'d'))}<span class="s m">${age(C[i].t)}</span></button>`;
 const fold=(on,id,t,n)=>`<button class="fold" data-fold="${id}"><span>${on?'▾':'▸'}</span><span class="grow">${t}</span><span class="s">${n}</span></button>`;
 function days(from,cls){let h='',was='';for(let i=from;i<C.length;i++){const d=day(C[i].t);if(d!==was)h+=`<div class="day">${was=d}</div>`;h+=row(i,cls)}return h+`<div class="s d" style="padding:10px 12px">Older ones load as you scroll</div>`}
@@ -74,6 +74,7 @@ const head=x=>`<div class="head"><b>ottospace</b><span class="m">▸</span><span
 const shapes='<div class="seg s"><button aria-pressed="true">Tree</button><button aria-pressed="false">List</button></div>';
 function where(){const s=S[st];let l2;
  if(st==='merged')l2=`<span class="a">Merged</span> as <button class="link" data-c="1">#2055</button> ${age(C[1].t)} ago`;
+ else if(st==='changes')l2=`<span class="a">Open</span> as <button class="link">#2071</button> · passing`;
  else if(s.here)l2=`No changes · ${s.here} behind main`;else l2='No changes · same as origin/main';
  return `<div class="at"><div class="l1"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="#a1a1aa" stroke-width="1.5"><circle cx="4" cy="3.5" r="2"/><circle cx="4" cy="12.5" r="2"/><circle cx="12" cy="5" r="2"/><path d="M4 5.5v5M12 7c0 3-8 1.500-8 3.500"/></svg><span class="cut grow">${s.branch}</span><span class="s d" title="When origin was last fetched">fetched 4m ago ↻</span></div><div class="l2 s m">${l2}</div></div>`}
 function files(c){return c.f.map((f,k)=>`<button class="f ${file===k?'on':''}" data-f="${k}"><span class="s" style="width:9px;color:${f.s==='A'?'var(--green)':f.s==='D'?'var(--red)':'var(--amber)'}">${f.s}</span><span class="cut" style="flex:none;max-width:60%">${esc(base(f.p))}</span><span class="cut grow s m">${esc(dir(f.p))}</span>${pm(f.a,f.d)}</button>`).join('')}
@@ -84,7 +85,7 @@ function side(){const s=S[st];
  if(st==='today')return head(shapes)+'<div class="s m" style="padding:9px 12px">No changes from the base</div>';
  const c=pick!==null&&C[pick];
  if(st==='changes'&&!c){const own=[C[30],C[28]];
-  return head(shapes)+`<div class="s m" style="padding:8px 12px">0 of ${own[0].f.length} files read</div><div class="list">${own[0].f.map(f=>`<div class="f"><span class="s" style="width:9px;color:var(--amber)">${f.s}</span><span class="cut grow">${esc(base(f.p))}</span>${pm(f.a,f.d)}<span class="box"></span></div>`).join('')}</div>
+  return head(shapes)+where()+`<div class="s m" style="padding:8px 12px">0 of ${own[0].f.length} files read</div><div class="list">${own[0].f.map(f=>`<div class="f"><span class="s" style="width:9px;color:var(--amber)">${f.s}</span><span class="cut grow">${esc(base(f.p))}</span>${pm(f.a,f.d)}<span class="box"></span></div>`).join('')}</div>
   <div class="sec" style="max-height:${under?'60%':'none'}"><div class="fold"><span>▾</span><span class="grow">Commits 2</span><span>‹ ›</span></div><div class="c one on">All changes</div><div class="c one"><span class="cut grow">Keep the repository on a waiting task</span><span class="s m">8m</span></div><div class="c one"><span class="cut grow">A menu to set it</span><span class="s m">21m</span></div>${fold(under,'under','Before this branch','main')}${under?`<div class="list">${days(s.here)}</div>`:''}</div>`}
  if(c)return head(shapes)+`<div class="fold" style="border-bottom:1px solid var(--line);height:36px"><button class="link" data-back>‹ History</button><span class="grow"></span><span class="s">${c.f.length} files</span>${pm(sum(c,'a'),sum(c,'d'))}</div><div class="list">${files(c)}</div><div class="sec"><div class="fold"><span class="grow">${pick<s.here?'Newer on main':'History'}</span><button data-go="1" title="Older ([k)">‹</button><button data-go="-1" title="Newer (]k)">›</button></div><div class="list" id="mini">${C.map((_,i)=>(i===s.here&&i?'<div class="here">You are here</div>':'')+one(i)).join('')}</div></div>`;
  return head()+where()+`<div class="list" id="hist">${history()}</div>`}

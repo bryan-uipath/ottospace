@@ -1,7 +1,7 @@
 //! The words at the end of a list row (Open, Adopt, Snooze, Pin, Rename…), shown on hover or
 //! while list mode selects the row.
 
-use gpui::{AnyView, Context, Div, ElementId, Stateful, Svg, Window, div, prelude::*, px, svg};
+use gpui::{AnyView, Context, Div, ElementId, SharedString, Stateful, Svg, Window, div, prelude::*, px, svg};
 use ottospace_core::theme;
 
 use crate::look::rgb;
@@ -37,7 +37,7 @@ impl Workspace {
     pub fn icon_word(
         &self,
         control: String,
-        (icon, tip): (&'static str, &'static str),
+        (icon, tip): (&'static str, impl Into<SharedString>),
         click: impl Fn(&mut Self, &Window, &mut Context<Self>) + 'static,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
@@ -63,7 +63,7 @@ impl Workspace {
     pub(crate) fn icon_button(
         &self,
         control: String,
-        tip: &'static str,
+        tip: impl Into<SharedString>,
         icon: Svg,
         click: impl Fn(&mut Self, &Window, &mut Context<Self>) + 'static,
         cx: &Context<Self>,
@@ -75,17 +75,18 @@ impl Workspace {
     pub(crate) fn row_button(
         &self,
         control: String,
-        tip: &'static str,
+        tip: impl Into<SharedString>,
         click: impl Fn(&mut Self, &Window, &mut Context<Self>) + 'static,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
+        let tip = tip.into();
         div()
             .id(ElementId::Name(control.clone().into()))
             .relative()
             .child(self.controls.mark(control))
             .rounded_sm()
             .hover(|s| s.bg(rgb(theme::BORDER_STRONG)))
-            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
+            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation(); // not a click on the row
                 click(this, window, cx);

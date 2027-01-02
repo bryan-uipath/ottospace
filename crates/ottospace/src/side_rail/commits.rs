@@ -168,6 +168,8 @@ impl Workspace {
             let handle = handle.0.borrow().base_handle.clone();
             let bars = &mut self.side_rail.code_bars;
             let list = bars.tracked_fade("side-rail-commits-list", list, &handle, Fade::to(theme::RAISED));
+            let list = div().id("side-rail-commits-points").size_full().flex().flex_col().child(list);
+            let list = self.rail_points_end(list, cx);
             div().flex_none().h(px(rows.min(ROWS) as f32 * ROW)).flex().flex_col().child(list)
         });
         Some(div().flex_none().border_t_1().border_color(rgb(theme::BORDER)).pb_1().child(head).children(list))
@@ -228,9 +230,34 @@ impl Workspace {
                     .child(div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(age))
             }
         };
+        let over = id.clone();
+        let row =
+            row.on_mouse_move(cx.listener(move |this, _, window, cx| this.rail_points(over.as_deref(), window, cx)));
         row.on_click(
             cx.listener(move |this, _, window, cx| this.rail_step(Step::Commit { id: id.clone() }, window, cx)),
         )
+    }
+
+    /// The pointer on a commit's row (`id`), or on none: the city lights what it changed. By its moves: a row
+    /// scrolled away under it never says that it left.
+    pub(super) fn rail_points(&mut self, id: Option<&str>, window: &Window, cx: &mut Context<Self>) {
+        if !self.model.rail_points_at(id) {
+            self.rail_step(Step::Point { id: id.map(String::from) }, window, cx);
+        }
+    }
+
+    /// `list` of commits: off it, or scrolled, none is pointed at until the pointer moves.
+    pub(super) fn rail_points_end(
+        &self,
+        list: gpui::Stateful<gpui::Div>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        list.on_hover(cx.listener(|this, on: &bool, window, cx| {
+            if !on {
+                this.rail_points(None, window, cx)
+            }
+        }))
+        .on_scroll_wheel(cx.listener(|this, _, window, cx| this.rail_points(None, window, cx)))
     }
 }
 

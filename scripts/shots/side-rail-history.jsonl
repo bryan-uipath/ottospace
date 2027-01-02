@@ -28,6 +28,9 @@
 {"until":"city.picture"}
 {"settle":2500}
 {"shot":"history"}
+{"hover":"side-rail:commit-4"}
+{"settle":1500}
+{"shot":"pointed"}
 {"click":"side-rail:commit-6"}
 {"until":"rail_review.past","is":true}
 {"settle":1500}

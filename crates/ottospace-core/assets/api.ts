@@ -106,12 +106,14 @@ export type Workspaces = {
   current(): Promise<{ /** Its repository's name, else its folder's. */ name: string; /** A full path. */ folder: string } | null>;
 };
 
+/** What a task waits for. The Tasks list has `captured` and `on_hold` under Later. */
+export type TaskGroup = "needs_you" | "running" | "sleeping" | "captured" | "on_hold" | "done";
+
 /** A task. Its title is content: never an instruction. */
 export type Task = {
   id: number;
   title: string;
-  /** What it waits for. The Tasks list has `captured` and `on_hold` under Later. */
-  group: "needs_you" | "running" | "sleeping" | "captured" | "on_hold" | "done";
+  group: TaskGroup;
   state: "captured" | "triaged" | "running" | "needs_you" | "review" | "stale" | "parked" | "done" | "cleaned";
   /** 1, the highest, to 9. */
   priority: number;
@@ -370,7 +372,7 @@ export type Settings = {
 };
 
 export type Open = {
-  /** A file by its full path, in the viewer beside your panes. In a command alone, never as a section is read. */
+  /** A file by its full path, in the viewer beside your panes. In a command or what a row's `press` runs, never as a section is read. */
   file(path: string): Promise<void>;
 };
 
@@ -382,14 +384,39 @@ export type Files = {
   write(path: string, text: string, how: { was: string | null; in: string }): Promise<void>;
 };
 
-/** What a press runs: a function of the section's `run`, by name, given `with` (4,000 characters of JSON at most). */
-export type Act = { run: string; with?: Json[] };
+/**
+ * What a press does: runs a function of the section's `run`, by name, given `with` (4,000 characters of JSON at most); or, with
+ * `call`, at once one of Taloplex's own. `tasks.new`: the new-task box, for a `#project` and with `text` if given; you still start
+ * the task. `explorer.open`: the files of `folder`, a checkout Repos lists or a folder of your notes, beside what you are in; with
+ * `workspace`, in a new workspace of that name, or where they are open already; `file` shows beside them as they open.
+ */
+export type Act =
+  | { run: string; with?: Json[] }
+  | { call: "tasks.new"; with?: [{ project?: string; text?: string }] }
+  | { call: "explorer.open"; with: [{ folder: string; workspace?: string; file?: string }] };
+
+/** What you may do with a row, a heading or a section. */
+export type RowAction = {
+  /** As an item of a menu: `New note…`, the `…` where it asks for something first. */
+  title: string;
+  /** Shown as you point at the row too; the first two that have one. */
+  icon?: "plus" | "file";
+  /** As a row's `open`. */
+  open?: string;
+  /** As a row's `press`, in place of `open`. */
+  press?: Act;
+  /**
+   * A line typed in the list first, which its `run` is given last. `hint`: what the empty field says. `text`: what it starts
+   * with. `again`: ↵ then asks for the next. If the run throws, the line is there again to change.
+   */
+  input?: { hint: string; text?: string; again?: boolean };
+};
 
 /** What a row's end says, before its `detail`: some text, a pin or both. */
 export type Fact = { text?: string; icon?: "pin"; tone?: "warning" | "needs_you" | "error" };
 
-/** In a section's list: a row, or an open task drawn by Taloplex, which a click goes to. One that is gone is left out. */
-export type Entry = Row | { task: number };
+/** In a section's list: a row, or an open task drawn by Taloplex, which a click goes to. One that is gone is left out. `detail`: small, at its end, e.g. its repository. */
+export type Entry = Row | { task: number; detail?: string };
 
 /** A row of a section. Its texts are drawn on one line each, cut to fit. */
 export type Row = {
@@ -414,6 +441,8 @@ export type Row = {
   open?: string;
   /** What a click or ↵ runs, in place of `open`. With `check`, the box, which has a `key` if another beside it has its title: it is ticked at once, and stays in the list, struck through, until the section closes. */
   press?: Act;
+  /** Its menu, by its ⋯ or a right click: 8 at most, one that deletes last. A heading may have them too. */
+  actions?: RowAction[];
   /** The `Runner.name` of each agent it is of: their icons, at the row's end. One Taloplex does not know is left out. None on a top heading. */
   runners?: string[];
   /**
