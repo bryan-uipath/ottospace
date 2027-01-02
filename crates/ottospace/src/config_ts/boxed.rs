@@ -94,8 +94,8 @@ fn said(bun: &Path, text: &str, call: Option<(Pins, Reach)>, stop: &dyn Fn() -> 
         .map_err(|err| format!("it could not be written: {err}"))?;
     let bun = bun.canonicalize().map_err(|err| format!("bun: {err}"))?;
     let (ours, theirs) = UnixStream::pair().map_err(|err| format!("it has no pipe: {err}"))?;
-    let mut command = Command::new("/bin/bash");
-    command.args(["-c", ALONE, "bash", "/usr/bin/sandbox-exec", "-p", PROFILE, "-D"]);
+    let mut command = alone("/usr/bin/sandbox-exec");
+    command.args(["-p", PROFILE, "-D"]);
     command.arg(param("BUN", &bun)).arg("-D").arg(param("RUN", &dir.0)).arg(&bun).args(["--no-install", "boxed.ts"]);
     let (mut timeout, mut reach) = (TIMEOUT, None);
     if let Some((of, may)) = call {
@@ -116,6 +116,13 @@ fn said(bun: &Path, text: &str, call: Option<(Pins, Reach)>, stop: &dyn Fn() -> 
         return Err("it gave too much".into());
     }
     answered(&said, &ended, &dir)
+}
+
+/// `program`, started by `ALONE`. `--norc`: with a socket as its stdin, bash would run the user's `.bashrc` first.
+fn alone(program: &str) -> Command {
+    let mut command = Command::new("/bin/bash");
+    command.args(["--norc", "-c", ALONE, "bash", program]);
+    command
 }
 
 /// Asked before a line is read as JSON.
@@ -296,6 +303,16 @@ cityLayer("Mine", {
         };
         assert_eq!(read(None).unwrap(), "a.rs 100000   not_approved not_approved not_approved");
         assert_eq!(read(Some("Keep")).unwrap(), "a.rs 100000  100000 not_approved not_approved not_approved");
+    }
+
+    #[test]
+    fn the_users_bashrc_is_not_run() {
+        let dir = Scratch::dir(&format!("ottospace-config-ts-bashrc-{}", std::process::id()));
+        std::fs::write(dir.join(".bashrc"), "echo ran").unwrap();
+        let (_ours, theirs) = UnixStream::pair().unwrap();
+        let mut command = alone("/bin/echo");
+        command.arg("alone").env_clear().env("HOME", &*dir).stdin(Stdio::from(std::os::fd::OwnedFd::from(theirs)));
+        assert_eq!(String::from_utf8(command.output().unwrap().stdout).unwrap(), "alone\n");
     }
 
     /// Other programs' arguments and environments are read by one.
