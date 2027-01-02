@@ -136,15 +136,60 @@ fn is_host(host: &str) -> bool {
     whole && crate::calendar::feed_refusal(&format!("https://{host}/")).is_none()
 }
 
-/// `<home>/apps.json`: the user's answers, by app.
+/// `<home>/apps.json`: the user's answers.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Kept {
+    /// The user's own apps', by id.
     #[serde(default)]
     pub grants: BTreeMap<String, Answers>,
+    /// A repository's apps', by `Use.repository`, for every worktree of it: one for each version of the app's files the
+    /// user answered for, the last answered last.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub repositories: BTreeMap<String, Vec<Answers>>,
+}
+
+/// The most versions of a repository's app whose answers are kept: the ones answered longest ago go, and ask again.
+const VERSIONS: usize = 8;
+
+impl Kept {
+    /// As read. A repository's app had its answers by checkout once, which say nothing of the repository: asked anew.
+    pub(crate) fn read(mut self) -> Self {
+        self.grants.retain(|id, _| !super::is_repo_id(id));
+        self
+    }
+
+    /// App `id`'s answers, for each version of its files: one alone for the user's own (no `repository`).
+    pub fn versions(&self, id: &str, repository: Option<&str>) -> &[Answers] {
+        match repository {
+            Some(of) => self.repositories.get(of).map_or(&[], Vec::as_slice),
+            None => self.grants.get(id).map_or(&[], std::slice::from_ref),
+        }
+    }
+
+    /// Its answers for the files of `stamp`.
+    pub fn lines(&self, id: &str, repository: Option<&str>, stamp: &str) -> &[Answer] {
+        let of = self.versions(id, repository).iter().find(|answers| answers.stamp == stamp);
+        of.map_or(&[], |answers| answers.lines())
+    }
+
+    fn set(&mut self, id: &str, repository: Option<&str>, mut versions: Vec<Answers>) {
+        versions.retain(|answers| !answers.lines.is_empty());
+        match repository {
+            Some(of) if versions.is_empty() => drop(self.repositories.remove(of)),
+            Some(of) => {
+                versions.drain(..versions.len().saturating_sub(VERSIONS));
+                self.repositories.insert(of.into(), versions);
+            }
+            None => match versions.pop() {
+                Some(answers) => drop(self.grants.insert(id.into(), answers)),
+                None => drop(self.grants.remove(id)),
+            },
+        }
+    }
 }
 
 /// One app's, while `stamp` is still its folder's: the user's own folder by which one it is, a repository's by
-/// what is in it, so a pull ends them.
+/// what is in it, so a pull asks anew.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Answers {
     stamp: String,
@@ -154,11 +199,6 @@ pub struct Answers {
 impl Answers {
     pub fn lines(&self) -> &[Answer] {
         &self.lines
-    }
-
-    /// They are for the files of `stamp`.
-    pub(super) fn is_for(&self, stamp: &str) -> bool {
-        self.stamp == stamp
     }
 }
 
@@ -180,10 +220,11 @@ pub struct Use {
     pub stamp: String,
     /// Its page is a draft in Design, `uses` the draft's.
     pub draft: bool,
-    /// It keeps something already.
-    pub keeps: bool,
-    /// The repository it is of.
+    /// The repository it is of, by name.
     pub repo: Option<String>,
+    /// For a repository's: the app in that very repository, whichever worktree it is in, as the shell found it. Its
+    /// answers are by this.
+    pub repository: Option<String>,
 }
 
 /// What its page asks for.
@@ -232,8 +273,10 @@ pub struct Card {
     /// A draft's: the hosts its app lists, which may ask for them later.
     apps: Vec<String>,
     draft: bool,
-    keeps: bool,
     repo: Option<String>,
+    repository: Option<String>,
+    /// The user allowed it something for other files, and has not answered for these.
+    changed: bool,
 }
 
 impl Card {
@@ -247,23 +290,36 @@ impl Card {
         }
     }
 
+    /// Why an app the user knows asks again.
+    pub fn why(&self) -> Option<&'static str> {
+        self.changed.then_some("Its files changed since you allowed them.")
+    }
+
+    /// It is of the same files of the same app, in whichever worktree.
+    fn is_of(&self, other: &Card) -> bool {
+        let app = self.repository == other.repository && (self.repository.is_some() || self.app == other.app);
+        app && self.stamp == other.stamp
+    }
+
     /// Every line of it was whole on show: Allow works.
     pub fn seen(&self) -> bool {
         self.lines.iter().all(|asked| asked.seen)
     }
 
-    /// Where what it has could go, by every line together, the first few of each by name.
+    /// Where what it has could go, by every line together, the first few of each by name. What it saves, whether or not
+    /// it has yet: a yes outlasts this dialog, and a repository's is for the same files in every worktree, each with
+    /// data of its own.
     pub fn goes(&self) -> String {
         let hosts: Vec<&str> = self.lines.iter().map(|asked| asked.line.host.as_str()).collect();
         let had = self.allowed.iter().map(|line| line.host.as_str()).filter(|host| !hosts.contains(host));
         let had: Vec<&str> = had.collect();
-        let has = if self.keeps { "what it has and already keeps" } else { "what it has" };
+        let trees = if self.repo.is_some() { " in any worktree" } else { "" };
         let any = if hosts.len() > 1 { "any of these you allow: " } else { "" };
         let some = |hosts: &[&str]| match hosts.get(NAMED..).map_or(0, <[&str]>::len) {
             0 => hosts.join(", "),
             more => format!("{} and {more} more", hosts[..NAMED].join(", ")),
         };
-        let mut said = format!("It can send {has} to {any}{}", some(&hosts));
+        let mut said = format!("It can send what it has, and anything it saves{trees}, to {any}{}", some(&hosts));
         if !had.is_empty() {
             said += &format!("; and to {}, which you already allowed", some(&had));
         }
@@ -297,18 +353,20 @@ impl Model {
     /// App `asks.app` opened: every line it lists that is not answered is asked. Or its page calls: only while it
     /// shows, for a line it lists, that the user allowed; one not answered waits on the dialog.
     pub(crate) fn applet_use(&mut self, asks: Use, effects: &mut Vec<Effect>) {
+        self.applets.is_in(&asks.app, asks.repository.as_deref());
         let here = self.applet_open_in(asks.pane, &asks.app);
         let shows = here && (asks.call.is_none() || self.drawn_panes().contains(&asks.pane));
         if shows {
-            self.applet_lines_end(
-                &asks.app,
-                |answers| {
-                    // A draft's own list is not the app's yet: it ends none of its answers.
-                    let same = answers.stamp == asks.stamp;
-                    answers.lines.retain(|answer| same && (asks.draft || asks.uses.contains(&answer.line)));
-                },
-                effects,
-            );
+            // A repository's are by its files, `uses` among them: none to end, and another draft of it may list more.
+            let change = |versions: &mut Vec<Answers>| {
+                versions.retain(|answers| answers.stamp == asks.stamp);
+                // A draft's own list is not the app's yet: it ends none of its answers.
+                let listed = |answer: &Answer| asks.draft || asks.uses.contains(&answer.line);
+                versions.iter_mut().for_each(|answers| answers.lines.retain(listed));
+            };
+            if asks.repository.is_none() {
+                self.applet_answers_change(&asks.app, None, change, effects);
+            }
         }
         let Some(call) = asks.call.clone() else {
             if shows {
@@ -317,12 +375,13 @@ impl Model {
             }
             return;
         };
+        let answers = self.applets.kept.lines(&asks.app, asks.repository.as_deref(), &asks.stamp);
         let may = match asks.uses.iter().find(|line| line.host == call.host) {
             _ if !shows => Err(Refused::Unavailable),
             None => Err(Refused::NotApproved),
             Some(_) if call.writes && asks.draft => Err(Refused::Unavailable),
             Some(line) if call.writes && line.access == Access::Read => Err(Refused::NotApproved),
-            Some(line) => match self.applets.answered(&asks.app).iter().find(|answer| answer.line == *line) {
+            Some(line) => match answers.iter().find(|answer| answer.line == *line) {
                 Some(answer) if answer.allowed => Ok(()),
                 Some(_) => Err(Refused::NotApproved),
                 // Put off: a page that asks in a loop does not bring its dialog back.
@@ -342,7 +401,11 @@ impl Model {
     /// What `asks` lists and is not answered, in its pane's dialog, its call waiting there. One up already takes it
     /// up, as another if it then says something else.
     fn applet_card(&mut self, asks: Use, effects: &mut Vec<Effect>) {
-        let answers = self.applets.answered(&asks.app);
+        let of = (asks.app.as_str(), asks.repository.as_deref());
+        let answers = self.applets.kept.lines(of.0, of.1, &asks.stamp);
+        let before =
+            self.applets.kept.versions(of.0, of.1).iter().flat_map(Answers::lines).any(|answer| answer.allowed);
+        let changed = before && answers.is_empty();
         let allowed = answers.iter().filter(|answer| answer.allowed).map(|answer| answer.line.clone()).collect();
         let saved = self.applets.listed.iter().find(|app| asks.draft && app.id == asks.app);
         let apps = saved.map_or(vec![], |app| app.about.uses.iter().map(|line| line.host.clone()).collect());
@@ -358,29 +421,27 @@ impl Model {
             allowed,
             apps,
             draft: asks.draft,
-            keeps: asks.keeps,
             repo: asks.repo,
+            repository: asks.repository,
+            changed,
         };
         let at = self.applets.cards.iter().position(|up| up.pane == card.pane);
         let up = at.map(|at| self.applets.cards.remove(at));
         if let Some(up) = &up {
-            // Kept before it opened: what its page keeps since moves no button under the user's pointer.
-            if asks.call.is_some() && up.stamp == card.stamp && up.draft == card.draft {
-                card.keeps = up.keeps;
-            }
+            let same = up.is_of(&card);
             for was in &up.lines {
                 let Some(now) = card.lines.iter_mut().find(|now| now.line == was.line) else {
                     was.refuse(Refused::NotApproved, effects);
                     continue;
                 };
                 // Asked of other files than a yes would now be for.
-                if up.stamp == card.stamp {
+                if same {
                     now.calls.clone_from(&was.calls);
                 } else {
                     was.refuse(Refused::Unavailable, effects);
                 }
                 // Switched off, it stays so; on by the user, only for these very files.
-                now.on = was.on && (now.on || up.stamp == card.stamp);
+                now.on = was.on && (now.on || same);
             }
         }
         if let Some(call) = asks.call
@@ -437,15 +498,18 @@ impl Model {
         let said = asked.lines.iter();
         let said = said.map(|of| Answer { line: of.line.clone(), allowed: allowed && (of.on || one) });
         let said: Vec<Answer> = said.collect();
-        let had = self.applets.kept.grants.remove(&asked.app).filter(|had| had.stamp == asked.stamp);
-        let mut answers = had.unwrap_or(Answers { stamp: asked.stamp.clone(), lines: Vec::new() });
-        answers.lines.retain(|answer| said.iter().all(|said| said.line != answer.line));
-        answers.lines.extend(said.iter().cloned());
-        let allowed: Vec<Line> = answers.lines.iter().filter(|a| a.allowed).map(|a| a.line.clone()).collect();
-        self.applets.kept.grants.insert(asked.app.clone(), answers);
-        effects.push(Effect::SaveAppletGrants { kept: self.applets.kept.clone() });
+        let change = |versions: &mut Vec<Answers>| {
+            let had = versions.iter().position(|answers| answers.stamp == asked.stamp).map(|at| versions.remove(at));
+            let mut answers = had.unwrap_or(Answers { stamp: asked.stamp.clone(), lines: Vec::new() });
+            answers.lines.retain(|answer| said.iter().all(|said| said.line != answer.line));
+            answers.lines.extend(said.iter().cloned());
+            versions.push(answers);
+        };
+        self.applet_answers_change(&asked.app, asked.repository.as_deref(), change, effects);
+        let now = self.applets.kept.lines(&asked.app, asked.repository.as_deref(), &asked.stamp);
+        let allowed: Vec<Line> = now.iter().filter(|a| a.allowed).map(|a| a.line.clone()).collect();
         let mut cards = std::mem::take(&mut self.applets.cards);
-        for card in cards.iter_mut().filter(|card| card.app == asked.app && card.stamp == asked.stamp) {
+        for card in cards.iter_mut().filter(|card| card.is_of(&asked)) {
             card.lines.retain(|of| {
                 let Some(said) = said.iter().find(|said| said.line == of.line) else { return true };
                 let may = if said.allowed { Ok(()) } else { Err(Refused::NotApproved) };
@@ -454,6 +518,7 @@ impl Model {
             });
             card.lines.iter_mut().for_each(|asked| asked.seen = false);
             card.allowed.clone_from(&allowed);
+            card.changed = false;
             card.n = self.applet_card_n();
         }
         cards.retain(|card| !card.lines.is_empty());
@@ -467,25 +532,34 @@ impl Model {
         }
     }
 
-    /// App `id`'s answers as `keep` leaves them, gone with no line; written if they are others.
-    fn applet_lines_end(&mut self, id: &str, keep: impl FnOnce(&mut Answers), effects: &mut Vec<Effect>) {
-        let Some(mut answers) = self.applets.kept.grants.remove(id) else { return };
-        let was = answers.clone();
-        keep(&mut answers);
-        if !answers.lines.is_empty() {
-            self.applets.kept.grants.insert(id.into(), answers);
-        }
-        if self.applets.kept.grants.get(id) != Some(&was) {
+    /// App `id`'s answers as `change` leaves them, written if they are others.
+    fn applet_answers_change(
+        &mut self,
+        id: &str,
+        repository: Option<&str>,
+        change: impl FnOnce(&mut Vec<Answers>),
+        effects: &mut Vec<Effect>,
+    ) {
+        let was = self.applets.kept.versions(id, repository);
+        let mut now = was.to_vec();
+        change(&mut now);
+        if now != was {
+            self.applets.kept.set(id, repository, now);
             effects.push(Effect::SaveAppletGrants { kept: self.applets.kept.clone() });
         }
     }
 
-    /// The folder was read: a line an app no longer lists ends its answer. Not while its draft waits, which may.
+    /// The folder was read: a line an app of the user's no longer lists ends its answer. Not while its draft waits,
+    /// which may.
     pub(crate) fn applet_uses_read(&mut self, effects: &mut Vec<Effect>) {
         for app in self.applets.listed.clone() {
-            if app.why.is_none() && !app.about.draft {
-                let listed = |answer: &Answer| app.about.uses.contains(&answer.line);
-                self.applet_lines_end(&app.id, |answers| answers.lines.retain(listed), effects);
+            let about = &app.about;
+            if app.why.is_none() && !about.draft && about.repository.is_none() {
+                let listed = |answer: &Answer| about.uses.contains(&answer.line);
+                let change = |versions: &mut Vec<Answers>| {
+                    versions.iter_mut().for_each(|answers| answers.lines.retain(listed));
+                };
+                self.applet_answers_change(&app.id, None, change, effects);
             }
             self.applet_cards_read(&app, effects);
         }
@@ -495,7 +569,8 @@ impl Model {
     /// names the hosts it lists now: each is then another dialog.
     fn applet_cards_read(&mut self, app: &super::App, effects: &mut Vec<Effect>) {
         let stamp = app.about.stamp.as_ref().filter(|_| app.why.is_none());
-        let other = |card: &Card| card.app == app.id && stamp != Some(&card.stamp);
+        let of = &app.about.repository;
+        let other = |card: &Card| card.app == app.id && (stamp != Some(&card.stamp) || *of != card.repository);
         self.applet_cards_end(other, effects);
         let uses = &app.about.uses;
         let mut cards = std::mem::take(&mut self.applets.cards);
@@ -517,29 +592,36 @@ impl Model {
         self.applets.cards = cards;
     }
 
-    /// The user takes back their answer to line `at` of app `id`: it asks again. At once: what is on its way stops.
+    /// The user takes back their answer to line `at` of app `id` (`Apps::answered`): it asks again. For a repository's,
+    /// in every worktree and for any files. At once: what is on its way stops.
     pub(crate) fn applet_take_back(&mut self, id: &str, at: usize, effects: &mut Vec<Effect>) {
         let Some(line) = self.applets.answered(id).get(at).map(|answer| answer.line.clone()) else { return };
-        self.applet_lines_end(id, |answers| drop(answers.lines.remove(at)), effects);
-        effects.push(Effect::AppletStop { app: id.into(), host: line.host });
+        let repository = self.applets.repositories.get(id).cloned();
+        let change = |versions: &mut Vec<Answers>| {
+            versions.iter_mut().for_each(|answers| answers.lines.retain(|answer| answer.line != line));
+        };
+        self.applet_answers_change(id, repository.as_deref(), change, effects);
+        effects.push(Effect::AppletStop { app: id.into(), repository, host: line.host });
     }
 
-    /// App `id` is another now, or gone: it starts with no answer.
+    /// App `id` of the user's is another now, or gone: it starts with no answer. A repository's are by its files.
     pub(crate) fn applet_forget(&mut self, id: &str, effects: &mut Vec<Effect>) {
-        self.applet_lines_end(id, |answers| answers.lines.clear(), effects);
+        self.applet_answers_change(id, None, Vec::clear, effects);
     }
 
-    /// The user's own Keep changed a repository's app from `was` to `now`: its answers stay.
-    pub(crate) fn applet_restamp(&mut self, id: &str, was: &str, now: String, effects: &mut Vec<Effect>) {
-        self.applet_lines_end(
-            id,
-            |answers| {
-                if answers.stamp == was {
-                    answers.stamp = now;
-                }
-            },
-            effects,
-        );
+    /// The user's own Keep changed an app in `repository` from `was` to `now`: its answers are for both, as another
+    /// worktree may have it as it was. One given for `now` already stays.
+    pub(crate) fn applet_restamp(&mut self, repository: &str, was: &str, now: String, effects: &mut Vec<Effect>) {
+        let change = |versions: &mut Vec<Answers>| {
+            let Some(had) = versions.iter().find(|answers| answers.stamp == was).cloned() else { return };
+            let there = versions.iter().position(|answers| answers.stamp == now).map(|at| versions.remove(at));
+            let mut answers = there.unwrap_or(Answers { stamp: now, lines: Vec::new() });
+            let new = had.lines.into_iter().filter(|had| answers.lines.iter().all(|answer| answer.line != had.line));
+            let new: Vec<Answer> = new.collect();
+            answers.lines.extend(new);
+            versions.push(answers);
+        };
+        self.applet_answers_change("", Some(repository), change, effects);
     }
 
     /// Another document is in `pane`: the calls of the one before are nobody's.
@@ -594,7 +676,7 @@ mod tests {
     fn asks(pane: PaneId, n: u64, uses: Vec<Line>) -> Use {
         let call = Called { n, host: "a.example.com".into(), writes: false };
         let (app, stamp) = ("wheel".into(), "one".into());
-        Use { call: Some(call), pane, app, uses, stamp, draft: false, keeps: false, repo: None }
+        Use { call: Some(call), pane, app, uses, stamp, draft: false, repo: None, repository: None }
     }
 
     /// `asks` for another host, or to write.
@@ -737,7 +819,7 @@ mod tests {
         assert_eq!(up(&m, pane)[0].0, "read api.github.com as you", "what carries the login first");
         assert_eq!(
             m.applets.cards[0].goes(),
-            "It can send what it has to any of these you allow: api.github.com, a.example.com, b.example.com and 6 more."
+            "It can send what it has, and anything it saves, to any of these you allow: api.github.com, a.example.com, b.example.com and 6 more."
         );
         let sees = |m: &mut Model, rows: Vec<usize>| {
             let n = m.applets.cards[0].n;
@@ -781,7 +863,10 @@ mod tests {
         let was = m.applets.cards.clone();
         let n = was[0].n;
         let answers = [Some(true), Some(false), None].map(|allowed| Action::AppletAnswer { pane, n, allowed });
-        let grants = Kept { grants: [("wheel".into(), Answers { stamp: "one".into(), lines: vec![] })].into() };
+        let grants = Kept {
+            grants: [("wheel".into(), Answers { stamp: "one".into(), lines: vec![] })].into(),
+            ..Kept::default()
+        };
         for origin in [Origin::Socket, Origin::System] {
             for answer in answers.iter().chain([&Action::AppletSwitch { pane, n, at: 0 }]) {
                 assert_eq!(m.refusal(answer, origin), Some(USERS_ALONE), "{origin:?}");
@@ -793,7 +878,7 @@ mod tests {
             Action::AppletUse(Use { call: None, ..asks(pane, 2, uses) }),
             Action::AppletSeen { pane, n, rows: vec![0] },
             Action::SetAppletGrants { kept: grants },
-            Action::AppletKept { id: "wheel".into(), was: "one".into(), now: "two".into() },
+            Action::AppletKept { repository: "wheel".into(), was: "one".into(), now: "two".into() },
         ] {
             assert_eq!(m.refusal(&action, Origin::Socket), Some(SHELLS_ALONE), "{action:?}");
         }
@@ -836,15 +921,19 @@ mod tests {
         let until = "Allowed until you take it back.";
         assert_eq!(
             said(&[gh(Access::Read)], &plain),
-            ["Let “Wheel” read GitHub as you?", "It can send what it has to api.github.com.", until]
+            [
+                "Let “Wheel” read GitHub as you?",
+                "It can send what it has, and anything it saves, to api.github.com.",
+                until
+            ]
         );
         assert_eq!(said(&[gh(Access::Write)], &plain)[0], "Let “Wheel” change things on GitHub as you?");
         assert_eq!(said(&[b.clone()], &plain)[0], "Let “Wheel” read and change things on b.example.com?");
         assert_eq!(
-            said(&[a.clone(), b.clone()], &|asks| (asks.keeps, asks.repo) = (true, Some("canvas".into()))),
+            said(&[a.clone(), b.clone()], &|asks| asks.repo = Some("canvas".into())),
             [
                 "What may “Wheel” from canvas do?",
-                "It can send what it has and already keeps to any of these you allow: a.example.com, b.example.com.",
+                "It can send what it has, and anything it saves in any worktree, to any of these you allow: a.example.com, b.example.com.",
                 "Allowed until its files change."
             ]
         );
@@ -854,8 +943,11 @@ mod tests {
         );
         // One allowed before counts, one blocked does not.
         for (yes, goes) in [
-            (true, "It can send what it has to a.example.com; and to b.example.com, which you already allowed."),
-            (false, "It can send what it has to a.example.com."),
+            (
+                true,
+                "It can send what it has, and anything it saves, to a.example.com; and to b.example.com, which you already allowed.",
+            ),
+            (false, "It can send what it has, and anything it saves, to a.example.com."),
         ] {
             let (mut m, pane) = open(vec![b.clone()]);
             opens(&mut m, pane, &[b.clone()]);
@@ -875,7 +967,7 @@ mod tests {
         let (a, b) = (line("a.example.com", Access::Read), line("b.example.com", Access::Read));
         let (mut m, pane) = open(vec![a.clone(), b]);
         ask(&mut m, Use { draft: true, ..asks(pane, 1, vec![a]) });
-        let goes = "It can send what it has to a.example.com; the app itself also lists b.example.com.";
+        let goes = "It can send what it has, and anything it saves, to a.example.com; the app itself also lists b.example.com.";
         assert_eq!(m.applets.cards[0].goes(), goes);
     }
 
@@ -887,10 +979,9 @@ mod tests {
         ask(&mut m, asks(pane, 1, vec![a.clone(), b.clone()]));
         switch(&mut m, pane, 1);
         let first = was(&m);
-        // It keeps something since it opened: no other dialog for that.
-        ask(&mut m, Use { keeps: true, ..asks(pane, 2, vec![a.clone(), b.clone()]) });
-        assert_eq!(was(&m), first);
-        ask(&mut m, Use { call: None, keeps: true, ..asks(pane, 0, vec![a.clone(), b.clone()]) });
+        ask(&mut m, asks(pane, 2, vec![a.clone(), b.clone()]));
+        assert_eq!(was(&m), first, "another call is no other dialog");
+        ask(&mut m, Use { call: None, draft: true, ..asks(pane, 0, vec![a.clone(), b.clone()]) });
         assert_ne!(was(&m), first);
         for late in [
             Action::AppletAnswer { pane, n: first, allowed: Some(true) },
@@ -1042,17 +1133,150 @@ mod tests {
         answer(&mut m, pane, false);
         assert_eq!(ask(&mut m, asks(pane, 3, uses.clone())), []);
         answer(&mut m, pane, true);
-        // The user's own Keep of a repository's.
-        let kept = |was: &str, now: &str| {
-            Action::AppletKept { id: "wheel".into(), was: was.into(), now: now.into() }.sent_by(Origin::System)
-        };
-        m.update(kept("other", "two"));
         assert_eq!(ask(&mut m, asks(pane, 4, uses.clone())), [(4, Ok(()))]);
-        m.update(kept("one", "two"));
-        assert_eq!(ask(&mut m, Use { stamp: "two".into(), ..asks(pane, 5, uses.clone()) }), [(5, Ok(()))]);
         // No longer listed, by the folder as it is read.
         let effects = listed(&mut m, vec![]);
         assert!(matches!(&effects[..], [Effect::SaveAppletGrants { kept }] if kept.grants.is_empty()), "{effects:?}");
+    }
+
+    const HERE: &str = "bench--00000001";
+    const THERE: &str = "bench--00000002";
+
+    /// The same app of a repository in two worktrees, each open in a pane.
+    fn worktrees() -> (Model, PaneId, PaneId) {
+        let (mut m, here) = open(read("a.example.com"));
+        m.update(Action::Split { axis: crate::Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User));
+        let there = m.focused.unwrap();
+        for (pane, id) in [(here, HERE), (there, THERE)] {
+            let kind = Kind::Page { page: Page::App { id: id.into() } };
+            m.panes.iter_mut().find(|of| of.id == pane).unwrap().kind = kind;
+        }
+        (m, here, there)
+    }
+
+    /// A call of the app in `id`, its files `stamp`, of repository `of`.
+    fn of(pane: PaneId, id: &str, n: u64, stamp: &str, of: &str) -> Use {
+        let (app, stamp, repo) = (id.into(), stamp.into(), Some("canvas".into()));
+        Use { app, stamp, repo, repository: Some(of.into()), ..asks(pane, n, read("a.example.com")) }
+    }
+
+    #[test]
+    fn a_repositorys_answers_are_for_the_same_files_in_all_its_worktrees() {
+        let (mut m, here, there) = worktrees();
+        // Both ask; one answer is for both.
+        assert_eq!(ask(&mut m, of(here, HERE, 1, "one", "canvas")), []);
+        assert_eq!(ask(&mut m, of(there, THERE, 2, "one", "canvas")), []);
+        assert_eq!(answer(&mut m, here, true), [(1, Ok(())), (2, Ok(()))]);
+        assert!(m.applets.cards.is_empty());
+        ask(&mut m, Use { call: None, ..of(there, THERE, 0, "one", "canvas") });
+        assert!(m.applets.cards.is_empty(), "nothing to ask as it opens");
+
+        // Another repository, or a clone of this one: its own, whatever its files.
+        assert_eq!(ask(&mut m, of(there, THERE, 3, "one", "clone")), []);
+        assert_eq!(m.applets.cards[0].why(), None);
+        assert_eq!(answer(&mut m, there, false), [(3, NO)]);
+        assert_eq!(ask(&mut m, of(here, HERE, 4, "one", "canvas")), [(4, Ok(()))]);
+
+        // Changed there: asked, and told why. Here the files are as they were.
+        assert_eq!(ask(&mut m, of(there, THERE, 5, "two", "canvas")), []);
+        assert_eq!(m.applets.cards[0].why(), Some("Its files changed since you allowed them."));
+        assert_eq!(ask(&mut m, of(here, HERE, 6, "one", "canvas")), [(6, Ok(()))]);
+        assert_eq!(answer(&mut m, there, false), [(5, NO)]);
+        assert_eq!(ask(&mut m, of(here, HERE, 7, "one", "canvas")), [(7, Ok(()))]);
+        assert_eq!(ask(&mut m, of(here, HERE, 8, "two", "canvas")), [(8, NO)], "a no is for them all too");
+    }
+
+    /// A dialog is of one repository: the checkout's another meanwhile, its calls end.
+    #[test]
+    fn a_checkout_that_is_of_another_repository_now_is_asked_anew() {
+        let (mut m, here, _) = worktrees();
+        ask(&mut m, of(here, HERE, 1, "one", "canvas"));
+        assert_eq!(ask(&mut m, of(here, HERE, 2, "one", "other")), [(1, NOT_HERE)]);
+        let about = About {
+            uses: read("a.example.com"),
+            stamp: Some("one".into()),
+            repository: Some("third".into()),
+            ..Default::default()
+        };
+        let app = App { id: HERE.into(), name: "Bench".into(), why: None, about };
+        let effects = m.update(Action::SetApplets { on: true, listed: vec![app] }.sent_by(Origin::System));
+        assert_eq!(may(&effects), [(2, NOT_HERE)]);
+        assert!(m.applets.cards.is_empty());
+    }
+
+    #[test]
+    fn taking_one_back_does_in_every_worktree_for_any_files() {
+        let (mut m, here, there) = worktrees();
+        for (n, stamp) in [(1, "one"), (2, "two")] {
+            ask(&mut m, of(here, HERE, n, stamp, "canvas"));
+            answer(&mut m, here, n == 1);
+        }
+        ask(&mut m, of(there, THERE, 3, "one", "canvas"));
+        // One line for both, and the yes is what it says.
+        let said = m.applets.answered(THERE);
+        assert_eq!(said, [Answer { line: line("a.example.com", Access::Read), allowed: true }]);
+        let mut effects = Vec::new();
+        m.applet_take_back(THERE, 0, &mut effects);
+        let stop =
+            Effect::AppletStop { app: THERE.into(), repository: Some("canvas".into()), host: "a.example.com".into() };
+        assert_eq!(effects.last(), Some(&stop), "what either has on its way");
+        assert!(m.applets.kept == Kept::default() && m.applets.answered(HERE).is_empty());
+        assert_eq!(ask(&mut m, of(here, HERE, 4, "one", "canvas")), []);
+        assert_eq!(m.applets.cards[0].why(), None, "nothing is allowed any more");
+        assert_eq!(ask(&mut m, of(there, THERE, 5, "two", "canvas")), []);
+    }
+
+    /// The user's own Keep, and how many versions are kept.
+    #[test]
+    fn a_keep_is_for_the_new_files_too_and_the_oldest_answers_go() {
+        let (mut m, here, there) = worktrees();
+        ask(&mut m, of(here, HERE, 1, "one", "canvas"));
+        answer(&mut m, here, true);
+        let kept = |was: &str, now: &str| {
+            Action::AppletKept { repository: "canvas".into(), was: was.into(), now: now.into() }.sent_by(Origin::System)
+        };
+        m.update(kept("other", "three"));
+        m.update(kept("one", "two"));
+        assert_eq!(ask(&mut m, of(here, HERE, 2, "two", "canvas")), [(2, Ok(()))]);
+        assert_eq!(ask(&mut m, of(there, THERE, 3, "one", "canvas")), [(3, Ok(()))]);
+        assert_eq!(ask(&mut m, of(there, THERE, 4, "three", "canvas")), []);
+        // Blocked for the files a Keep makes: that stays.
+        answer(&mut m, there, false);
+        m.update(kept("one", "three"));
+        assert_eq!(ask(&mut m, of(there, THERE, 5, "three", "canvas")), [(5, NO)]);
+        for n in 0..VERSIONS as u64 {
+            ask(&mut m, Use { call: None, ..of(here, HERE, 0, &format!("v{n}"), "canvas") });
+            answer(&mut m, here, true);
+        }
+        assert_eq!(m.applets.kept.versions(HERE, Some("canvas")).len(), VERSIONS);
+        assert_eq!(ask(&mut m, of(here, HERE, 6, "v0", "canvas")), [(6, Ok(()))]);
+        assert_eq!(ask(&mut m, of(here, HERE, 7, "two", "canvas")), []);
+    }
+
+    /// A draft's own line, allowed here: the same app opened in another worktree, or read there, ends no answer.
+    #[test]
+    fn a_drafts_answer_outlives_the_other_worktrees() {
+        let (mut m, here, there) = worktrees();
+        let more = vec![line("a.example.com", Access::Read), line("b.example.com", Access::Read)];
+        let draft = |n: u64| Use { draft: true, uses: more.clone(), ..of(here, HERE, n, "one", "canvas") };
+        ask(&mut m, draft(1));
+        answer(&mut m, here, true);
+        ask(&mut m, Use { call: None, ..of(there, THERE, 0, "one", "canvas") });
+        assert_eq!(ask(&mut m, to("b.example.com", draft(2))), [(2, Ok(()))]);
+        assert_eq!(ask(&mut m, to("b.example.com", of(there, THERE, 3, "one", "canvas"))), [(3, NO)], "not listed");
+    }
+
+    /// Kept by checkout, before: it says nothing of the repository.
+    #[test]
+    fn an_answer_kept_by_checkout_is_asked_once_more() {
+        let (mut m, here, _) = worktrees();
+        let yes = Answer { line: line("a.example.com", Access::Read), allowed: true };
+        let answers = Answers { stamp: "one".into(), lines: vec![yes] };
+        let grants = [(HERE.to_string(), answers.clone()), ("wheel".to_string(), answers)].into();
+        let kept = Kept { grants, ..Default::default() };
+        m.update(Action::SetAppletGrants { kept }.sent_by(Origin::System));
+        assert_eq!(m.applets.kept.grants.keys().collect::<Vec<_>>(), ["wheel"]);
+        assert_eq!(ask(&mut m, of(here, HERE, 1, "one", "canvas")), []);
     }
 
     #[test]
@@ -1103,7 +1327,7 @@ mod tests {
         let take = Action::RowMenuChoose { index: Some(at) };
         assert_eq!(m.refusal(&take, Origin::Socket), Some(USERS_ALONE));
         let effects = m.update(take.sent_by(Origin::User));
-        let stop = Effect::AppletStop { app: "wheel".into(), host: "a.example.com".into() };
+        let stop = Effect::AppletStop { app: "wheel".into(), repository: None, host: "a.example.com".into() };
         assert!(effects.contains(&stop), "what is on its way stops: {effects:?}");
         assert_eq!(ask(&mut m, asks(pane, 2, uses.clone())), [], "asked again");
         // The same line in its pane's own ⋯; of a no, it asks again.

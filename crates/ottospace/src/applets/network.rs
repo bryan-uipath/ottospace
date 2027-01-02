@@ -20,7 +20,7 @@ use ottospace_core::applets::log::{Did, SLOW_MS, Said, Who};
 use ottospace_core::applets::{Ask, Refused};
 use ottospace_core::{Action, Origin, PaneId, calendar, theme};
 
-use super::{Bound, Listed, Place, STORE, Work, script};
+use super::{Bound, Listed, Place, Work, script};
 use crate::look::rgb;
 use crate::{Workspace, ui, web};
 
@@ -40,6 +40,8 @@ pub(super) struct Call {
     /// Whose it is, for the log; and its app.json lists `host`: else that is the page's words.
     who: Who,
     listed: bool,
+    /// By whose answers it is made (`Place::repository`).
+    repository: Option<String>,
 }
 
 /// What an app's files said as it opened, or its page asked.
@@ -56,8 +58,8 @@ pub(super) struct Looked {
     found: Result<Found, Refused>,
 }
 
-/// An app's lines, its stamp and whether it keeps something.
-type Found = (Vec<Line>, String, bool);
+/// An app's lines, its stamp, and for a repository's which it is (`Place::repository`).
+type Found = (Vec<Line>, String, Option<String>);
 
 /// One being made.
 struct Running {
@@ -177,7 +179,7 @@ fn target(url: &str) -> Option<(String, String)> {
 impl Call {
     pub(super) fn new(who: Who, pane: PaneId, ask: Ask, request: Request) -> Result<Self, Refused> {
         let (url, host) = target(&request.url).ok_or(Refused::BadInput)?;
-        Ok(Self { pane, ask, request, url, host, gh: None, who, listed: false })
+        Ok(Self { pane, ask, request, url, host, gh: None, who, listed: false, repository: None })
     }
 
     /// Whether it may be asked of the core, by what was `found`; and who makes it.
@@ -216,10 +218,11 @@ fn found(place: &Place, design: Option<&Listed>, served: Option<&[u8]>, bound: &
     } else {
         ottospace_routines::applets::which(&place.dir)?
     };
-    // All it may have read: the checkouts' too, by a page of it before it listed anything.
-    let kept = |dir: &PathBuf| dir.join(STORE).symlink_metadata().is_ok_and(|meta| meta.len() > 2);
-    let keeps = [&bound.data, &place.shared, &place.alone].into_iter().any(kept);
-    Some((uses, stamp, keeps))
+    let repository = place.repository();
+    if place.in_a_repo() && repository.is_none() {
+        return None;
+    }
+    Some((uses, stamp, repository))
 }
 
 /// App `app`'s files, for its `call` or as it opened (`found`). None: it opened and lists nothing.
@@ -368,7 +371,8 @@ impl Workspace {
         let Looked { app, pane, doc, call, draft, repo, found } = looked;
         // Its page is another meanwhile, or in Design or out of it: what was read is not of what it is now.
         let same = self.web.applet_doc(pane, &doc).is_some() && self.applet_draft_in(pane) == draft;
-        let (uses, stamp, keeps) = match found.and_then(|found| same.then_some(found).ok_or(Refused::Unavailable)) {
+        let (uses, stamp, repository) = match found.and_then(|found| same.then_some(found).ok_or(Refused::Unavailable))
+        {
             Ok(found) => found,
             Err(why) => {
                 if let Some(call) = call {
@@ -378,14 +382,15 @@ impl Workspace {
             }
         };
         let network = &mut self.applets.network;
-        let call = call.map(|call| {
+        let call = call.map(|mut call| {
             network.last += 1;
+            call.repository.clone_from(&repository);
             let writes = call.gh.as_ref().map_or(!call.request.method.reads(), |gh| gh.writes);
             let called = Called { n: network.last, host: call.host.clone(), writes };
             network.waiting.insert(called.n, (app.clone(), *call));
             called
         });
-        let asks = Use { call, pane, app, uses, stamp, draft, keeps, repo };
+        let asks = Use { call, pane, app, uses, stamp, draft, repo, repository };
         self.dispatch(Action::AppletUse(asks), Origin::System, window, cx);
         cx.notify();
     }
@@ -480,11 +485,15 @@ impl Workspace {
         self.applets_asked();
     }
 
-    /// `Effect::AppletStop`: `app`'s requests to `host` end now, unanswered by it.
-    pub(crate) fn applet_stop(&mut self, app: &str, host: &str) {
+    /// `Effect::AppletStop`: `app`'s requests to `host` end now, unanswered by it; a repository's in all its worktrees.
+    pub(crate) fn applet_stop(&mut self, app: &str, repository: Option<&str>, host: &str) {
         let taken = Said::Permission { host: host.into(), line: None, did: Did::TakenBack };
         self.applet_said(&self.applet_who(app, None), &taken);
-        let ended = self.applets.network.running.extract_if(|_, one| one.app == app && one.call.host == host);
+        let its = |one: &Running| match repository {
+            Some(of) => one.call.repository.as_deref() == Some(of),
+            None => one.app == app,
+        };
+        let ended = self.applets.network.running.extract_if(|_, one| its(one) && one.call.host == host);
         let ended: Vec<Running> = ended.map(|(_, one)| one).collect();
         for Running { call, stop, .. } in ended {
             stop.store(true, SeqCst);
@@ -615,7 +624,14 @@ impl Workspace {
         let foot = foot.child(muted(card.until())).child(lays(&laid, None));
         let body = div().min_h_0().child(rows).child(foot);
         let name = self.model.applets.name(&card.app);
-        let shown = ui::dialog::frame(ui::dialog::QUESTION, card.title(name), None, close, Some(body), actions);
+        let shown = ui::dialog::frame(
+            ui::dialog::QUESTION,
+            card.title(name),
+            card.why().map(Into::into),
+            close,
+            Some(body),
+            actions,
+        );
         let shown = shown.relative().max_w_full().max_h_full().child(lays(&laid, None));
         let shown = if fits == Fits::Yes { shown.occlude() } else { shown.invisible() };
         let small = (fits == Fits::No).then(|| {
@@ -645,7 +661,7 @@ impl Workspace {
             let lines: Vec<serde_json::Value> = card.lines.iter().map(line).collect();
             let seen = self.applets.network.seen.borrow();
             let small = seen.get(&card.pane).is_some_and(|seen| seen.fits == Fits::No);
-            serde_json::json!({ "pane": card.pane, "lines": lines, "allow": allow, "seen": card.seen(), "small": small })
+            serde_json::json!({ "pane": card.pane, "lines": lines, "allow": allow, "seen": card.seen(), "small": small, "why": card.why(), "goes": card.goes() })
         };
         self.model.applets.cards.iter().map(card).collect()
     }
@@ -657,9 +673,9 @@ pub(super) mod tests {
 
     use super::*;
 
-    /// Whether an app at `place`, its page `served`, may go on to be asked for: then whether it already keeps something.
-    pub(crate) fn looked(place: &Place, design: Option<Listed>, served: Option<&[u8]>, bound: &Bound) -> Option<bool> {
-        found(place, design.as_ref(), served, bound).map(|(_, _, keeps)| keeps)
+    /// Whether an app at `place`, its page `served`, may go on to be asked for.
+    pub(crate) fn looked(place: &Place, design: Option<Listed>, served: Option<&[u8]>, bound: &Bound) -> bool {
+        found(place, design.as_ref(), served, bound).is_some()
     }
 
     #[test]

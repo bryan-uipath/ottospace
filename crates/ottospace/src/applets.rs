@@ -72,6 +72,11 @@ impl Place {
         self.repo.is_some()
     }
 
+    /// For a repository's: which it is (`repository`). None: it can't be told, and nothing is asked or allowed.
+    fn repository(&self) -> Option<String> {
+        repository(&self.dir).filter(|_| self.in_a_repo())
+    }
+
     /// A repository's app that lists anything in `uses` (`asks`) keeps its data by checkout: a branch the user
     /// allowed nothing would read what another read with their leave.
     fn apart(&self, asks: bool) -> &Path {
@@ -107,6 +112,12 @@ impl Place {
     fn page(&self) -> PathBuf {
         self.dir.join("index.html")
     }
+}
+
+/// The app in `dir`, `<checkout>/.ottospace/apps/<folder>`, as all worktrees of that repository have it, by the
+/// checkout's git folder now (`grants::Use.repository`).
+fn repository(dir: &Path) -> Option<String> {
+    crate::repos::app_in(dir.ancestors().nth(3)?, dir.file_name()?.to_str()?)
 }
 
 /// What the thread that answers pages does, in order: an ask, or something once those before it are answered.
@@ -313,7 +324,8 @@ fn about(mut place: Place, mut app: App) -> (App, Place) {
     let drafts = || config::applet_draft(&app.id).and_then(|dir| ottospace_routines::applets::uses(&dir).ok());
     let asks = !app.about.uses.is_empty() || app.about.draft && drafts().is_some_and(|uses| !uses.is_empty());
     place.data = place.apart(asks).into();
-    app.about.stamp = stamp(&place, asks);
+    app.about.repository = place.repository();
+    app.about.stamp = stamp(&place, asks).filter(|_| !place.in_a_repo() || app.about.repository.is_some());
     app.about.errors = place.errors(&app.id).is_some();
     app.about.data = place.data.join(STORE).symlink_metadata().map_or(0, |meta| meta.len());
     (app, place)
@@ -938,32 +950,28 @@ mod tests {
         assert_eq!(of("00000000000000002"), (alone.clone(), false));
         lists("{");
         assert_eq!(of("00000000000000003"), (alone.clone(), false), "one that can't be read may ask for anything");
-        // The network's own look at it: none for the first, and all it could have read is said of the second.
+        // The network's own look at it: none for the first.
         lists(asks);
-        std::fs::create_dir_all(&shared).unwrap();
-        std::fs::write(shared.join(STORE), r#"{"a":1}"#).unwrap();
         let found = |shared: bool| {
             let bound = Bound { doc: "d".into(), data: alone.clone(), shared };
             network::tests::looked(&repo, None, Some(b"a"), &bound)
         };
-        assert_eq!((found(true), found(false)), (None, Some(true)));
+        assert_eq!((found(true), found(false)), (false, true));
         // What the page before it read may be in this one's hands: none, until it is opened anew.
         let after = Bound::of(&mut all, 1, "0123456789abcdef4", &repo, None);
-        assert_eq!(network::tests::looked(&repo, None, Some(b"a"), after), Some(true));
+        assert!(network::tests::looked(&repo, None, Some(b"a"), after));
         lists("{}");
         assert!(Bound::of(&mut all, 1, "0123456789abcdef5", &repo, None).shared);
         lists(asks);
         assert_eq!(Bound::of(&mut all, 1, "0123456789abcdef5a", &repo, None).data, shared, "nor may it keep it apart");
-        for (doc, found) in
-            [("0123456789abcdef6", None), ("0123456789abcdef7", None), ("fedcba98765432108", Some(true))]
-        {
+        for (doc, found) in [("0123456789abcdef6", false), ("0123456789abcdef7", false), ("fedcba98765432108", true)] {
             let after = Bound::of(&mut all, 1, doc, &repo, None);
             assert_eq!(network::tests::looked(&repo, None, Some(b"a"), after), found, "{doc}");
         }
         let after = Bound::of(&mut all, 1, "fedcba98765432108", &repo, None);
         // Another page than the user saw, by a pull, has no part in what is allowed: nor by a draft's card.
         for design in [None, Some(Listed(Some(asks.into())))] {
-            assert_eq!(network::tests::looked(&repo, design, Some(b"other"), after), None);
+            assert!(!network::tests::looked(&repo, design, Some(b"other"), after));
         }
         // In Design by the version loaded, whatever the files say.
         lists("{}");

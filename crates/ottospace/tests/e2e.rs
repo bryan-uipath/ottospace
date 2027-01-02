@@ -44419,6 +44419,113 @@ fn apps_section_puts_a_question_off_until_the_app_is_opened_anew() {
     assert_eq!(did(), ["asked", "later", "asked", "refused", "taken_back", "asked", "allowed"]);
 }
 
+/// A repository's app in two worktrees (`apps` flag): one answer is for both while their files are the same, what each
+/// keeps is its own, and Take back is for both. Changed in one, it asks there, and says why.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn apps_section_keeps_a_repositorys_answers_for_all_its_worktrees() {
+    let temp = support::temp(&format!("ottospace-e2e-app-trees-{}", std::process::id()));
+    std::fs::create_dir_all(temp.join("canvas/.ottospace/apps/bench")).unwrap();
+    let root = temp.canonicalize().unwrap();
+    let (home, main, fix) = (root.join("home"), root.join("canvas"), root.join("canvas-fix"));
+    let curl = applet_curl(&root);
+    let file = |checkout: &Path, name: &str| checkout.join(".ottospace/apps/bench").join(name);
+    let about = r#"{"name": "Made-up bench", "uses": {"network": {"api.example.com": {"access": "read"}}}}"#;
+    std::fs::write(file(&main, "app.json"), about).unwrap();
+    let page = r##"<!doctype html><button id=b style="position:fixed;inset:0;font-size:40px">Ask</button><script type=module>
+        let n = 0;
+        b.onclick = async () => {
+            let got; try { got = (await taloplex.fetch("https://api.example.com/")).status; } catch (e) { got = e.code; }
+            await taloplex.store.set("got", [++n, got]);
+        };
+        await taloplex.ready();
+    </script>"##;
+    std::fs::write(file(&main, "index.html"), page).unwrap();
+    git(&main, &["init", "-q", "-b", "main"]);
+    git(&main, &["add", "-A"]);
+    git(&main, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "one"]);
+    git(&main, &["worktree", "add", "-q", "-b", "fix", fix.to_str().unwrap()]);
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "apps"),
+        ("OTTOSPACE_REPOS", main.to_str().unwrap()),
+        ("OTTOSPACE_CURL", curl.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("app-trees", &env);
+    let bar = |o: &Otto| o.call(json!({"cmd": "state"}))["apps_bar"].clone();
+    let ready =
+        |o: &Otto| -> Vec<u64> { bar(o)["ready"].as_array().unwrap().iter().filter_map(Value::as_u64).collect() };
+    // The app opened in `checkout`'s workspace: its pane, and where a click on its page asks.
+    let open = |checkout: &Path| {
+        otto.call(json!({"cmd": "open_repo", "path": checkout.to_str().unwrap()}));
+        let had = ready(&otto);
+        open_first_app(&otto);
+        let pane = otto.wait_for("the app drew", |o| ready(o).into_iter().find(|pane| !had.contains(pane)));
+        // Chromium drops a click before a page's first paint.
+        std::thread::sleep(Duration::from_millis(300));
+        let head = otto.control(&format!("header:{pane}"));
+        (pane, [head[0] + 200., head[1] + head[3] + 260.])
+    };
+    let stores = || -> Vec<Value> {
+        let dirs = std::fs::read_dir(home.join("app-data")).map(|dirs| dirs.flatten().collect::<Vec<_>>());
+        let texts = dirs.unwrap_or_default().into_iter();
+        let texts = texts.filter_map(|dir| std::fs::read_to_string(dir.path().join("store.json")).ok());
+        texts.filter_map(|text| Some(serde_json::from_str::<Value>(&text).ok()?["got"].clone())).collect()
+    };
+    let got = |want: Value| otto.wait_for(&format!("{want}"), |_| stores().contains(&want).then_some(()));
+    let card = |pane: u64| {
+        otto.wait_for("its dialog", |o| {
+            let card = bar(o)["cards"].as_array()?.iter().find(|card| card["pane"] == pane)?.clone();
+            (!card["allow"].is_null()).then_some(card)
+        })
+    };
+    let press = |name: &str, pane: u64| {
+        // Past the time it takes no click.
+        std::thread::sleep(Duration::from_millis(700));
+        otto.user_click(at(otto.control(&format!("applet-{name}:{pane}")), 0.5, 0.5));
+        otto.wait_for("its dialog gone", |o| (bar(o)["cards"] == json!([])).then_some(()));
+    };
+    let (first, body) = open(&main);
+    let asked = card(first);
+    assert!(asked["why"].is_null() && stores().is_empty());
+    // Nothing is saved yet: the yes is for what either worktree saves later, and says so.
+    let goes = "It can send what it has, and anything it saves in any worktree, to api.example.com.";
+    assert_eq!(asked["goes"], goes);
+    press("allow", first);
+    otto.user_click(body);
+    got(json!([1, 200]));
+
+    // The same files: nothing to ask, and nothing of what the other keeps.
+    let (second, body) = open(&fix);
+    otto.user_click(body);
+    otto.user_click(body);
+    got(json!([2, 200]));
+    assert_eq!((stores().len(), bar(&otto)["cards"].clone()), (2, json!([])));
+    otto.call(json!({"cmd": "close", "pane": second}));
+
+    // Changed there: asked as it opens. The no is for those files alone.
+    std::fs::write(file(&fix, "index.html"), format!("{page}<!-- changed -->")).unwrap();
+    let (second, _) = open(&fix);
+    assert_eq!(card(second)["why"], "Its files changed since you allowed them.");
+    press("block", second);
+    otto.call(json!({"cmd": "close", "pane": second}));
+    std::fs::write(file(&fix, "index.html"), page).unwrap();
+    let (second, body) = open(&fix);
+    for _ in 0..3 {
+        otto.user_click(body);
+    }
+    got(json!([3, 200]));
+
+    // Taken back in this one: both ask.
+    otto.user_click(at(otto.control(&format!("slot-dots:{second}")), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
+    let kept = || std::fs::read_to_string(home.join("apps.json")).unwrap_or_default();
+    otto.wait_for("no answer kept", |_| (!kept().contains("api.example.com")).then_some(()));
+    otto.call(json!({"cmd": "close", "pane": first}));
+    let (third, _) = open(&main);
+    assert!(card(third)["why"].is_null(), "nothing is allowed any more");
+}
+
 /// A repository's app (`apps` flag): any of its files changed, the page that shows reaches nothing and the next is asked
 /// anew; what it keeps is its checkout's. In Design a draft asks for its own new line, and Keep keeps both files.
 #[test]

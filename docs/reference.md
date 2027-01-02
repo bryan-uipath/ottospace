@@ -2686,7 +2686,7 @@ pane's (design: [apps/plan.md](ai/apps/plan.md)).
 {"access": "read"}}}`; `read` is `GET` and `HEAD`, `write` every method. A list with a word it does not know makes the app say so
 and stay shut. Listing only asks: as the app opens, one dialog over it lists every line you have not answered, whether or not a call needs it yet, each with a switch:
 **Allow selected**, or **Block all**; a line switched off is blocked. A single line has no switch: **Allow** or **Block**. What changes things on GitHub as you starts
-switched off, the rest on. The dialog also says where what the app has could go, and how long a yes holds. The page draws behind it, and a call for a line not answered waits.
+switched off, the rest on. The dialog also says where what the app has, and anything it saves, could go (a repository's app: in any worktree), and how long a yes holds. The page draws behind it, and a call for a line not answered waits.
 **Allow** works once every line was whole on show (with more than fit, `Scroll to see all 7`); **Block all** and × always. A pane with no room for a line and the buttons asks for a larger one instead.
 Only your click answers, never a key, a sneak label, a client or an agent, half a second after the dialog came or changed, and for Allow after the last line was seen, at the earliest. The answer is kept in `~/.ottospace/apps.json` (0600), outside the
 app's folder; the ⋯ of its row and of its pane lists each (**Take back**, or **Ask again** for a no), at once: a call on its way ends.
@@ -2695,7 +2695,9 @@ shows each line it lists: allowed, blocked or not asked yet.
 
 | | |
 |---|---|
-| Asked again | A line changed or added, for that line, as the app next opens. A folder deleted and made anew. For a repository's app, any file of its folder changed, by a pull too, but not by your own Keep; the page open meanwhile reaches nothing until opened again |
+| Asked again | A line changed or added, for that line, as the app next opens. A folder deleted and made anew. For a repository's app, any file of its folder changed, by a pull too, but not by your own Keep: the dialog then says `Its files changed since you allowed them.`, if you allowed it something; the page open meanwhile reaches nothing until opened again |
+| A repository's app in its worktrees | An answer is for the same files of the same app in every worktree of that repository: another one asks nothing. Answers for other versions of its files stay for the worktrees that still have them, the last 8 you answered. Taking a line back (`Take back: read api.example.com, all worktrees`) is for all of them and every version. What the app keeps stays apart by checkout |
+| One repository | Its worktrees share one git folder, which must have git's own record of each. Never a name or a remote: a separate clone asks for itself, and so does one moved, or made anew at the same path. A checkout it can't be told of (a submodule, a linked git folder) asks for itself alone |
 | Refused always | `http:`, a port, a login in the address, this Mac and its network (its addresses looked up first, and only those used), a host not listed, `Authorization`, `Cookie` and `Host` headers |
 | Redirects | Not followed: a 3xx is the answer |
 | Limits | 1 MB out, 5 MB back (`too_big`), 30 s, 4 at a time, only while the app shows |

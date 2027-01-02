@@ -3731,7 +3731,7 @@ impl Workspace {
                     }
                 }
                 Effect::AppletMay { n, may } => self.applet_may(*n, *may),
-                Effect::AppletStop { app, host } => self.applet_stop(app, host),
+                Effect::AppletStop { app, repository, host } => self.applet_stop(app, repository.as_deref(), host),
                 Effect::SaveAppletGrants { kept } => {
                     if let Err(err) = config::save_applet_grants(kept) {
                         self.error = Some(format!("apps.json: {err}"));

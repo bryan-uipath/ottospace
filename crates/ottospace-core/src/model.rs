@@ -1595,9 +1595,9 @@ pub enum Action {
     AppletGone {
         pane: PaneId,
     },
-    /// The user's Keep changed app `id` of a repository, its files' stamp from `was` to `now`.
+    /// The user's Keep changed the app in `repository` (`grants::Use.repository`), its files' stamp from `was` to `now`.
     AppletKept {
-        id: String,
+        repository: String,
         was: String,
         now: String,
     },
@@ -7157,9 +7157,11 @@ pub enum Effect {
         n: u64,
         may: Result<(), crate::applets::Refused>,
     },
-    /// What app `app` has on its way to `host` stops: the user took that back.
+    /// What app `app` has on its way to `host` stops: the user took that back. With a `repository`
+    /// (`grants::Use.repository`), what the app has in any of its worktrees.
     AppletStop {
         app: String,
+        repository: Option<String>,
         host: String,
     },
     /// Write the user's answers to `apps.json`, replacing it.
@@ -12125,8 +12127,8 @@ impl Model {
             Action::AppletSwitch { pane, n, at } => self.applet_switch(pane, n, at),
             Action::AppletSeen { pane, n, rows } => self.applet_seen(pane, n, &rows),
             Action::AppletGone { pane } => self.applet_gone(pane, effects),
-            Action::AppletKept { id, was, now } => self.applet_restamp(&id, &was, now, effects),
-            Action::SetAppletGrants { kept } => self.applets.kept = kept,
+            Action::AppletKept { repository, was, now } => self.applet_restamp(&repository, &was, now, effects),
+            Action::SetAppletGrants { kept } => self.applets.kept = kept.read(),
             Action::AppletDiscuss { id, dir, page, data } => self.applet_discuss(&id, dir, &page, &data, effects),
             Action::Design { pane, design } => self.design_act(pane, design, effects),
             Action::DesignSaid { id, news } => self.design_news(id, news, effects),
@@ -21991,14 +21993,14 @@ mod tests {
                 uses: Vec::new(),
                 stamp: "a".into(),
                 draft: false,
-                keeps: false,
                 repo: None,
+                repository: None,
             }),
             Action::AppletAnswer { pane: 1, n: 1, allowed: Some(true) },
             Action::AppletSwitch { pane: 1, n: 1, at: 0 },
             Action::AppletSeen { pane: 1, n: 1, rows: vec![0] },
             Action::AppletGone { pane: 1 },
-            Action::AppletKept { id: "wheel".into(), was: "a".into(), now: "b".into() },
+            Action::AppletKept { repository: "wheel".into(), was: "a".into(), now: "b".into() },
             Action::SetAppletGrants { kept: Default::default() },
             Action::WebAt { pane: 1, url: text() },
             Action::LocalAsk {

@@ -138,7 +138,7 @@ pub enum Item {
     /// An app's ⋯, the user's own: moved to the Trash, after a question.
     DeleteApplet,
     /// An app's row, or its pane's ⋯: the user's answer at this place in `Apps::answered`, taken back.
-    AppletLine(u8),
+    AppletLine(usize),
     /// An app's row, or its pane's ⋯: its file of errors in a viewer (`applets::log::FILE`).
     AppletErrors,
     /// A routine run's or an app's ⋯: a new task to talk about it (`Action::RoutineDiscuss`, `AppletDiscuss`).
@@ -957,7 +957,7 @@ impl Model {
 
     fn applet_items(&self, id: &str) -> impl Iterator<Item = Item> + use<> {
         let errors = self.applets.listed.iter().any(|app| app.id == id && app.about.errors);
-        let lines = (0..self.applets.answered(id).len()).map(|at| Item::AppletLine(at as u8));
+        let lines = (0..self.applets.answered(id).len()).map(Item::AppletLine);
         errors.then_some(Item::AppletErrors).into_iter().chain(lines)
     }
 
@@ -1221,8 +1221,10 @@ impl Model {
             // e.g. `Take back: read api.example.com`; one refused: `Ask again: …`.
             Item::AppletLine(at) => {
                 let Some(id) = self.menu_applet(&menu.row) else { return String::new() };
-                let Some(answer) = self.applets.answered(id).get(usize::from(at)) else { return String::new() };
-                format!("{}: {}", if answer.allowed { "Take back" } else { "Ask again" }, answer.line.words())
+                let answers = self.applets.answered(id);
+                let Some(answer) = answers.get(at) else { return String::new() };
+                let all = if self.applets.repositories.contains_key(id) { ", all worktrees" } else { "" };
+                format!("{}: {}{all}", if answer.allowed { "Take back" } else { "Ask again" }, answer.line.words())
             }
             // The space's name: `bug-we-should-consider`.
             Item::Back(at) => {
@@ -1768,7 +1770,7 @@ impl Model {
             && let Some(Item::AppletLine(at)) = index.or(*selected).and_then(|at| items.get(at))
             && let Some(id) = self.menu_applet(row).map(String::from)
         {
-            return self.applet_take_back(&id, usize::from(*at), effects);
+            return self.applet_take_back(&id, *at, effects);
         }
         if let Some(RowMenu { row: MenuOf::Row(row), selected, items, .. }) = &menu
             && let ListRow::ProjectEntry(path) | ListRow::ProjectFile(path) = row

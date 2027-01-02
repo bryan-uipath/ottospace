@@ -89,23 +89,25 @@ a dialog or a file of its own.
 - **Kept in `~/.ottospace/apps.json`**, outside the app's folder: neither its page nor its builder can grant anything.
 - **Editing your own app's page never asks again.** A new or changed line does, for that line. A line taken out ends its
   grant; the app's folder gone, all of them, so a later app of that name starts with none.
-- **A repository's app** may be someone else's page. Today its grants are its checkout's (as its id is), and end when any
-  file of its folder changes, by a pull too. So each new worktree asks again, of the same files. To change (decided
-  2026-12-31):
+- **A repository's app** may be someone else's page (decided 2026-12-31; built):
   - **Your answers are the repository's, for those files.** The same app with the same files in another worktree of it asks
     nothing. Another repository's asks for itself, whatever its files.
   - **To change (agreed 2027-01-01): [permissions.md](../permissions.md).** **Changed files ask again** as it opens, and the dialog says they changed since you allowed them. The answers for the
-    files before stay, for the worktrees that still have them.
+    files before stay, for the worktrees that still have them: the last 8 versions answered.
   - **Taking one back** does so in every worktree of the repository, for any files.
   - **The dialog and the row's hover name the repository**: "from flow-workbench"; one of your own says "yours".
   - Its files list what it needs, and never grant it.
-  - To settle in the build: what makes two checkouts one repository. Not a name or a remote alone, which a clone can claim.
+  - **One repository** is one git common directory, by its path and which folder it is, as Taloplex reads it: a worktree's
+    `.git` file counts only if git's record there names that worktree back (`repos::shared_git`). Never a name or a remote.
+    Anything else is its checkout's alone, and asks.
+  - Answers kept by checkout before this are dropped, and asked once more: they say nothing of the repository.
   - Your own Keep there ends none. `sources` and `run` end at each
   new commit of the checkout as well: a pull may change the program and not the line.
 - **What it keeps, too.** A repository's app has one store for all its checkouts today: a branch with no grant could
   read what another read with yours. One that lists anything here keeps its data by checkout.
 - **What it reads can leave** by a host or a site it lists. So a card for `network`, `links`, `windows` or `sources`
-  names all of those the app has, and says if it already keeps what it read.
+  names all of those the app has, and says it can send anything the app saves: a yes outlasts the dialog, so whether
+  something is saved yet is not asked. For a repository's app, in any worktree: the yes is for the same files in each.
 - **A card takes no ↵ from typing already under way**, nor does the new-task box a proposal opens.
 - **Resting the pointer on an app's row shows it** (Bryan, 2026-12-31: "hovering over the app should show what permissions it
   needs"): each line it lists, and whether you allowed it, blocked it or were not asked yet. The same for the row in list
