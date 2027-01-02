@@ -1224,7 +1224,12 @@ impl Model {
         if view != TasksView::Project || !self.task_box(effects) {
             return;
         }
-        // What the last group's + brought goes, with what was read there; the user's own choice stays.
+        self.over_last_group(|m| m.group_project(group, effects));
+    }
+
+    /// `pick`, a group's or a project's + in the open box: what the last one's brought goes, with what was read
+    /// there; the user's own choice stays.
+    fn over_last_group(&mut self, pick: impl FnOnce(&mut Self)) {
         let users = self.place_chosen();
         let read_for = |m: &Model| (m.compose_repo(), m.compose_line().cloned());
         let (read, paths, line) = (read_for(self), self.known.paths.clone(), self.known_line.clone());
@@ -1233,7 +1238,7 @@ impl Model {
             (picked.repo, picked.branch, picked.no_repo, picked.grouped) = (None, None, false, false);
             (self.known.paths, self.known_line) = (Vec::new(), None);
         }
-        self.group_project(group, effects);
+        pick(self);
         self.compose_picked.grouped = self.place_chosen() != users;
         // The same line in the same checkout: the shell does not read it again.
         if read_for(self) == read {
@@ -1268,11 +1273,25 @@ impl Model {
             self.pick_over('#', None);
             return self.repo_new_task(path, None, effects);
         }
-        let listed = self.project_names().into_iter().map(|row| row.name).find(|n| n.eq_ignore_ascii_case(&name));
-        self.pick_over('#', listed);
-        if let Some(repo) =
-            self.project_named(&name).and_then(|of| self.project_repo(&of.path)).filter(|_| !self.compose_place_said())
-        {
+        let repo = self.project_named(&name).and_then(|of| self.project_repo(&of.path));
+        self.pick_project(&name, repo);
+    }
+
+    /// A project's + in Projects: as its group's in Tasks, `repo` the one its note links.
+    pub(crate) fn project_over(&mut self, name: &str, repo: Option<String>) {
+        self.over_last_group(|m| m.pick_project(name, repo));
+    }
+
+    /// The project `name` for the box's task, whichever its line had, and `repo` unless the line says where.
+    fn pick_project(&mut self, name: &str, repo: Option<String>) {
+        // As its picker spells it: a task's `Atlas` stands for the folder `atlas`.
+        let name = name.to_lowercase();
+        let listed = self.project_names().into_iter().map(|row| row.name).find(|n| n.to_lowercase() == name);
+        // Not offered (a client wrote the line): the line's own stays.
+        if listed.is_some() {
+            self.pick_over('#', listed);
+        }
+        if let Some(repo) = repo.filter(|_| !self.compose_place_said()) {
             self.pick_over('>', Some(repo));
         }
     }
