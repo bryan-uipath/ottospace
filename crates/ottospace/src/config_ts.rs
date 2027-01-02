@@ -482,9 +482,13 @@ impl Answers {
                     let now = named.map(|(name, folder)| serde_json::json!({ "name": name, "folder": folder }));
                     Ok(serde_json::json!(now).to_string())
                 }
-                ask @ (Ask::Tasks | Ask::Repos | Ask::Agents | Ask::Cards | Ask::Machines | Ask::Prs) => {
-                    (self.model)(ask)
-                }
+                ask @ (Ask::Tasks
+                | Ask::Repos
+                | Ask::Agents
+                | Ask::Cards
+                | Ask::Machines
+                | Ask::Prs
+                | Ask::Conversation(_)) => (self.model)(ask),
                 // Taloplex reads them only while something shows them: read here, where the run waits for it.
                 Ask::Routines(_) => match &self.routines {
                     (Some(dir), repos) => {
@@ -943,7 +947,7 @@ impl Workspace {
                 }
                 ask => {
                     let said = self.model.own_list(&ask, crate::now_ms(), &self.status_usage);
-                    said.ok_or(Refused::Unavailable).map(|mut said| {
+                    said.map(|mut said| {
                         hide(&mut said, &self.remote.secret(config::get().home.as_deref()));
                         said.to_string()
                     })

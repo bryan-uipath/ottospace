@@ -79,15 +79,15 @@ export type Terminals = {
   /** Permission `terminals: "type"`: as strong as a shell. */
   type(id: number, text: string): Promise<void>;
 };
-export type Conversation = { task: number; run: number; /** `terminal`: its agent is in one, so you type there, by `terminals.type`. */ mode: "chat" | "terminal"; order: number[]; rows: Entry[]; /** Older ones are no longer kept. */ cut: boolean };
+export type Conversation = { task: number; run: number; /** `terminal`: its agent is in one, so you type there, by `terminals.type`. */ mode: "chat" | "terminal"; rows: Entry[]; /** Older ones are no longer kept. */ cut: boolean };
 export type Entry = { id: number } & (
-  | { kind: "user" | "note" | "notice"; text: string }
+  | { kind: "user" | "notice"; text: string }
   | { kind: "assistant"; text: string; /** Still being written. */ streaming: boolean }
   | {
       kind: "call"; tool: string; label: string;
       /** Its server, if it is an MCP call. */
       mcp: string | null;
-      state: "running" | "done" | "failed" | "denied";
+      state: "running" | "done" | "failed";   // a denial is a notice
       /** The sub-agent's call it ran under. */
       parent: number | null;
     }

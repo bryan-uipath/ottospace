@@ -10,11 +10,13 @@ import type {
   AppWindow,
   Card,
   Cards,
+  Conversation,
   Entry,
   Fact,
   Failure,
   Files,
   Item,
+  Line,
   ListedRepo,
   Machine,
   Machines,
@@ -48,7 +50,7 @@ import type {
   Workspaces,
 } from "./api";
 
-export type { Agent, AppWindow, Card, Entry, Fact, Failure, Heat, Item, ListedRepo, Machine, Model, Pin, Project, PullRequest, Question, Repo, RepoPrs, Routine, Row, Runner, Skill, Spot, Tag, Task, TextPart };
+export type { Agent, AppWindow, Card, Conversation, Entry, Fact, Failure, Heat, Item, Line, ListedRepo, Machine, Model, Pin, Project, PullRequest, Question, Repo, RepoPrs, Routine, Row, Runner, Skill, Spot, Tag, Task, TextPart };
 
 export type Command = { title: string; run: () => unknown; key?: string };
 
@@ -692,7 +694,10 @@ export const files: Files = {
     }),
 };
 
-export const tasks: Tasks = { list: () => ask("tasks.list", () => ({ op: "tasks" })) };
+export const tasks: Tasks = {
+  list: () => ask("tasks.list", () => ({ op: "tasks" })),
+  conversation: (id) => ask("tasks.conversation", () => ({ op: "conversation", id })),
+};
 
 export const repos: Repos = { list: () => ask("repos.list", () => ({ op: "repos" })) };
 

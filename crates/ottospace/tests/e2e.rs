@@ -42574,7 +42574,7 @@ fn config_ts_lists_the_tasks_as_they_are() {
     let text = format!(
         "import {{ renameSync, writeFileSync }} from \"node:fs\";\nimport {{ agents, cards, machines, prs, repos, routines, section, tasks }} from \"taloplex\";\n\
          section(\"Waiting\", {{ icon: \"list\", rows: async () => {{\n  const all = await tasks.list();\n  \
-         writeFileSync(\"{seen}.new\", JSON.stringify({{ all, repos: await repos.list(), agents: await agents.list(), cards: await cards.list(), machines: await machines.list(), routines: await routines.list(), prs: await prs.list() }}));\n  renameSync(\"{seen}.new\", \"{seen}\");\n  \
+         writeFileSync(\"{seen}.new\", JSON.stringify({{ all, repos: await repos.list(), agents: await agents.list(), cards: await cards.list(), machines: await machines.list(), routines: await routines.list(), prs: await prs.list(), said: all[0] && await tasks.conversation(all[0].id) }}));\n  renameSync(\"{seen}.new\", \"{seen}\");\n  \
          return all.map(({{ title }}) => ({{ title }}));\n}} }});\n",
         seen = seen.display()
     );
@@ -42618,6 +42618,8 @@ fn config_ts_lists_the_tasks_as_they_are() {
     assert_eq!((macs.len(), &macs[0]["here"]), (1, &json!(true)), "{all}");
     // Read for this alone: their section was never open.
     assert_eq!((routines.len(), &routines[0]["name"], &routines[0]["armed"]), (1, &json!("made-up"), &json!("off")));
+    // Not started: nothing is said yet.
+    assert_eq!((&all["said"]["task"], &all["said"]["rows"]), (&all["all"][0]["id"], &json!([])));
     assert_eq!(all["prs"], json!([{ "repo": repo["folder"], "read": false, "prs": [] }]));
     assert!(!otto.drawn()["config_ts"].to_string().contains("secret"), "the user's words");
 }
