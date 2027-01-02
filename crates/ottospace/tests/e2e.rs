@@ -1615,7 +1615,7 @@ fn a_terminal_program_that_asks_hears_its_pane_and_tab_take_and_lose_the_focus()
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn a_terminal_programs_copy_waits_in_its_header_and_only_the_users_click_copies() {
+fn a_terminal_programs_copy_waits_in_its_header_and_only_the_users_click_or_key_copies() {
     let otto = Otto::launch("osc52");
     otto.call(json!({"cmd": "split"}));
     let state = |o: &Otto| o.call(json!({"cmd": "state"}));
@@ -1634,6 +1634,18 @@ fn a_terminal_programs_copy_waits_in_its_header_and_only_the_users_click_copies(
     otto.user_click(copy);
     let copied = otto.wait_for("the copy", |o| Some(state(o)).filter(|s| s["copied"] == "hello-clip"));
     assert_eq!(copied["state"]["copy_asks"], json!({}));
+    // Its keys: ⌥⌘C copies, the user's alone; no letters do (`sneak::permission`).
+    otto.call(json!({"cmd": "type", "text": "printf '\\033]52;c;a2V5LWNsaXA=\\a'\r"}));
+    let asked = otto.wait_for("the next", |o| Some(state(o)).filter(|s| s["state"]["copy_asks"]["1"].is_object()));
+    let copy = format!("copy:1.{}", asked["state"]["copy_asks"]["1"]["id"]);
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    assert!(!sneak(&otto).1.contains_key(&copy));
+    otto.user_key("escape");
+    let _ = otto.raw(r#"{"cmd":"key","keys":"cmd-alt-c"}"#);
+    assert!(state(&otto)["state"]["copy_asks"]["1"].is_object(), "a client's key");
+    otto.user_click(at(otto.bounds(&[1])[0], 0.5, 0.8));
+    otto.user_key("cmd-alt-c");
+    otto.wait_for("the key's copy", |o| (state(o)["copied"] == "key-clip").then_some(()));
     // A program asking to read the clipboard gets no answer, and no pill.
     let read = "stty -echo -icanon min 0 time 10; printf '\\033]52;c;?\\a'; r=$(dd bs=64 count=1 2>/dev/null); \
                 stty sane; echo \"read:[$r]\"\r";
@@ -10081,9 +10093,11 @@ fn sneak_keys(reply: &Value) -> Labels {
     targets.iter().filter_map(key).collect()
 }
 
-/// Enters sneak mode: the reply, and each control's label by the control's id.
+/// Enters sneak mode as the user, whose letters end no label a client began: the reply, and each control's label by
+/// the control's id.
 fn sneak(o: &Otto) -> (Value, Labels) {
-    let reply = o.call(json!({"cmd": "sneak"}));
+    let on = o.call(json!({"cmd": "state"}))["mode"] == "sneak";
+    let reply = if on { o.call(json!({"cmd": "sneak"})) } else { o.user_key("cmd-;") };
     let labels = sneak_labels(&reply);
     (reply, labels)
 }
@@ -20935,6 +20949,12 @@ fn the_page_draws_the_permission_card_and_answers_it_as_the_user_does() {
     assert_eq!(page(&otto)["foot"]["draft"], true, "the composer stays the page's");
     assert!(first["rect"].is_array(), "{first}");
 
+    // No letters answer it: its buttons have no sneak label, its Message has.
+    otto.user_key("cmd-;");
+    let labels = sneak_labels(&otto.call(json!({"cmd": "state"})));
+    assert!(labels.contains_key("talk:chat-deny-note"), "{labels:?}");
+    assert!(!labels.contains_key("talk:chat-allow") && !labels.contains_key("talk:chat-deny"), "{labels:?}");
+    otto.user_key("escape");
     // A client's click and the user's ↵ answer nothing.
     otto.card_drawn();
     otto.click(at(otto.control("talk:chat-allow"), 0.5, 0.5), 1);
@@ -21005,6 +21025,46 @@ fn the_page_draws_the_permission_card_and_answers_it_as_the_user_does() {
     assert!(!said.contains("use zed"), "no Deny's words in the state");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The user types in a terminal, a request waiting in the conversation beside it. A client's ⌘L there is refused, by its
+/// label too, so the user's `a` answers nothing until their own ⌘L.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_clients_focus_never_makes_the_users_next_letter_an_answer() {
+    let fixtures = [("turn1.jsonl", asks_to_run("git push")), ("turn1-allowed.jsonl", said("Done."))];
+    let (otto, home, record) = web_started("request-keys", &fixtures, "", &[]);
+    let stdin = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    let allowed = || stdin().matches(r#""behavior":"allow""#).count();
+    let mode = |o: &Otto| o.call(json!({"cmd": "state"}))["mode"].clone();
+    otto.wait_for("the card", page_card_of);
+    otto.card_drawn();
+    otto.user_key("cmd-d");
+    assert_eq!(mode(&otto), "normal", "in the terminal");
+    let _ = otto.raw(&json!({"cmd": "key", "keys": "cmd-l"}).to_string());
+    assert_eq!(mode(&otto), "normal", "a client's ⌘L");
+    // By its label, all of it a client's, and its last letter the user's.
+    for users in [false, true] {
+        let label = sneak_labels(&otto.call(json!({"cmd": "sneak"})))["talk"].clone();
+        let (first, last) = label.split_at(label.len() - 1);
+        if !first.is_empty() {
+            otto.call(json!({"cmd": "key", "keys": letters(first)}));
+        }
+        let _ = if users { otto.user_key(last) } else { otto.raw(&json!({"cmd": "key", "keys": last}).to_string()) };
+        assert_eq!(mode(&otto), "normal", "a client's label");
+    }
+    otto.card_drawn();
+    otto.user_key("a");
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(allowed(), 0, "typed for the terminal: {}", stdin());
+
+    // The user's own ⌘L, and `a` allows.
+    otto.user_key("cmd-l");
+    assert_eq!(mode(&otto), "talk");
+    otto.user_key("a");
+    otto.wait_for("allowed", |_| (allowed() == 1).then_some(()));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
 }
 
 /// `s` then `a` before the page draws the whole request (its renderer held): nobody saw it, nothing is allowed.
@@ -34602,6 +34662,10 @@ fn a_word_is_explained_by_the_users_language_server() {
     assert!(asked.as_str().is_some_and(|repo| repo.ends_with("/harbour")), "{asked}");
     assert_eq!(otto.raw(&json!({"cmd": "key", "keys": "enter"}).to_string())["ok"], false, "a client's");
     assert_eq!(otto.call(json!({"cmd": "state"}))["language"]["servers"], json!([]));
+    let labels = sneak(&otto).1;
+    assert!(labels.contains_key("language:not") && !labels.contains_key("language:on"), "no letters: {labels:?}");
+    otto.user_key("escape");
+    assert!(hover(&otto, "trust").is_some(), "still asked");
     otto.user_click(at(otto.control("language:on"), 0.5, 0.5));
     let text = otto.wait_for("the answer", |o| hover(o, "text"));
     assert!(text.as_str().is_some_and(|text| text.contains("const tide")), "{text}");
@@ -44830,7 +44894,15 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     // No Pair before the worker's Allow; then the user's.
     pair.0.stdin.as_mut().unwrap().write_all(b"y\n").unwrap();
     otto.wait_for("the worker's allow", |o| (o.drawn()["machines"]["pairing"] == "allowed").then_some(()));
-    otto.user_click(at(otto.control("machines:pair"), 0.5, 0.5));
+    // ⌘↵ pairs, the user's alone, once it has been on show a moment: not ↵ (it sent the code), nor a label.
+    assert!(!sneak(&otto).1.contains_key("machines:pair"));
+    // The list is the user's again: this test's look at the controls was a client's sneak mode over it.
+    otto.user_key("escape cmd-ctrl-e cmd-ctrl-e");
+    std::thread::sleep(Duration::from_millis(600));
+    otto.user_key("enter");
+    let _ = otto.raw(r#"{"cmd":"key","keys":"cmd-enter"}"#);
+    assert_eq!(otto.drawn()["machines"]["pairing"], "allowed");
+    otto.user_key("cmd-enter");
     let r = otto.wait_for("paired", |o| {
         let m = o.drawn()["machines"].clone();
         (m["pairing"].is_null() && m["workers"].as_array()?.len() == 1).then_some(m)
