@@ -58,6 +58,9 @@ impl Workspace {
         let effects = self.model.update(Action::SetFeatures { features }.sent_by(Origin::System));
         // Read again if it is on: off and on between two looks would else leave it off.
         self.config_ts.read = None;
+        if !self.model.features.on(Feature::ConfigTs) {
+            self.services_change();
+        }
         // A flag's change may end a mode: its accessibility writes go off.
         self.ax_mode_effects(&effects);
         self.theme_effects(&effects);

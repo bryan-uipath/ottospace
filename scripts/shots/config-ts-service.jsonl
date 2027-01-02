@@ -1,0 +1,13 @@
+# Services of `config.ts` (`config_ts` flag), by the app's own bun: one that stays up, one that fails at once (its card), one that waits for a yes, in What Runs….
+{"env":{"OTTOSPACE_FEATURES":"config_ts"}}
+{"cmd":"split","kind":"empty"}
+{"until":"config_ts.services.1.failed","is":true}
+{"until":"toast.cards","len":1}
+{"settle":400}
+{"shot":"card"}
+{"cmd":"key","keys":"cmd-shift-p","as":"user"}
+{"keys_typed":"what runs"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"until":"state.palette","exists":true}
+{"settle":400}
+{"shot":"list"}

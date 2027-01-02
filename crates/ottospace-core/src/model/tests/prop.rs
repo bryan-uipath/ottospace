@@ -4021,6 +4021,7 @@ const MAKERS: &[Make] = &[
         use crate::model::config_ts::{Own, Registered, Step};
         use crate::model::own_layers::{OwnLayer, Pin};
         use crate::model::own_sections::{Act, Call, Icon, Input, Offer, OfferIcon, OwnSection, Row};
+        use crate::model::own_service::OwnService;
         use crate::model::own_status::{Allowed, Item, OwnStatus};
         use crate::model::own_tags::{Mark, OwnTags, Tag};
         use crate::model::tag_context::Context;
@@ -4064,7 +4065,9 @@ const MAKERS: &[Make] = &[
             let list = |title: &str, mark| OwnTags { title: title.into(), mark, context: true, every: 10_000 };
             let tags =
                 if g.rng.coin() { vec![list("Mine", Mark::PartOf), list("Tickets", Mark::PointsAt)] } else { vec![] };
-            Registered { commands: vec![own(g)], sections, statuses, tags, layers, ..Registered::default() }
+            let services =
+                if g.rng.coin() { vec![OwnService { title: "Push".into(), id: "push".into() }] } else { vec![] };
+            Registered { commands: vec![own(g)], sections, statuses, tags, layers, services, ..Registered::default() }
         };
         let hash = |g: &mut Gen| g.name(&["a", "b"]).to_string();
         let (folder, layer) = (g.repo_path(), g.rng.below(2) as u16);
@@ -4072,12 +4075,16 @@ const MAKERS: &[Make] = &[
             let name = g.name(&["atlas", "Q4 plans", ""]).to_string();
             vec![Tag { name, folder: Some("/s/atlas".into()), ..Tag::default() }]
         };
-        Action::ConfigTs(match g.rng.below(46) {
+        Action::ConfigTs(match g.rng.below(47) {
             41 | 42 => Step::RepoRead { repo: g.repo_path(), hash: (!g.rng.one_in(4)).then(|| hash(g)) },
             43 => {
                 let own = OwnLayer { title: "Sentry".into(), heat: g.rng.coin(), ..OwnLayer::default() };
                 let said = if g.rng.coin() { Ok(vec![own]) } else { Err(g.text()) };
                 Step::RepoRan { repo: g.repo_path(), hash: hash(g), said }
+            }
+            46 => {
+                let last = Last { at: g.m.now, took: 400, failed: g.rng.coin().then(|| g.text()) };
+                Step::ServiceEnded { hash: hash(g), id: "push".into(), last, stops: g.rng.coin() }
             }
             32 => Step::LayerAct { folder, layer, action: g.rng.below(2) as u8 },
             27 => {
@@ -13233,6 +13240,7 @@ fn code(sent: &Envelope) -> String {
                 out += &format!("crate::model::own_sections::OfferIcon::{token}")
             }
             _ if token == "TasksNew" => out += "crate::model::own_sections::Call::TasksNew",
+            _ if token == "OwnService" => out += "crate::model::own_service::OwnService",
             _ if token == "OwnSection" => out += "crate::model::own_sections::OwnSection",
             _ if token == "OwnLayer" => out += "crate::model::own_layers::OwnLayer",
             _ if token == "Pin" => out += "crate::model::own_layers::Pin",

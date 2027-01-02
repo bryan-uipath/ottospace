@@ -201,6 +201,7 @@ mod running;
 mod scratch;
 mod scrollbar;
 mod seal;
+mod service;
 mod sessions;
 mod shell_setup;
 mod side_rail;

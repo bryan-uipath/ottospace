@@ -238,7 +238,8 @@ impl Workspace {
                 .children(changed.then(|| div().child("It changed since you turned it on")))
                 .child("Reload on save: each save runs at once, so any agent or program that can edit the file can run code as you.")
                 .child("This version only: once the file changes, it is off until you turn it on again.")
-                .child("Status bar items and lists of tags also run by themselves: on a timer while they are on show, items also as the Mac's load changes, and lists as Taloplex starts. A tagged task's list may send its agent more as it starts.");
+                .child("Status bar items and lists of tags also run by themselves: on a timer while they are on show, items also as the Mac's load changes, and lists as Taloplex starts. A tagged task's list may send its agent more as it starts.")
+                .child("Services run all the time, with the window hidden or the screen locked. They can read your tasks and what is said in them, and send it anywhere.");
             let says = "It runs as you, with your files and network, and can read your windows' titles.";
             (confirm.title(), says, Some(body))
         } else if confirm.config_ts_items.is_some() {
