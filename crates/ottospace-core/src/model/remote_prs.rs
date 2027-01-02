@@ -2,6 +2,8 @@
 //! last read them (`prs`, the Repos section's read). Only what the model holds: nothing is read
 //! for a device.
 
+use std::cell::LazyCell;
+
 use serde::Serialize;
 
 use super::Model;
@@ -65,6 +67,9 @@ const TITLE: usize = 200;
 impl Model {
     /// Each listed repository's pull requests, in the Repos section's order.
     pub fn remote_prs(&self) -> Vec<RepoPrs> {
+        // Once for all, and only for one with a checkout: a feed's every look builds this.
+        let placed = LazyCell::new(|| self.placed());
+        let task = |path: &str| self.task_in(path, &placed);
         let repo = |repo: &crate::repos::Repo| {
             let Some((_, open, branches)) = self.prs.iter().find(|(of, ..)| *of == repo.path) else {
                 return RepoPrs { name: repo.name.clone(), read: false, prs: Vec::new() };
@@ -79,13 +84,13 @@ impl Model {
                 let mut of = picked.iter().filter(|(number, _)| *number == pr.number).map(|(_, b)| *b);
                 of.clone().find(|b| prs::ours(pr, b)).or_else(|| of.next())
             };
-            let mut rows: Vec<PrRow> = open.iter().map(|pr| self.remote_pr(pr, of_open(pr))).collect();
+            let mut rows: Vec<PrRow> = open.iter().map(|pr| self.remote_pr(pr, of_open(pr), &task)).collect();
             // A branch's read gives states alone: an open one it finds past the open list is left out.
             let shut = |pr: &&Pr| matches!(pr.state.as_deref(), Some("MERGED" | "CLOSED"));
             let mut shut: Vec<PrRow> = (now.iter())
                 .flat_map(|b| b.prs.iter().flatten().filter(|pr| prs::ours(pr, b)).map(move |pr| (pr, *b)))
                 .filter(|(pr, _)| shut(pr) && !open.iter().any(|o| o.number == pr.number))
-                .map(|(pr, b)| self.remote_pr(pr, Some(b)))
+                .map(|(pr, b)| self.remote_pr(pr, Some(b), &task))
                 .collect();
             shut.sort_by_key(|row| std::cmp::Reverse(row.number));
             shut.dedup_by_key(|row| row.number);
@@ -96,7 +101,7 @@ impl Model {
     }
 
     /// `pr` as a device reads it, `branch` the checkout it is of.
-    fn remote_pr(&self, pr: &Pr, branch: Option<&Branch>) -> PrRow {
+    fn remote_pr(&self, pr: &Pr, branch: Option<&Branch>, task: &dyn Fn(&str) -> Option<TaskId>) -> PrRow {
         let path = branch.map(|b| b.path.as_str());
         let worktree = path.and_then(|path| self.repo_names().find(|(_, p)| *p == path)).map(|(n, _)| n.to_string());
         let state = match pr.state.as_deref() {
@@ -125,7 +130,7 @@ impl Model {
             checks,
             worktree,
             folder: path.map(str::to_string),
-            task: path.and_then(|path| self.repo_task(path)),
+            task: path.and_then(task),
             url: pr.link().map(str::to_string),
         }
     }

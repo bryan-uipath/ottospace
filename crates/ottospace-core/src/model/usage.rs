@@ -115,7 +115,7 @@ impl Model {
     /// Until when `routine`, due since `at`, waits for a reading it picks by: never so long that it is missed. One
     /// whose last run is at work waits for none: its time is passed over now, not when that run ends.
     fn usage_wait(&self, routine: &Routine, at: u64) -> Option<u64> {
-        let last = at + crate::routines::GRACE_MS - BEFORE_MISSED_MS;
+        let last = at.saturating_add(crate::routines::GRACE_MS - BEFORE_MISSED_MS);
         let until = |runner| match self.usage.step(runner, self.now) {
             Step::Ready => None,
             Step::Ask => Some(self.now),
