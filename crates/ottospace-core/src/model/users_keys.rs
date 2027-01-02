@@ -36,9 +36,11 @@ pub(crate) struct UsersKeys {
     stay: bool,
     /// The pane in focus before another moved the keyboard, which gets it back.
     from: Option<PaneId>,
-    /// Another opened the list, the menu or the new-task box that has the keyboard: what the user types for a terminal
-    /// may choose in it, or start its task.
+    /// Another opened the list or the menu that has the keyboard: a letter the user types for a terminal may choose
+    /// in it.
     others: bool,
+    /// Another opened the new-task box that is open: ↵ typed for a terminal may start its task.
+    boxed: bool,
     /// What the list selects by the user's own steps alone, since they opened it. None: not the user's, or no list.
     row: Option<Selected>,
     /// What a key gives now, and since when it was in front of them, by the shell's clock (`keys_seen`).
@@ -97,13 +99,16 @@ impl Model {
         let own_list = row.is_some() && row == self.users_keys.row;
         let (listed, terminal) = (self.list.is_some(), self.in_terminal());
         let user = theirs && (goes || !self.users_keys.others && (own_list || !listed));
+        // Out of a box another opened, only a move they name is theirs.
+        let boxed = mode == Mode::Compose && self.users_keys.boxed && !goes && !goes_pane;
+        let composed = self.compose.is_some();
         let outer = std::mem::replace(&mut self.users_keys.step, user);
         let mut effects = self.update_step(sent);
         self.users_keys.step = outer;
         let (put, stay) = (std::mem::take(&mut self.users_keys.put), std::mem::take(&mut self.users_keys.stay));
         let now = self.keyed();
         // ↵ or ⌃G where a client put the keyboard leaves it a client's.
-        let users = stay || user && (users_was || goes || now != was);
+        let users = stay || user && !boxed && (users_was || goes || now != was);
         if put || stay || now != was {
             self.users_keys.from = focused.filter(|_| now.is_some() && !users);
             self.users_keys.at = now.filter(|_| users);
@@ -118,14 +123,7 @@ impl Model {
         let menu = |mode| {
             matches!(
                 mode,
-                Mode::List
-                    | Mode::Pick
-                    | Mode::Palette
-                    | Mode::Clone
-                    | Mode::Compose
-                    | Mode::Sneak
-                    | Mode::Inline
-                    | Mode::Confirm
+                Mode::List | Mode::Pick | Mode::Palette | Mode::Clone | Mode::Sneak | Mode::Inline | Mode::Confirm
             )
         };
         let now = self.mode();
@@ -135,8 +133,9 @@ impl Model {
         self.keys_taken_back(&mut effects);
         // A terminal put in the pane they were in is one they did not go to.
         if self.focused != focused || user && goes_pane || !terminal && self.in_terminal() {
-            self.users_keys.pane = self.focused.filter(|_| user);
+            self.users_keys.pane = self.focused.filter(|_| user && !boxed);
         }
+        self.users_keys.boxed = self.compose.is_some() && if composed { self.users_keys.boxed } else { !user };
         let gives = self.gives();
         self.users_keys.shown.take_if(|(of, _)| gives != Some(*of));
         effects
@@ -367,20 +366,51 @@ mod tests {
     #[test]
     fn a_task_started_from_a_clients_box_makes_no_keyboard_the_users() {
         for by in [Origin::Socket, Origin::User] {
-            let (mut m, _) = beside();
-            assert!(there(&m));
-            m.update(Action::OpenCompose { text: "fix the zoom".into() }.sent_by(by));
-            assert_eq!(m.mode(), Mode::Compose, "{by:?}");
-            m.update(Action::ComposeSubmit { open: true });
-            let talk = m.talk.as_ref().unwrap();
-            assert!(talk.open && talk.keys, "its conversation has the keyboard: {talk:?}");
-            let of = talk.task.clone();
-            m.update(Action::AgentStarted { task: of.clone(), session: None, at: 1 }.sent_by(Origin::System));
-            ask(&mut m, &of);
-            assert_eq!(answers(&m), by == Origin::User, "{by:?}");
-            m.update(Action::TalkKeys { on: true });
-            assert!(answers(&m), "the user's ⌘L, {by:?}");
+            for covered in [false, true] {
+                let (mut m, _) = beside();
+                assert!(there(&m));
+                m.update(Action::OpenCompose { text: "fix the zoom".into() }.sent_by(by));
+                if covered {
+                    let (word, size, panes) =
+                        ("7c1e9d2f4a6b".into(), [1000., 500.], vec![(1, [300., 40., 350., 400.])]);
+                    let (controls, motion) = (vec![], vec![]);
+                    m.update(Action::BugStart {
+                        word,
+                        size,
+                        controls,
+                        panes,
+                        picture: false,
+                        beside: None,
+                        motion,
+                        at: 0,
+                    });
+                    assert_eq!(m.mode(), Mode::Annotate);
+                    m.update(Action::BugCancel);
+                }
+                assert_eq!(m.mode(), Mode::Compose, "{by:?}");
+                m.update(Action::ComposeSubmit { open: true });
+                let talk = m.talk.as_ref().unwrap();
+                assert!(talk.open && talk.keys, "its conversation has the keyboard: {talk:?}");
+                let of = talk.task.clone();
+                m.update(Action::AgentStarted { task: of.clone(), session: None, at: 1 }.sent_by(Origin::System));
+                ask(&mut m, &of);
+                assert_eq!(answers(&m), by == Origin::User, "{by:?}, covered: {covered}");
+                m.update(Action::TalkKeys { on: true });
+                assert!(answers(&m), "the user's ⌘L, {by:?}");
+            }
         }
+    }
+
+    /// Closed, a client's box leaves the user's list theirs.
+    #[test]
+    fn a_clients_box_over_the_users_list_leaves_it_theirs() {
+        let (mut m, _) = listed(Section::Tasks);
+        m.update(Action::FocusList);
+        assert!(m.list_is_users());
+        m.update(Action::OpenCompose { text: "theirs".into() }.sent_by(Origin::Socket));
+        assert_eq!(m.mode(), Mode::Compose);
+        m.update(Action::CloseCompose);
+        assert_eq!((m.mode(), m.list_is_users()), (Mode::List, true));
     }
 
     /// A client opens the list onto the conversation: the Space of the user's `git add` opens it, and `a` answers nothing.
