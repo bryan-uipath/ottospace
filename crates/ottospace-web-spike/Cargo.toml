@@ -1,0 +1,17 @@
+[package]
+name = "ottospace-web-spike"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+# A trial of web panes on Windows (`crates/ottospace/src/web.rs` is macOS alone): CEF as the app pins it, its page
+# off-screen in a GPUI window. Not part of the app.
+[target.'cfg(windows)'.dependencies]
+cef = { version = "=158.1.1", default-features = false }
+gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
+image = { version = "0.25", default-features = false, features = ["png"] }

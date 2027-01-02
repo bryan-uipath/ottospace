@@ -4814,6 +4814,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ottospace-web-spike"
+version = "0.1.0"
+dependencies = [
+ "cef",
+ "gpui",
+ "image",
+]
+
+[[package]]
 name = "ottospace-worker"
 version = "0.1.0"
 dependencies = [
