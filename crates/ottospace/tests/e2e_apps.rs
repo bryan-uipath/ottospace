@@ -1816,7 +1816,8 @@ fn hid(x: f64, y: f64, lines: Option<i32>) {
 
 /// The user's wheel at `x, y` over a parked app pane, once what an entry needs holds: ottospace's
 /// window has the keyboard (the front app's may not yet) and the left button is up (else a drag).
-fn user_wheel(otto: &Proc, x: f64, y: f64) {
+/// Not sent once more wheels than `reached` have come to Taloplex: one sent before was only late.
+fn user_wheel(otto: &Proc, x: f64, y: f64, reached: &Value) {
     let state = || otto.call(json!({"cmd": "state"}));
     let held = || {
         format!(
@@ -1836,7 +1837,9 @@ fn user_wheel(otto: &Proc, x: f64, y: f64) {
     assert!(!ottospace_mac::input::left_button_down(), "the system reads the left button as down");
     hid(x, y, None);
     std::thread::sleep(Duration::from_millis(300));
-    hid(x, y, Some(-3));
+    if state()["counts"]["wheels"] == *reached {
+        hid(x, y, Some(-3));
+    }
 }
 
 /// What a test saw and does not assert yet: on stderr, and in the CI job's summary, which a
@@ -1897,7 +1900,7 @@ fn the_users_wheel_enters_a_parked_app_pane_and_its_first_scroll_reaches_the_app
 
     // The user's wheel enters the pane, as a click does: APP mode, the window over its pane.
     let reached = counts()["wheels"].clone();
-    user_wheel(&otto, x, y);
+    user_wheel(&otto, x, y, &reached);
     let wheels = || {
         let trace = otto.call(json!({"cmd": "trace"}))["trace"].as_str().unwrap_or_default().to_string();
         let lines: Vec<&str> = trace.lines().filter(|l| l.contains("wheel")).collect();
@@ -1916,7 +1919,7 @@ fn the_users_wheel_enters_a_parked_app_pane_and_its_first_scroll_reaches_the_app
         }
         if late && now["counts"]["wheels"] == reached {
             report(&format!("wheel: the scroll never reached Taloplex, sending it again; {seen}"));
-            user_wheel(&otto, x, y);
+            user_wheel(&otto, x, y, &reached);
             sent.set(Instant::now());
         }
         None
