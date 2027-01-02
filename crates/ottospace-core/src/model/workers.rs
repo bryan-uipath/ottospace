@@ -2682,6 +2682,70 @@ pub(super) mod tests {
         }
     }
 
+    /// A pairing whose worker allowed it at 1 s, and the user in the list of `section`.
+    fn allowed_from(section: Section) -> Model {
+        let mut m = Model::default();
+        let repo = |n| crate::repos::Repo {
+            name: format!("r{n}"),
+            path: format!("/code/r{n}"),
+            branch: None,
+            worktrees: vec![],
+        };
+        m.update(Action::SetRepos { repos: (0..3).map(repo).collect() }.sent_by(Origin::System));
+        m.set_sidebar(Some(section));
+        m.update(Action::MachinesPair);
+        if m.list.is_none() {
+            m.update(Action::FocusList);
+        }
+        for step in [PairStep::Waiting { closes: 120_000 }, PairStep::Compare { peer: peer() }] {
+            m.update(Action::MachinesPairing { pair: step }.sent_by(Origin::System));
+        }
+        m.update(Action::Tick { now: 1_000 }.sent_by(Origin::System));
+        m.update(Action::MachinesPairing { pair: PairStep::Allowed }.sent_by(Origin::System));
+        assert_eq!((m.sidebar(), m.mode()), (Some(section), Mode::List));
+        assert!(matches!(m.pairing, Some(Pairing::Compare { allowed: true, .. })));
+        m
+    }
+
+    /// A client puts Machines, which has no rows, in place of the list the user is in, whether that one has rows or
+    /// none: ⌘↵ there pairs nothing, whatever they press first.
+    #[test]
+    fn a_machines_list_a_client_put_under_the_user_pairs_nothing() {
+        let mut pairs = Vec::new();
+        for (from, rows) in [(Section::Repos, true), (Section::Tasks, false)] {
+            for moves in [false, true] {
+                let mut m = allowed_from(from);
+                assert_eq!(!m.list_rows().is_empty(), rows);
+                m.update(Action::ToggleSection { section: Section::Machines }.sent_by(Origin::Socket));
+                assert_eq!((m.sidebar(), m.mode()), (Some(Section::Machines), Mode::List));
+                if moves {
+                    m.update(Action::ListMove { delta: 1 });
+                }
+                pairs.extend(m.pair_key(u64::MAX).then_some((from, moves)));
+            }
+        }
+        assert_eq!(pairs, []);
+    }
+
+    /// The moment before ⌘↵ pairs is one the digits were on show: another list had it until now.
+    #[test]
+    fn the_moment_before_pair_starts_as_machines_comes_on_show() {
+        let mut m = allowed_from(Section::Repos);
+        let moment = crate::copy_ask::GUARD_MS;
+        for at in [9_000, 20_000] {
+            m.update(Action::Tick { now: at }.sent_by(Origin::System));
+            m.update(Action::ToggleSection { section: Section::Machines });
+            assert_eq!((m.sidebar(), m.mode()), (Some(Section::Machines), Mode::List));
+            assert_eq!((m.pair_key(at + moment - 1), m.pair_key(at + moment)), (false, true));
+            // The key reference over it hides them too.
+            m.update(Action::ToggleKeys);
+            m.update(Action::Tick { now: at + 5_000 }.sent_by(Origin::System));
+            m.update(Action::ToggleKeys);
+            assert!(!m.pair_key(at + 5_000 + moment - 1) && m.pair_key(at + 5_000 + moment));
+            m.update(Action::ToggleSection { section: Section::Repos });
+        }
+    }
+
     /// Code, waiting, the digits, the worker's Allow, the user's Pair, both pins: in that order
     /// only, each control the user's, each step the shell's.
     #[test]

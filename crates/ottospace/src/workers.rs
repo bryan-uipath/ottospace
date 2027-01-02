@@ -1024,8 +1024,6 @@ impl Workspace {
                     );
                 }
                 Some(Notice::Allowed) => {
-                    // The time, for when ⌘↵ may pair (`pair_key`).
-                    self.dispatch(Action::Tick { now: now_ms() }, Origin::System, window, cx);
                     self.dispatch(Action::MachinesPairing { pair: PairStep::Allowed }, Origin::System, window, cx);
                 }
                 Some(Notice::Commit(pin)) => {
