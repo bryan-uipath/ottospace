@@ -545,6 +545,11 @@ impl Model {
         if !self.features.on(crate::features::Feature::Workers) {
             return Err(workers::NO_WORKERS);
         }
+        Ok(self.machines(now, here))
+    }
+
+    /// This Mac first, then each paired worker, the flag on or off.
+    pub(super) fn machines(&self, now: u64, here: &crate::status_bar::Usage) -> Vec<Listed> {
         let listed = |t: &crate::tasks::Task| ListedTask { id: t.id, title: t.title.clone() };
         let disk = |d: Option<(u64, u64)>| {
             d.filter(|(_, total)| *total > 0).map(|(free, total)| Disk { free: free.min(total), total })
@@ -598,7 +603,7 @@ impl Model {
                 lease_left: w.lease_left(now),
             }
         };
-        Ok(std::iter::once(mac).chain(self.workers.iter().enumerate().map(worker)).collect())
+        std::iter::once(mac).chain(self.workers.iter().enumerate().map(worker)).collect()
     }
 
     /// `machines` for an agent on worker `there` (plan §14): the workers alone.

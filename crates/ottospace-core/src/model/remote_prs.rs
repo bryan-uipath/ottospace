@@ -33,6 +33,9 @@ pub struct PrRow {
     pub checks: Option<CheckState>,
     /// The checkout its branch is, as `GET tasks` names it in `repos`.
     pub worktree: Option<String>,
+    /// That checkout's folder: `config.ts`'s alone, a device gets no path.
+    #[serde(skip)]
+    pub folder: Option<String>,
     /// The task working in that checkout, as its Repos row's badge picks it.
     pub task: Option<TaskId>,
     /// Only a plain `https://github.com/<owner>/<repo>/pull/<n>` (`prs::openable`).
@@ -121,6 +124,7 @@ impl Model {
             base: shown(&pr.base_ref_name),
             checks,
             worktree,
+            folder: path.map(str::to_string),
             task: path.and_then(|path| self.repo_task(path)),
             url: pr.link().map(str::to_string),
         }
