@@ -24,7 +24,6 @@ use ottospace_core::model::own_layers::Pin;
 use ottospace_core::model::own_sections::Row;
 use ottospace_core::model::own_status::{self, Allowed, Item, Looks, OwnStatus};
 use ottospace_core::model::own_tags::{Kept, Mark, Tag, tags_title};
-use ottospace_core::model::remote::TaskRow;
 use ottospace_core::model::tag_context::{Context as TagContext, context_title};
 use ottospace_core::model::what_runs;
 use ottospace_core::projects::{Listed as Named, READ_EVERY_MS};
@@ -479,7 +478,7 @@ impl Answers {
                     let now = named.map(|(name, folder)| serde_json::json!({ "name": name, "folder": folder }));
                     Ok(serde_json::json!(now).to_string())
                 }
-                ask @ Ask::Tasks => (self.model)(ask),
+                ask @ (Ask::Tasks | Ask::Repos | Ask::Agents | Ask::Cards) => (self.model)(ask),
                 // On the main loop, which knows what is not saved, and saves.
                 ask @ Ask::Write { .. } if acts => (self.model)(ask),
                 Ask::Write { .. } => Err(Refused::Unavailable),
@@ -508,16 +507,14 @@ impl Answers {
     }
 }
 
-/// The tasks as JSON, no live pass nor `token` in them: hidden in each text, as in the JSON `\\b` may be half an escape.
-fn listed(mut rows: Vec<TaskRow>, token: &str) -> String {
-    for row in &mut rows {
-        let TaskRow { title, project, repo, agent, doing, .. } = row;
-        for text in [Some(title), project.as_mut(), repo.as_mut(), agent.as_mut(), doing.as_mut()].into_iter().flatten()
-        {
-            *text = crate::remote::hidden(text, token);
-        }
+/// No live pass nor `token` in any text of `said`: hidden in each, as in its JSON `\\b` may be half an escape.
+fn hide(said: &mut serde_json::Value, token: &str) {
+    match said {
+        serde_json::Value::String(text) => *text = crate::remote::hidden(text, token),
+        serde_json::Value::Array(all) => all.iter_mut().for_each(|one| hide(one, token)),
+        serde_json::Value::Object(all) => all.values_mut().for_each(|one| hide(one, token)),
+        _ => {}
     }
-    serde_json::json!(rows).to_string()
 }
 
 /// `files.write`: `text` in `file` if its text still is `was` (none: it is not there), its folders made. Never past a link
@@ -927,12 +924,14 @@ impl Workspace {
         for (ask, answer, until) in self.config_ts.asked.1.try_iter() {
             let said = match ask {
                 _ if Instant::now() > until => Err(Refused::Unavailable),
-                Ask::Tasks => Ok(listed(self.model.remote_tasks(), &self.remote.secret(config::get().home.as_deref()))),
                 Ask::Write { file, within, text, was } => {
                     let unsaved = |path: &str| self.model.note_unsaved(path).is_some();
                     write(&file, &within, &text, was.as_deref(), unsaved).map(|()| "null".into())
                 }
-                _ => Err(Refused::Unavailable),
+                ask => self.model.own_list(&ask).ok_or(Refused::Unavailable).map(|mut said| {
+                    hide(&mut said, &self.remote.secret(config::get().home.as_deref()));
+                    said.to_string()
+                }),
             };
             // A run that gave up has gone.
             let _ = answer.send(said);
@@ -1574,18 +1573,16 @@ command(\"Codes\", async () => {{
         assert!(run(&bun, top, None, None).is_err_and(|why| why.contains("tasks.list: only in a command")));
     }
 
-    /// A title whose JSON has the token across an escape (a backspace is `\\b`) is still read.
+    /// In a text at any depth, the token alone: not half an escape of its JSON (a backspace is `\\b`).
     #[test]
-    fn listed_tasks_hide_the_token_and_stay_json() {
-        let mut model = ottospace_core::model::Model::default();
+    fn a_list_hides_the_token_and_stays_json() {
         let token = format!("b{}", "a".repeat(63));
-        for title in [format!("open /v1/{token}/"), format!("\u{8}{}", "a".repeat(63))] {
-            let (state, tab, assign) = (ottospace_core::tasks::State::Captured, None, Default::default());
-            model.update(Action::TaskAdd { title, priority: 3, state, tab, assign }.sent_by(Origin::User));
-        }
-        let said: serde_json::Value = serde_json::from_str(&listed(model.remote_tasks(), &token)).unwrap();
-        assert_eq!(said[0]["title"], format!("open /v1/{}/", crate::pass::HIDDEN));
-        assert_eq!(said[1]["title"], format!("\u{8}{}", "a".repeat(63)));
+        let across = format!("\u{8}{}", "a".repeat(63));
+        let mut said =
+            serde_json::json!([{ "title": across, "card": 7, "questions": [{ "question": format!("/v1/{token}/") }] }]);
+        hide(&mut said, &token);
+        let hidden = format!("/v1/{}/", crate::pass::HIDDEN);
+        assert_eq!(said, serde_json::json!([{ "title": across, "card": 7, "questions": [{ "question": hidden }] }]));
     }
 
     /// A section's rows as its file gives them, or what is wrong with them. With the bun of this machine.
