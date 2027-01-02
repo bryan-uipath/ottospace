@@ -26272,6 +26272,45 @@ fn the_side_rail_comes_out_at_the_far_edge_and_swaps_displays_with_ottospace() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// `rail_one_display`: with one display the rail is there, at the right edge, with no pin; its first button
+/// brings ottospace forward, its Code button turns the panes over.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_one_display_the_side_rail_is_there_if_the_settings_say_so() {
+    let home = user_folder("side-rail-one", r#"{"repos": [], "rail_one_display": true}"#);
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "side_rail"),
+        ("OTTOSPACE_REDUCE_MOTION", "1"),
+    ];
+    let otto = Otto::launch_with("side-rail-one", &env);
+    let state = || otto.call(json!({"cmd": "state"}));
+    let press = |id: &str| {
+        let [x, y, w, h] = otto.wait_for(id, |o| o.controls().into_iter().find(|(c, _)| c == id)).1;
+        click_with(&otto, [x + w / 2., y + h / 2.], &[], true)
+    };
+    let built_in = json!({"uid": "built-in", "frame": [0, 0, 1600, 1000], "scale": 2});
+    otto.call(json!({"cmd": "displays_set", "displays": [built_in.clone()], "main": "built-in"}));
+    otto.wait_for("the rail", |_| (state()["side_rail"]["alone"] == true).then_some(()));
+    for now in [1000, 1200] {
+        otto.call(json!({"cmd": "side_rail", "at": [1599.0, 500.0], "now": now}));
+    }
+    let rail = &state()["side_rail"];
+    assert_eq!((&rail["side"], &rail["out"]), (&json!("right"), &json!(true)));
+    press("side-rail:home");
+    otto.wait_for("ottospace forward", |_| (state()["counts"]["main_fronts"] == 1).then_some(()));
+    assert!(!otto.controls().iter().any(|(id, _)| id == "side-rail:pin"), "a pin on a rail alone");
+    press("side-rail:code");
+    otto.wait_for("the code in the panes' place", |_| (state()["code_button"]["here"] == true).then_some(()));
+    assert_eq!(state()["side_rail"]["code"], false);
+    // A second display: the rail goes there, its pin with it.
+    let right = json!({"uid": "right", "frame": [1600, 0, 1920, 1080], "scale": 1});
+    let two = otto.call(json!({"cmd": "displays_set", "displays": [built_in, right], "main": "built-in"}));
+    assert_eq!((&two["side_rail"]["display"], &two["side_rail"]["alone"]), (&json!(1), &json!(false)));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// The function the caret of the rail's diff is in: who calls it and what it uses, as arcs over the city, listed at
 /// a click, each way alone too; the caret out of it, none.
 #[test]

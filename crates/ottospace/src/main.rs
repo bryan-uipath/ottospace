@@ -664,6 +664,12 @@ struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<std::borrow::Cow<'static, [u8]>>> {
+        if path == side_rail::HOME_ICON {
+            // Drawn at a button's size: at its own, 1024 points, it would be scaled down roughly.
+            let (whole, small) = (r#"width="1024" height="1024""#, r#"width="30" height="30""#);
+            let icon = include_str!("../assets/icon.svg").replacen(whole, small, 1);
+            return Ok(Some(icon.into_bytes().into()));
+        }
         let bytes: Option<&'static [u8]> = match path {
             "icons/save-layout.svg" => Some(include_bytes!("../assets/icons/save-layout.svg")),
             "icons/tool-file.svg" => Some(include_bytes!("../assets/icons/tool-file.svg")),
@@ -5209,7 +5215,12 @@ impl Workspace {
                 Request::SideRail { at, now, drop } => {
                     use ottospace_core::model::side_rail::Act;
                     if let Some([x, y]) = at {
-                        self.dispatch(Action::SideRail(Act::Pointer { x, y, now }), Origin::System, window, cx);
+                        self.dispatch(
+                            Action::SideRail(Act::Pointer { x, y, now, held: false }),
+                            Origin::System,
+                            window,
+                            cx,
+                        );
                     }
                     if let Some(at) = drop {
                         self.side_rail_dropped(at, window, cx);
@@ -7127,6 +7138,7 @@ impl Workspace {
                 "curtain_steps": self.curtain.steps.get(),
                 // Test runs only: the times a drop would have moved ottospace's window.
                 "main_moves": self.side_rail.main_moves,
+                "main_fronts": self.side_rail.main_fronts,
                 "surges": self.side_rail.surges,
                 // Runs of the tick (`cadence`): each frame just after a change, else few at rest.
                 "ticks": self.ticks,

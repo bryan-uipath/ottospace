@@ -221,6 +221,18 @@ screen already live; the commoner, the smaller. Each comes with the PR that brin
 
 The map is the progress: how much is read is how much of it is lit, so there is no score or streak.
 
+## With one display
+
+Bryan, 2027-01-01: "an option for the right rail to show in a single screen too, as a setting". `rail_one_display`, off by
+default. There it is a way between Taloplex and other apps, not more room to look at.
+
+- Always at the right edge: Taloplex's own rail is at the left. A second display plugged in, the rail goes there.
+- Its first button brings Taloplex forward, on a second display too: an app it opens covers Taloplex.
+- Code turns the panes over, as the top row's button, and brings Taloplex forward. No backdrop: Taloplex would cover it.
+- No pin yet: it would cover the right of a filled Taloplex, which makes no room for it. No drag: nowhere to go.
+- A mouse button held at the edge does not call it: a scrollbar is there. Whether 150 ms is too short there: to try.
+- It does not hide while the display is shared (slice 4), and here that is the only one.
+
 ## Decided
 
 1. Pinned icons, then the grid. Four at most until 2026-12-27 (Bryan: "maybe no limit for pinned apps? but have an overflow

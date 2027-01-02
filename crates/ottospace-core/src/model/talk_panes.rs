@@ -166,12 +166,12 @@ impl Model {
     }
 
     /// `city_beside_task`: a city pane right of new task conversation pane `id`, unless its tab
-    /// shows one, there is a side rail (its code view is the city's place, open or not), a live window is
+    /// shows one, there is a side rail on a second display (its code view is the city's place, open or not), a live window is
     /// on show, or there is no checkout to draw. The caller sets the focus after.
     fn city_beside(&mut self, id: PaneId, effects: &mut Vec<Effect>) {
         // Not while a live window is on show: the conversation waits behind it, and the city would split it.
         let shown =
-            self.city_beside_task && self.live.is_none() && !self.city_pane_shown() && self.side_rail().is_none();
+            self.city_beside_task && self.live.is_none() && !self.city_pane_shown() && self.side_rail_apart().is_none();
         if !shown || self.empty_folder(super::city::At::Pane(id)).is_none() {
             return;
         }
