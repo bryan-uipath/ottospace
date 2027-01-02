@@ -181,7 +181,7 @@ Key Counts forgets it.
 | Show the agent a bug on screen | In the box (⌘N or ⌘⇧N): ⌘⇧M (or +, a snapshot), circle or comment on the pane, ↵: it is a pill in the box, and in the task's brief |
 | Change the default agent | ⌘N, Tab to the agent picker, ↓ to one, ⌥↵ |
 | Set an agent's effort | `@claude-opus-5-6@high` in the line, or the effort picker beside the agent's; in a conversation, the chip beside the model's. The worker's: `default_effort` |
-| Set an agent's permission mode | Claude Code's `manual`, `accept edits`, `plan` or `auto`: the mode picker in the new-task box, or the mode chip in a conversation (at once, also mid-turn) |
+| Set an agent's permission mode | `manual`, `accept edits`, `plan` or `auto`: the mode picker in the new-task box, or the mode chip in a conversation (Claude Code at once, Codex from its next turn) |
 | Start a task in a new worktree | ⌘N in a repository's workspace, type a line, ↵ (`New branch` is the default; ⌥⌘N for the checkout you are in, which joins your workspace, its tabs kept): the task opens in a new workspace, git makes a branch with a two-word name (`brisk-otter`) and its agent starts there. A name a branch has already: the next pair |
 | Start a task on a branch that is there | ⌘N, click where (the repository's name), `Existing branch`, the branch: in its checkout, or a worktree made for it; its top row changes the repository |
 | Add a task for later | ⌘N, type a line, ⌘⇧↵. It keeps the worktree choice for when you start it |

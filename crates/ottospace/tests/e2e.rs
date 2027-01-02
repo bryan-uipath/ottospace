@@ -1644,6 +1644,7 @@ fn a_terminal_programs_copy_waits_in_its_header_and_only_the_users_click_or_key_
     let _ = otto.raw(r#"{"cmd":"key","keys":"cmd-alt-c"}"#);
     assert!(state(&otto)["state"]["copy_asks"]["1"].is_object(), "a client's key");
     otto.user_click(at(otto.bounds(&[1])[0], 0.5, 0.8));
+    std::thread::sleep(std::time::Duration::from_millis(600));
     otto.user_key("cmd-alt-c");
     otto.wait_for("the key's copy", |o| (state(o)["copied"] == "key-clip").then_some(()));
     // A program asking to read the clipboard gets no answer, and no pill.
@@ -17585,6 +17586,71 @@ fn a_codex_question_is_a_card_the_user_answers_into_its_turn() {
         let chat = chat(o);
         (chat["transcript"]["cards"] == json!([]) && chat["transcript"]["turn"].is_null()).then_some(())
     });
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The mode chip on a Codex conversation (`OTTOSPACE_E2E`'s stand-in, a turn that waits on a question): picked
+/// mid-turn it is said to wait, then its next turn is started in it, in Codex's own plan mode.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_codex_agents_mode_switches_from_the_foot_for_its_next_turn() {
+    const THREAD: &str = "019a2b3c-4d5e-7f60-8a9b-0c1d2e3f4a5b";
+    let turn = |n: u32, status: &str| json!({"threadId": THREAD, "turn": {"id": format!("turn-{n}"), "status": status, "items": []}});
+    let lines = |all: &[Value]| all.iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
+    let asks = json!({"threadId": THREAD, "turnId": "turn-1", "item": {"type": "agentMessage", "id": "ask", "text": "Which colour?",
+        "delivery": "async", "questions": [{"title": "Which colour?", "options": ["Blue", "Green"]}]}});
+    let turn1 = [
+        json!({"id": 2, "result": {"turn": {"id": "turn-1", "status": "inProgress", "items": []}}}),
+        json!({"method": "turn/started", "params": turn(1, "inProgress")}),
+        json!({"method": "item/completed", "params": asks}),
+    ];
+    let steer = [json!({"id": 3, "result": {}}), json!({"method": "turn/completed", "params": turn(1, "completed")})];
+    let plan = json!({"threadId": THREAD, "turnId": "turn-2", "item": {"type": "plan", "id": "plan", "text": "# Made-up plan"}});
+    let turn2 = [
+        json!({"id": 4, "result": {"turn": {"id": "turn-2", "status": "inProgress", "items": []}}}),
+        json!({"method": "turn/started", "params": turn(2, "inProgress")}),
+        json!({"method": "item/completed", "params": plan}),
+        json!({"method": "turn/completed", "params": turn(2, "completed")}),
+    ];
+    let fixtures = [("turn1.jsonl", lines(&turn1)), ("steer.jsonl", lines(&steer)), ("turn2.jsonl", lines(&turn2))];
+    let (root, record, env) = native_setup("codex-mode", &fixtures, &[]);
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests");
+    std::fs::copy(tests.join("fakes/codex"), root.join("bin/codex")).unwrap();
+    std::fs::copy(tests.join("fixtures/codex/thread.jsonl"), root.join("fixtures/thread.jsonl")).unwrap();
+    let otto = launch_env("codex-mode", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "pick a colour @codex-gpt-6-astra >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"]["transcript"].clone();
+    let turns = || {
+        let stdin = std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+        let turns = stdin.lines().filter(|line| line.contains(r#""method":"turn/start""#));
+        turns.map(|line| serde_json::from_str::<Value>(line).unwrap()["params"].clone()).collect::<Vec<_>>()
+    };
+    otto.start_task(1);
+    otto.wait_for("the question", |o| chat(o)["cards"][0]["ask"].is_object().then_some(()));
+    assert_eq!(chat(&otto)["mode"], "acceptEdits", "the user's own settings, as the thread opened");
+    assert!(turns()[0]["collaborationMode"].is_null(), "none picked, none sent");
+
+    let menu = otto.user_menu(at(otto.control("talk:talk-mode"), 0.5, 0.5));
+    let labels: Vec<&str> = menu["items"].as_array().unwrap().iter().filter_map(|i| i["label"].as_str()).collect();
+    assert_eq!(labels, ["manual", "✓ accept edits", "plan", "auto"], "{menu}");
+    otto.user_click(at(otto.control("row-menu:2"), 0.5, 0.5));
+    otto.wait_for("the mode asked for", |_| {
+        std::fs::read_to_string(record.join("stdin")).unwrap_or_default().contains("config/read").then_some(())
+    });
+    assert_eq!(chat(&otto)["mode"], "acceptEdits", "its turn ends as it began");
+
+    otto.card_drawn();
+    otto.user_key("enter");
+    otto.wait_for("the mode once its turn is over", |o| (chat(o)["mode"] == "plan").then_some(()));
+    otto.user_click(at(otto.wait_for("the composer", |o| o.control_opt("talk:field")), 0.5, 0.5));
+    otto.user_key("g o enter");
+    let next = otto.wait_for("its next turn", |_| turns().get(1).cloned());
+    assert_eq!(next["collaborationMode"]["mode"], "plan", "{next}");
+    assert_eq!(next["sandboxPolicy"], json!({"type": "readOnly"}));
+    otto.wait_for("the plan's turn over", |o| chat(o)["turn"].is_null().then_some(()));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -45159,7 +45225,27 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     // ⌘↵ pairs, the user's alone, once it has been on show a moment: not ↵ (it sent the code), nor a label.
     assert!(!sneak(&otto).1.contains_key("machines:pair"));
     // The list is the user's again: this test's look at the controls was a client's sneak mode over it.
-    otto.user_key("escape cmd-ctrl-e cmd-ctrl-e");
+    otto.user_key("escape cmd-ctrl-e");
+    // A name typed beside the digits, which a client's list brings up: Esc ends it, and is no "Doesn't match".
+    plus(&otto);
+    otto.user_key("escape");
+    let p = at(otto.control("space:0"), 0.4, 0.5);
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
+    }
+    otto.user_click(at(rect(&otto.drawn()["row_menu"]["items"][0]["rect"]), 0.5, 0.5));
+    otto.call(json!({"cmd": "key", "keys": "cmd-ctrl-e"}));
+    assert_eq!(otto.drawn()["mode"], "inline");
+    assert!(otto.control_opt("machines:pair").is_some(), "the digits are up");
+    otto.user_key("cmd-enter escape");
+    assert_eq!((&otto.drawn()["mode"], &otto.drawn()["machines"]["pairing"]), (&json!("list"), &json!("allowed")));
+    otto.user_key("cmd-ctrl-e cmd-ctrl-e");
+    // The palette over the digits takes its own Esc: no "Doesn't match".
+    otto.user_key("cmd-shift-p");
+    assert!(!otto.drawn()["state"]["palette"].is_null());
+    otto.user_key("escape");
+    assert!(otto.drawn()["state"]["palette"].is_null());
+    assert_eq!(otto.drawn()["machines"]["pairing"], "allowed");
     std::thread::sleep(Duration::from_millis(600));
     otto.user_key("enter");
     let _ = otto.raw(r#"{"cmd":"key","keys":"cmd-enter"}"#);

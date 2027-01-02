@@ -8724,7 +8724,7 @@ impl Run {
         // A line of the user's put aside stays there until a box takes it back, or a later line
         // of the user's is put aside: never for an empty line or a client's. That later line may be
         // back in a box already: the empty place arrived at took it (seed 26).
-        // A repository's or a group's + picks in the box: a tag of the line it picks over goes, and a `%machine` that
+        // A repository's, a project's or a group's + picks in the box: a tag of the line it picks over goes, and a `%machine` that
         // does not share the repository; the rest stays.
         let words = |field: &Field| -> Vec<String> {
             field
@@ -8735,7 +8735,10 @@ impl Run {
                 .collect()
         };
         let plus = origin == Origin::User
-            && matches!(action, Action::RepoNewTask { axis: None, .. } | Action::GroupNewTask { .. });
+            && matches!(
+                action,
+                Action::RepoNewTask { axis: None, .. } | Action::ProjectNewTask { .. } | Action::GroupNewTask { .. }
+            );
         let repicked = |line: &Field| plus && m.compose.as_ref().is_some_and(|now| words(now) == words(line));
         if let Some(line) = kept_before {
             let aside = m.compose_kept.as_ref().is_some_and(|kept| kept.line == line || !kept.theirs);
@@ -8751,9 +8754,6 @@ impl Run {
         if let Some((sidebar, field)) = beside {
             let asked = match &action {
                 Action::ToggleSection { section: Section::Calendar } if !m.calendar.on => Some(sidebar),
-                Action::ToggleSection { section: Section::Machines } if !m.features.on(Feature::Workers) => {
-                    Some(sidebar)
-                }
                 Action::ToggleSection { section: Section::Own(id) } if m.own_section(*id).is_none() => Some(sidebar),
                 Action::ToggleSection { section: Section::Machines } if !m.features.on(Feature::Workers) => {
                     Some(sidebar)

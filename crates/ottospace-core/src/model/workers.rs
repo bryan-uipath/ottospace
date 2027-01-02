@@ -1232,17 +1232,40 @@ impl Model {
         if view != TasksView::Project || !self.task_box(effects) {
             return;
         }
-        // What the last group's + brought goes, with what was read there; the user's own choice stays.
+        self.over_last_group(|m| m.group_project(group, effects));
+    }
+
+    /// `pick`, a group's or a project's + in the open box: what the last one's brought goes, with what was read
+    /// there; the user's own choice stays.
+    /// `pick` false: nothing it could pick, all stays.
+    fn over_last_group(&mut self, pick: impl FnOnce(&mut Self) -> bool) {
         let users = self.place_chosen();
         let read_for = |m: &Model| (m.compose_repo(), m.compose_line().cloned());
         let (read, paths, line) = (read_for(self), self.known.paths.clone(), self.known_line.clone());
-        let picked = &mut self.compose_picked;
-        if picked.grouped {
+        let (was, worktree) = (self.compose_picked.clone(), self.compose_worktree);
+        // A folder taken in it is the user's choice: it keeps its repository, while it is there.
+        let holds = |m: &Model| {
+            let repo = m.compose_picked.repo.as_deref().and_then(|repo| m.repo_named(repo));
+            let of = |repo: String, taken: &super::Taken| {
+                taken.repo.as_ref() == Some(&repo) || crate::paths::inside(&repo, &taken.place)
+            };
+            repo.zip(m.compose_taken()).is_some_and(|(repo, taken)| of(repo, taken))
+        };
+        let held = was.grouped && holds(self);
+        if was.grouped && !held {
+            // "This checkout" was of it too, unless the line names another; "this workspace" never is.
+            self.compose_worktree |= users.0.is_none() && self.where_tab().is_some();
+            let picked = &mut self.compose_picked;
             (picked.repo, picked.branch, picked.no_repo, picked.grouped) = (None, None, false, false);
             (self.known.paths, self.known_line) = (Vec::new(), None);
         }
-        self.group_project(group, effects);
-        self.compose_picked.grouped = self.place_chosen() != users;
+        if !pick(self) {
+            (self.compose_picked, self.compose_worktree) = (was, worktree);
+            (self.known.paths, self.known_line) = (paths, line);
+            return;
+        }
+        let still = held && holds(self);
+        self.compose_picked.grouped = still || self.place_chosen() != users;
         // The same line in the same checkout: the shell does not read it again.
         if read_for(self) == read {
             (self.known.paths, self.known_line) = (paths, line);
@@ -1260,7 +1283,7 @@ impl Model {
     }
 
     /// The open box's task in the Project view's `group`.
-    fn group_project(&mut self, group: Option<String>, effects: &mut Vec<Effect>) {
+    fn group_project(&mut self, group: Option<String>, effects: &mut Vec<Effect>) -> bool {
         let Some(name) = group else {
             self.pick_over('#', None);
             self.pick_over('>', None);
@@ -1269,20 +1292,39 @@ impl Model {
             if there.is_some_and(|repo| self.repo_named(&repo).is_some()) {
                 self.pick_over('%', None);
             }
-            return;
+            return true;
         };
         let repo = self.repos.iter().find(|repo| repo.name.eq_ignore_ascii_case(&name)).map(|repo| repo.path.clone());
         if let Some(path) = repo {
             self.pick_over('#', None);
-            return self.repo_new_task(path, None, effects);
+            self.repo_new_task(path, None, effects);
+            return true;
         }
-        let listed = self.project_names().into_iter().map(|row| row.name).find(|n| n.eq_ignore_ascii_case(&name));
-        self.pick_over('#', listed);
-        if let Some(repo) =
-            self.project_named(&name).and_then(|of| self.project_repo(&of.path)).filter(|_| !self.compose_place_said())
-        {
+        let repo = self.project_named(&name).and_then(|of| self.project_repo(&of.path));
+        self.pick_project(&name, repo)
+    }
+
+    /// A project's + in Projects: as its group's in Tasks, `repo` the one its note links.
+    pub(crate) fn project_over(&mut self, name: &str, repo: Option<String>) {
+        self.over_last_group(|m| m.pick_project(name, repo));
+    }
+
+    /// The project `name` for the box's task, whichever its line had, and `repo` unless the line says where.
+    /// False: its picker does not offer it (a client wrote the line).
+    fn pick_project(&mut self, name: &str, repo: Option<String>) -> bool {
+        // As its picker spells it: a task's `Atlas` stands for the folder `atlas`.
+        // `équipe` and `Équipe` are two groups in Tasks: its own spelling first.
+        let rows = self.picker_rows('#').into_iter().filter(|row| row.kind != super::pickers::NONE);
+        let names: Vec<String> = rows.map(|row| row.name).collect();
+        let own = names.iter().find(|n| n.eq_ignore_ascii_case(name));
+        let listed = own.or_else(|| names.iter().find(|n| n.to_lowercase() == name.to_lowercase())).cloned();
+        if listed.is_none() || !self.pick_over('#', listed) {
+            return false;
+        }
+        if let Some(repo) = repo.filter(|_| !self.compose_place_said()) {
             self.pick_over('>', Some(repo));
         }
+        true
     }
 
     /// `compose_pick`, but only the line's read tags go: one that just looks it (`>results`, no repository) stays.
@@ -1775,6 +1817,15 @@ pub(super) mod tests {
         assert_eq!(m.list_rows(), rows);
         let groups = m.machine_groups(0);
         assert_eq!((groups[1].bar.later, groups[1].done, groups[1].rows[0].machine.clone()), (1, 1, None));
+        // `config.ts` is told the same place.
+        let told = |m: &Model, id| {
+            let all = m.own_list(&crate::model::config_ts::Ask::Tasks, 0, &Default::default()).unwrap();
+            all.as_array().unwrap().iter().find(|task| task["id"] == id).unwrap()["machine"].clone()
+        };
+        assert_eq!(
+            ids.map(|id| told(&m, id)),
+            ["a removed machine", "studio", "atlas", "this Mac", "this Mac", "atlas"]
+        );
         // ↵ on atlas's Done line opens it; on atlas itself folds it, and no project of that name.
         m.list = m.list_rows().iter().position(|row| *row == done);
         m.update(Action::ListChoose { axis: crate::layout::Axis::Right });
@@ -1786,6 +1837,7 @@ pub(super) mod tests {
         let off = Features::all().with(Feature::Workers, false);
         m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
         assert_eq!((m.tasks_shown(), m.tasks_view), (TasksView::State, TasksView::Machine));
+        assert_eq!(told(&m, ids[2]), "this Mac");
         assert!(matches!(m.list_rows()[0], ListRow::Heading(_)));
     }
 
@@ -2794,7 +2846,7 @@ pub(super) mod tests {
 
     /// ⌘↵ pairs once Pair has been on show a moment from `now`, and not before.
     fn pairs_at(m: &mut Model, now: u64) -> bool {
-        m.pair_seen(now);
+        m.keys_seen(Some(now));
         let moment = crate::copy_ask::GUARD_MS;
         assert!(!m.pair_key(now + moment - 1), "before its moment");
         m.pair_key(now + moment)
@@ -2832,6 +2884,36 @@ pub(super) mod tests {
         }
     }
 
+    /// A client puts Machines in the user's list; the user's own key for it, under the key reference, does nothing.
+    #[test]
+    fn a_machines_key_that_does_nothing_makes_no_clients_list_pair() {
+        let machines = || Action::ToggleSection { section: Section::Machines };
+        let mut m = allowed_from(Section::Repos);
+        m.update(machines().sent_by(Origin::Socket));
+        for action in [Action::ToggleKeys, machines(), Action::ToggleKeys] {
+            m.update(action);
+        }
+        assert_eq!((m.sidebar(), m.mode()), (Some(Section::Machines), Mode::List));
+        assert!(!pairs_at(&mut m, 0));
+    }
+
+    /// The user is on the rail as a client opens the list: that list is the client's, whatever they name in it.
+    #[test]
+    fn a_list_a_client_opens_from_the_users_rail_pairs_nothing() {
+        let mut m = allowed_from(Section::Repos);
+        m.update(Action::LeaveList);
+        m.set_sidebar(None);
+        m.rail_focus = Some(crate::model::zones::RailFocus::Left(Section::Repos));
+        assert_eq!((m.mode(), m.list), (Mode::List, None));
+        m.update(Action::FocusList.sent_by(Origin::Socket));
+        assert!(m.list.is_some());
+        if m.sidebar() != Some(Section::Machines) {
+            m.update(Action::ToggleSection { section: Section::Machines });
+        }
+        assert_eq!((m.sidebar(), m.mode()), (Some(Section::Machines), Mode::List));
+        assert!(!pairs_at(&mut m, 0));
+    }
+
     /// What the user opens over the digits takes ⌘↵, and their moment starts again as it closes.
     #[test]
     fn what_covers_the_digits_keeps_pair_from_the_keys() {
@@ -2845,6 +2927,11 @@ pub(super) mod tests {
             m.update(close);
             assert!(!m.pair_key(u64::MAX) && pairs_at(&mut m, 9_000), "{open:?}");
         }
+        // The Curtain too.
+        m.update(Action::CurtainDraw { now: 1_000, seed: 7 });
+        assert!(m.curtain.is_some() && !pairs_at(&mut m, 1_000));
+        m.curtain = None;
+        assert!(!m.pair_key(u64::MAX) && pairs_at(&mut m, 9_000));
     }
 
     /// The moment before ⌘↵ pairs is one the digits were on show: another list had it until now.
@@ -2852,14 +2939,14 @@ pub(super) mod tests {
     fn the_moment_before_pair_starts_as_machines_comes_on_show() {
         let mut m = allowed_from(Section::Repos);
         for at in [9_000, 20_000] {
-            m.pair_seen(at - 5_000);
+            m.keys_seen(Some(at - 5_000));
             m.update(Action::ToggleSection { section: Section::Machines });
             assert_eq!((m.sidebar(), m.mode()), (Some(Section::Machines), Mode::List));
             assert!(pairs_at(&mut m, at));
             // Machines still beside a pane the user went to: no digits there, until they are back in the list.
             m.update(Action::LeaveList);
             m.set_sidebar(Some(Section::Machines));
-            m.pair_seen(at + 1_000);
+            m.keys_seen(Some(at + 1_000));
             assert_eq!((m.sidebar(), m.list), (Some(Section::Machines), None));
             m.update(Action::FocusList);
             assert!(pairs_at(&mut m, at + 5_000));
@@ -4816,6 +4903,76 @@ pub(super) mod tests {
         }
     }
 
+    /// Two groups but for an accented capital; and a folder taken in the repository a + brought is the user's.
+    #[test]
+    fn a_groups_plus_takes_its_own_spelling_and_leaves_a_folder_taken() {
+        let plus = |group| group_plus(TasksView::Project, Some(group));
+        let mut m = Model::default();
+        linked(&mut m);
+        for name in ["Équipe", "Équipe", "équipe"] {
+            let id = m.file("a task".into(), 3, crate::tasks::State::Captured);
+            m.tasks.tag(id, Some(name.into()), None);
+        }
+        m.update(plus("équipe"));
+        assert_eq!(m.compose_draft().unwrap().project.as_deref(), Some("équipe"));
+        m.update(plus("alpha"));
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("fix ./src/".into()) });
+        let (typed, place) = ("./src/".into(), "/code/app/src".into());
+        m.compose_folder = Some(super::super::Taken { typed, place, repo: Some("/code/app".into()) });
+        assert_eq!(m.compose_folder(), Some("./src/"));
+        m.update(plus("beta"));
+        let project = m.compose_draft().unwrap().project;
+        assert_eq!((m.compose_folder(), project.as_deref()), (Some("./src/"), Some("beta")));
+        // Given up, its repository goes with the next +.
+        m.compose_folder = None;
+        m.update(plus("beta"));
+        assert_eq!(m.compose_draft().unwrap().repo.as_deref(), Some("web"));
+        // One taken in another repository does not hold it.
+        let (typed, place) = ("./src/".into(), "/code/zed/src".into());
+        m.compose_folder = Some(super::super::Taken { typed, place, repo: Some("/code/zed".into()) });
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert(" >zed ".into()) });
+        assert_eq!(m.compose_folder(), Some("./src/"));
+        m.update(plus("alpha"));
+        assert_eq!(m.compose_picked.repo, None, "nor is beta's web left under it");
+    }
+
+    /// "This checkout" of the repository a + brought goes with it: the next one's is not the workspace's own.
+    #[test]
+    fn a_groups_plus_after_this_checkout_brings_its_own_repository() {
+        let mut m = Model::default();
+        linked(&mut m);
+        m.repo_dirs.worktrees = Some("/wt".into());
+        m.update(group_plus(TasksView::Project, Some("alpha")));
+        m.compose_worktree = false;
+        m.update(group_plus(TasksView::Project, Some("beta")));
+        assert_eq!((m.compose_draft().unwrap().repo.as_deref(), m.compose_worktree), (Some("web"), true));
+        // "This workspace", with no folder for worktrees, is no checkout of it.
+        m.repo_dirs.worktrees = None;
+        m.compose_worktree = false;
+        m.update(group_plus(TasksView::Project, Some("alpha")));
+        assert!(!m.compose_worktree);
+        (m.repo_dirs.worktrees, m.compose_worktree) = (Some("/wt".into()), true);
+        // Of one typed over it, it is the user's.
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("fix zoom >zed".into()) });
+        m.compose_worktree = false;
+        m.update(group_plus(TasksView::Project, Some("alpha")));
+        assert_eq!((m.compose_draft().unwrap().repo.as_deref(), m.compose_worktree), (Some("zed"), false));
+    }
+
+    /// A folder taken by its whole path holds the repository it is in, as `./src/` does.
+    #[test]
+    fn a_groups_plus_leaves_a_folder_taken_by_its_whole_path_in_its_repository() {
+        let mut m = Model::default();
+        linked(&mut m);
+        m.update(group_plus(TasksView::Project, Some("alpha")));
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("fix /code/app/src/".into()) });
+        let (typed, place) = ("/code/app/src/".into(), "/code/app/src".into());
+        m.compose_folder = Some(super::super::Taken { typed, place, repo: None });
+        assert!(m.compose_folder().is_some());
+        m.update(group_plus(TasksView::Project, Some("beta")));
+        assert_eq!(m.compose_draft().unwrap().repo.as_deref(), Some("app"));
+    }
+
     /// Typed over what a group's + brought, a repository is the user's; a machine's one folder never is.
     #[test]
     fn a_groups_plus_knows_the_users_repository_from_a_groups_and_a_machines() {
@@ -4862,6 +5019,8 @@ pub(super) mod tests {
         m.update(group_plus(TasksView::Project, Some("app")));
         m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("fix ./README.md".into()) });
         m.known_line = Some("fix ./README.md".into());
+        let id = m.file("a task".into(), 3, crate::tasks::State::Captured);
+        m.tasks.tag(id, Some("gamma".into()), None);
         m.update(group_plus(TasksView::Project, Some("gamma")));
         assert_eq!(m.known_line, None);
         // Another group of the same repository: as read, for the shell does not read it again.

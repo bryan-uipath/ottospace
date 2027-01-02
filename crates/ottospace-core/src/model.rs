@@ -4774,7 +4774,6 @@ impl Action {
                 | Action::OpenRepo { .. }
                 | Action::RepoClick { .. }
                 | Action::RepoNewTask { axis: Some(_), .. }
-                | Action::ProjectNewTask { .. }
                 | Action::TaskGo { .. }
                 | Action::FocusList
                 | Action::ListSection { .. }
@@ -10951,7 +10950,10 @@ impl Model {
         // The open box takes the machine, the repository or the group itself.
         let picks = matches!(
             action,
-            Action::MachineNewTask { .. } | Action::RepoNewTask { axis: None, .. } | Action::GroupNewTask { .. }
+            Action::MachineNewTask { .. }
+                | Action::RepoNewTask { axis: None, .. }
+                | Action::ProjectNewTask { .. }
+                | Action::GroupNewTask { .. }
         );
         let held = held && !(picks && self.composing());
         let opens = matches!(
@@ -15327,9 +15329,6 @@ impl Model {
                             &self.saved_agents,
                             task.title.clone(),
                         );
-                        if self.lost_mode(task).is_some() {
-                            return None;
-                        }
                         // Its `$skill` tags, asked for in its first message; a routine's draft names them
                         // for the routine instead (`routines::authoring`), in its instructions.
                         let (skills, body) = (task.skills.clone(), task.body.clone());
@@ -15498,9 +15497,6 @@ impl Model {
                     return Some(format!(
                         "{named} names no runner: its file in ~/.ottospace/agents needs `runner: claude` or `runner: codex`, and no key wrong (`model_pick: best`)"
                     ));
-                }
-                if let Some(mode) = self.lost_mode(task) {
-                    return Some(format!("{name}'s runner has no {} mode now: pick another agent", mode.label()));
                 }
                 task.session.as_ref().is_some_and(|link| {
                     let held = found(&link.runner, &link.id).is_some_and(|s| self.in_use(s));
@@ -29779,7 +29775,7 @@ mod tests {
         assert_eq!(m.compose_choices(), None);
     }
 
-    /// The box's permission mode: the user's pick starts the task in it; Codex has none, a client picks none.
+    /// The box's permission mode: the user's pick starts the task in it, on Codex too; a client picks none.
     #[test]
     fn the_boxs_permission_mode_starts_the_task_in_it() {
         let mut m = composing();
@@ -29808,12 +29804,12 @@ mod tests {
         m.update(Action::FieldEdit { edit: Edit::Insert("theirs".into()) }.sent_by(Origin::Socket));
         m.update(Action::ComposeEnter.sent_by(Origin::Socket));
         assert_eq!(m.tasks.list.last().map(|t| (t.title.as_str(), t.permission)), Some(("theirs", None)));
-        // Picked, then Codex tagged: no picker, and no mode kept for it.
+        // Picked, then Codex tagged: kept.
         let mut m = composing();
         m.update(pick("plan"));
         keys(&mut m, "fix zoom @codex");
-        assert!(!m.compose_pickers().contains(&'?'));
-        assert_eq!(started(m.update(Action::ComposeEnter)).permission, None);
+        assert!(m.compose_pickers().contains(&'?'));
+        assert_eq!(started(m.update(Action::ComposeEnter)).permission, Some(agents::Permission::Plan));
     }
 
     /// The owner: `@claude-opus-5-6@high`, as ottobot's `runner/model@effort`; or the effort's picker

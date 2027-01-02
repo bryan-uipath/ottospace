@@ -1,0 +1,23 @@
+# A Codex conversation's mode chip: `menu`, open mid-turn; `picked`, plan waiting for the turn to end; `plan`, its
+# next turn's plan. This scenario's folder is codex-mode's.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WINDOW":"900x760"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"section","section":"tasks"}
+{"cmd":"task_new","line":"retry failed uploads @codex >app"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"sleep_ms":2500}
+{"settle":500}
+{"click":"talk:talk-mode"}
+{"settle":500}
+{"shot":"menu"}
+{"click":"row-menu:2"}
+{"settle":500}
+{"shot":"picked"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"sleep_ms":1000}
+{"click":"talk:field"}
+{"keys_typed":"plan it"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"sleep_ms":1500}
+{"shot":"plan"}
