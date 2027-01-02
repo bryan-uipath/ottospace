@@ -41,36 +41,49 @@ fn keep(key: Key, video: Option<Video>) {
     }
 }
 
+fn key(meta: &std::fs::Metadata) -> Key {
+    (meta.dev(), meta.ino(), meta.len(), meta.mtime(), meta.mtime_nsec())
+}
+
 /// `video`, the file at `path`, as Chromium can play it: a WebM made of it, or itself. Takes
 /// seconds the first time; `stop`: no one waits for it any more.
 pub(crate) fn playable(path: &Path, video: Video, stop: &AtomicBool) -> Video {
     let Ok(meta) = video.file.metadata() else { return video };
-    let key = (meta.dev(), meta.ino(), meta.len(), meta.mtime(), meta.mtime_nsec());
-    if let Some(made) = seen(&key) {
+    let own = key(&meta);
+    if let Some(made) = seen(&own) {
         return made.unwrap_or(video);
     }
+    // One Chromium plays waits for no other's turn.
+    let Some(open) = ottospace_mac::playable::Playable::open(path) else {
+        keep(own, None);
+        return video;
+    };
     let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
     // Made while this one waited.
-    if let Some(made) = seen(&key) {
+    if let Some(made) = seen(&own) {
         return made.unwrap_or(video);
     }
-    let started = std::time::Instant::now();
     let stopped = || stop.load(Ordering::Relaxed);
+    if stopped() {
+        return video;
+    }
+    let started = std::time::Instant::now();
     let made = nameless().and_then(|to| {
         let size = to.try_clone().ok()?;
         let over = || size.metadata().map_or(true, |meta| meta.len() > KEPT);
-        let file = ottospace_mac::playable::webm(path, to, &|| stopped() || over())?;
+        let file = open.webm(to, &|| stopped() || over())?;
         let len = file.metadata().ok()?.len();
         Some(Video { file: Arc::new(file), len, mime: "video/webm" })
     });
-    if stopped() {
+    // macOS reads by name: another file put there, or this one written on, is not what was asked for.
+    if stopped() || !std::fs::metadata(path).is_ok_and(|now| key(&now) == own) {
         return video;
     }
     if let Some(made) = &made {
         let ms = started.elapsed().as_millis() as u64;
         crate::event_log::event("video_converted", serde_json::json!({ "ms": ms, "from": meta.len(), "to": made.len }));
     }
-    keep(key, made.clone());
+    keep(own, made.clone());
     made.unwrap_or(video)
 }
 
@@ -118,8 +131,6 @@ mod tests {
         let video = Video { file: file.clone(), len: 0, mime: "video/mp4" };
         let sent = playable(Path::new("/no/such.mp4"), video, &AtomicBool::new(false));
         assert!(Arc::ptr_eq(&sent.file, &file) && sent.mime == "video/mp4");
-        let meta = file.metadata().unwrap();
-        let key = (meta.dev(), meta.ino(), meta.len(), meta.mtime(), meta.mtime_nsec());
-        assert!(matches!(seen(&key), Some(None)));
+        assert!(matches!(seen(&key(&file.metadata().unwrap())), Some(None)));
     }
 }

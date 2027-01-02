@@ -124,73 +124,86 @@ impl Encoder {
     }
 }
 
-/// Writes the video at `from` into `to` as WebM. None: one Chromium plays itself, none macOS
-/// decodes, a failure, or `stop` said so (asked at each frame). Takes seconds: off the main thread.
-pub fn webm(from: &Path, to: File, stop: &dyn Fn() -> bool) -> Option<File> {
-    let path = CString::new(from.as_os_str().as_encoded_bytes()).ok()?;
-    let mut about = [0_i64; 5];
-    // SAFETY: a C string and room for its five numbers.
-    let handle = unsafe { ottospace_play_open(path.as_ptr(), MOST, about.as_mut_ptr()) };
-    let mut player = Player(NonNull::new(handle)?);
-    let [width, height, ms, sound, lead] = about;
-    let (w, h) = (u32::try_from(width).ok()?, u32::try_from(height).ok()?);
-    let sound = (sound == 1).then(|| u16::try_from(lead).unwrap_or(0));
-    let about = About { width: w.into(), height: h.into(), ms: u64::try_from(ms).ok()?, sound };
-    let mut out = Webm::new(BufWriter::new(to), &about).ok()?;
-    let mut encoder = Encoder::new(w, h)?;
-    let mut packet = [0; PACKET];
-    let (mut last, mut key, mut heard) = (None, None, 0);
-    loop {
-        if stop() {
-            return None;
+/// A video that needs converting, opened: nothing of it is decoded yet.
+pub struct Playable {
+    player: Player,
+    about: About,
+}
+
+impl Playable {
+    /// None: `path` is one Chromium plays itself, or none macOS decodes. Waits on the disk: off the main thread.
+    pub fn open(path: &Path) -> Option<Self> {
+        let path = CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
+        let mut about = [0_i64; 5];
+        // SAFETY: a C string and room for its five numbers.
+        let handle = unsafe { ottospace_play_open(path.as_ptr(), MOST, about.as_mut_ptr()) };
+        let player = Player(NonNull::new(handle)?);
+        let [width, height, ms, sound, lead] = about.map(|n| u64::try_from(n).unwrap_or(0));
+        let sound = (sound == 1).then(|| u16::try_from(lead).unwrap_or(0));
+        Some(Self { player, about: About { width, height, ms, sound } })
+    }
+
+    /// Writes it into `to` as WebM. None: a failure, or `stop` said so (asked at each frame). Takes seconds.
+    pub fn webm(self, to: File, stop: &dyn Fn() -> bool) -> Option<File> {
+        let Self { mut player, about } = self;
+        let (w, h, sound) = (u32::try_from(about.width).ok()?, u32::try_from(about.height).ok()?, about.sound);
+        let mut out = Webm::new(BufWriter::new(to), &about).ok()?;
+        let mut encoder = Encoder::new(w, h)?;
+        let mut packet = [0; PACKET];
+        let (mut last, mut key, mut heard) = (None, None, 0);
+        loop {
+            if stop() {
+                return None;
+            }
+            let (mut planes, mut said) = ([std::ptr::null_mut(); 2], [0_i64; 3]);
+            // SAFETY: our open handle, room for its two planes and three numbers.
+            match unsafe { ottospace_play_frame(player.0.as_ptr(), planes.as_mut_ptr(), said.as_mut_ptr()) } {
+                0 => break,
+                1 => {}
+                _ => return None,
+            }
+            // Each after the last: libvpx refuses a time twice (over 1,000 frames a second).
+            let at = u64::try_from(said[2]).unwrap_or(0);
+            if last.is_some_and(|last| at <= last) {
+                // SAFETY: the frame just given.
+                unsafe { ottospace_play_done(player.0.as_ptr()) };
+                continue;
+            }
+            last = Some(at);
+            let keyed = key.is_none_or(|key| at >= key + KEY_MS);
+            if keyed {
+                key = Some(at);
+            }
+            while sound.is_some() && heard < at && !stop() {
+                let Some(packet) = player.sound(&mut packet) else { break };
+                out.sound(heard, packet).ok()?;
+                heard += PACKET_MS;
+            }
+            let mut image = vpx::vpx_image_t::default();
+            // SAFETY: describes the locked planes; libvpx copies them before `encode` returns.
+            let made = unsafe {
+                vpx::vpx_img_wrap(&mut image, vpx::vpx_img_fmt_VPX_IMG_FMT_NV12, w, h, 1, planes[0].cast());
+                image.planes =
+                    [planes[0].cast(), planes[1].cast(), planes[1].cast::<u8>().add(1), std::ptr::null_mut()];
+                image.stride = [said[0] as i32, said[1] as i32, said[1] as i32, 0];
+                let made = encoder.encode(Some((&image, at, keyed)), |ms, key, data| out.video(ms, key, data).ok());
+                ottospace_play_done(player.0.as_ptr());
+                made
+            };
+            made?;
         }
-        let (mut planes, mut said) = ([std::ptr::null_mut(); 2], [0_i64; 3]);
-        // SAFETY: our open handle, room for its two planes and three numbers.
-        match unsafe { ottospace_play_frame(player.0.as_ptr(), planes.as_mut_ptr(), said.as_mut_ptr()) } {
-            0 => break,
-            1 => {}
-            _ => return None,
-        }
-        // Each after the last: libvpx refuses a time twice (over 1,000 frames a second).
-        let at = u64::try_from(said[2]).unwrap_or(0);
-        if last.is_some_and(|last| at <= last) {
-            // SAFETY: the frame just given.
-            unsafe { ottospace_play_done(player.0.as_ptr()) };
-            continue;
-        }
-        last = Some(at);
-        let keyed = key.is_none_or(|key| at >= key + KEY_MS);
-        if keyed {
-            key = Some(at);
-        }
-        while sound.is_some() && heard < at && !stop() {
+        encoder.encode(None, |ms, key, data| out.video(ms, key, data).ok())?;
+        while sound.is_some() {
+            if stop() {
+                return None;
+            }
             let Some(packet) = player.sound(&mut packet) else { break };
             out.sound(heard, packet).ok()?;
             heard += PACKET_MS;
         }
-        let mut image = vpx::vpx_image_t::default();
-        // SAFETY: describes the locked planes; libvpx copies them before `encode` returns.
-        let made = unsafe {
-            vpx::vpx_img_wrap(&mut image, vpx::vpx_img_fmt_VPX_IMG_FMT_NV12, w, h, 1, planes[0].cast());
-            image.planes = [planes[0].cast(), planes[1].cast(), planes[1].cast::<u8>().add(1), std::ptr::null_mut()];
-            image.stride = [said[0] as i32, said[1] as i32, said[1] as i32, 0];
-            let made = encoder.encode(Some((&image, at, keyed)), |ms, key, data| out.video(ms, key, data).ok());
-            ottospace_play_done(player.0.as_ptr());
-            made
-        };
-        made?;
+        last?;
+        out.finish().ok()?.into_inner().ok()
     }
-    encoder.encode(None, |ms, key, data| out.video(ms, key, data).ok())?;
-    while sound.is_some() {
-        if stop() {
-            return None;
-        }
-        let Some(packet) = player.sound(&mut packet) else { break };
-        out.sound(heard, packet).ok()?;
-        heard += PACKET_MS;
-    }
-    last?;
-    out.finish().ok()?.into_inner().ok()
 }
 
 #[cfg(test)]
@@ -220,13 +233,14 @@ mod tests {
         }
         mp4.finish(3000).unwrap();
         let made = || File::options().read(true).write(true).create(true).truncate(true).open(&to).unwrap();
-        let file = webm(&from, made(), &|| false).expect("a WebM");
+        let open = || Playable::open(&from);
+        let file = open().unwrap().webm(made(), &|| false).expect("a WebM");
         let mut bytes = vec![0; file.metadata().unwrap().len() as usize];
         file.read_exact_at(&mut bytes, 0).unwrap();
         assert_eq!(bytes[..4], [0x1A, 0x45, 0xDF, 0xA3], "EBML");
         assert!(bytes.windows(5).any(|b| b == b"V_VP9"));
-        assert!(webm(&from, made(), &|| true).is_none(), "stopped");
+        assert!(open().unwrap().webm(made(), &|| true).is_none(), "stopped");
         std::fs::write(&from, b"not a video").unwrap();
-        assert!(webm(&from, made(), &|| false).is_none());
+        assert!(open().is_none());
     }
 }

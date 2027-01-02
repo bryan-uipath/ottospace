@@ -1061,7 +1061,7 @@ mod cef_pages {
                     return Some(Report::new(std::sync::Arc::from([]), Default::default(), mime, CONNECTS_NOWHERE, Some(to)));
                 }
                 if mime.starts_with("video/") {
-                    return clip(path, mime);
+                    return clip(&path, path.clone(), mime);
                 }
                 let bytes = crate::collect::read_plain(&path, super::MAX_PAGE)?;
                 Some(Report::new(bytes.into(), Default::default(), mime, CONNECTS_NOWHERE, None))
@@ -1140,9 +1140,10 @@ mod cef_pages {
         }
     }
 
-    /// The video at `path` for a page: made one Chromium plays first if it may need it (`videos`).
-    fn clip(path: std::path::PathBuf, mime: &'static str) -> Option<ResourceHandler> {
-        let (file, len) = crate::collect::open_plain(&path)?;
+    /// The video `file`, asked for as `path`, for a page: made one Chromium plays first if its name
+    /// says it may need it (`videos`).
+    fn clip(file: &std::path::Path, path: std::path::PathBuf, mime: &'static str) -> Option<ResourceHandler> {
+        let (file, len) = crate::collect::open_plain(file)?;
         let video = crate::videos::Video { file: std::sync::Arc::new(file), len, mime };
         Some(Clip::new(path, video, Default::default(), Default::default(), Default::default(), Default::default()))
     }
@@ -2263,7 +2264,8 @@ mod cef_pages {
                 _frame: Option<&mut cef::Frame>,
                 _request: Option<&mut Request>,
             ) -> Option<ResourceHandler> {
-                clip(self.path.clone(), "video/mp4")
+                // A link is followed, as Chromium does.
+                clip(&std::fs::canonicalize(&self.path).ok()?, self.path.clone(), "video/mp4")
             }
         }
     }
@@ -2326,8 +2328,7 @@ mod cef_pages {
                 let request = request?;
                 if is_navigation == 0 && request.resource_type() == ResourceType::MEDIA {
                     let path = crate::videos::asked(&main_url(browser), &CefString::from(&request.url()).to_string())?;
-                    // A link is followed, as Chromium does.
-                    return Some(Videos::new(std::fs::canonicalize(path).ok()?));
+                    return Some(Videos::new(path));
                 }
                 // Every navigation but the page's own (an `<object>`'s too), whatever its type is called.
                 let framed = is_navigation != 0 && request.resource_type() != ResourceType::MAIN_FRAME;

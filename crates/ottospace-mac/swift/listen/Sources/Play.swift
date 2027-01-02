@@ -13,6 +13,7 @@ final class Player {
     let seconds: Double
     let width: Int
     let height: Int
+    /// The frame given and not yet done with: locked.
     var frame: CVPixelBuffer?
     /// Opus packets made and not yet taken; the sound is at its end.
     var packets: [Data] = []
@@ -78,7 +79,7 @@ final class Player {
             }
         }
         (self.reader, self.sound, self.opus, self.seconds) = (reader, sound, opus, asset.duration.seconds)
-        guard (0...Player.longest).contains(seconds), reader.startReading() else { return nil }
+        guard (0...Player.longest).contains(seconds) else { return nil }
     }
 
     /// The asset's first track of `kind`, waited for (called off the main thread).
@@ -93,15 +94,20 @@ final class Player {
         return found
     }
 
-    /// The next frame, held until the one after, and its time in ms; nil at the end.
+    /// The next frame and its time in ms; nil at the end. The reading starts with the first: one waiting its turn decodes nothing.
     func next() -> (CVPixelBuffer, Int64)? {
+        if reader.status == .unknown && !reader.startReading() { return nil }
         while let sample = video.copyNextSampleBuffer() {
             let at = CMSampleBufferGetPresentationTimeStamp(sample).seconds
             guard let image = CMSampleBufferGetImageBuffer(sample), (0...Player.longest).contains(at) else { continue }
-            frame = image
             return (image, Int64((at * 1000).rounded()))
         }
         return nil
+    }
+
+    func done() {
+        if let frame { CVPixelBufferUnlockBaseAddress(frame, .readOnly) }
+        frame = nil
     }
 
     /// The next Opus packet, 20 ms of sound; nil at the end.
@@ -181,26 +187,26 @@ final class Opus {
         return whole()
     }
 
-    /// The last packet, filled with silence.
+    /// The last packets: what is left, filled with silence, and what the encoder still holds.
     func end() -> [Data] {
         let over = rest.count % (Opus.span * 2)
         if over > 0 { rest.append(contentsOf: repeatElement(0, count: Opus.span * 2 - over)) }
-        return whole()
+        return whole(last: true)
     }
 
-    private func whole() -> [Data] {
+    private func whole(last: Bool = false) -> [Data] {
         let frames = rest.count / 2 / Opus.span * Opus.span
-        guard frames > 0, let pcm = AVAudioPCMBuffer(pcmFormat: from, frameCapacity: AVAudioFrameCount(frames)),
+        guard frames > 0 || last, let pcm = AVAudioPCMBuffer(pcmFormat: from, frameCapacity: AVAudioFrameCount(max(frames, 1))),
             let into = pcm.floatChannelData?[0]
         else { return [] }
         pcm.frameLength = AVAudioFrameCount(frames)
-        rest.withUnsafeBufferPointer { into.update(from: $0.baseAddress!, count: frames * 2) }
+        rest.withUnsafeBufferPointer { if let all = $0.baseAddress { into.update(from: all, count: frames * 2) } }
         rest.removeFirst(frames * 2)
-        var (given, made) = (false, [Data]())
+        var (given, made) = (frames == 0, [Data]())
         while true {
             let out = AVAudioCompressedBuffer(format: to, packetCapacity: 64, maximumPacketSize: max(converter.maximumOutputPacketSize, 1500))
             let status = converter.convert(to: out, error: nil) { _, state in
-                state.pointee = given ? .noDataNow : .haveData
+                state.pointee = given ? (last ? .endOfStream : .noDataNow) : .haveData
                 defer { given = true }
                 return given ? nil : pcm
             }
@@ -238,6 +244,7 @@ public func ottospace_play_frame(
     guard CVPixelBufferGetPlaneCount(image) == 2, CVPixelBufferGetWidth(image) == player.width,
         CVPixelBufferGetHeight(image) == player.height, CVPixelBufferLockBaseAddress(image, .readOnly) == kCVReturnSuccess
     else { return -1 }
+    player.frame = image
     for plane in 0..<2 {
         planes[plane] = CVPixelBufferGetBaseAddressOfPlane(image, plane)
         out[plane] = Int64(CVPixelBufferGetBytesPerRowOfPlane(image, plane))
@@ -249,9 +256,7 @@ public func ottospace_play_frame(
 /// The frame last given is no longer read.
 @_cdecl("ottospace_play_done")
 public func ottospace_play_done(_ handle: UnsafeMutableRawPointer) {
-    let player = Unmanaged<Player>.fromOpaque(handle).takeUnretainedValue()
-    if let frame = player.frame { CVPixelBufferUnlockBaseAddress(frame, .readOnly) }
-    player.frame = nil
+    Unmanaged<Player>.fromOpaque(handle).takeUnretainedValue().done()
 }
 
 /// The next Opus packet into `into` (`most` bytes): its length, 0 at the end.
@@ -266,5 +271,6 @@ public func ottospace_play_sound(_ handle: UnsafeMutableRawPointer, _ into: Unsa
 @_cdecl("ottospace_play_close")
 public func ottospace_play_close(_ handle: UnsafeMutableRawPointer) {
     let player = Unmanaged<Player>.fromOpaque(handle).takeRetainedValue()
+    player.done()
     player.reader.cancelReading()
 }

@@ -363,7 +363,7 @@ was; one open already reloads, so open it again after a change. Show the user an
 way, never in a browser. Its pane's `kind` is `{"type":"web"}`. Elsewhere it is its source in a
 viewer. Its videos on this Mac play: the pane's Chromium has no H.264 or HEVC decoder, so an `.mp4`,
 `.m4v` or `.mov` of those is converted to VP9 on its first play (36 s of 1400x900: about 2 s). A
-website's H.264 stays blank.
+website's H.264 stays blank, and a `<source>` whose `type` names such a codec is skipped unasked.
 
 `line` (from 1), and `last` for a range, opens the file at those lines: they are drawn marked,
 a few lines below the top, and `state.viewers` has `marked` (`{"first":40,"last":52}`). A line
