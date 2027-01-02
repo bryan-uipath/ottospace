@@ -1000,7 +1000,7 @@ impl Task {
     }
 
     /// Under Sleeping, when it wakes: soonest first there. None under any other group.
-    fn wakes_in(&self, group: Group) -> Option<u64> {
+    pub(crate) fn wakes_in(&self, group: Group) -> Option<u64> {
         self.asleep.filter(|_| group == Group::Sleeping)
     }
 
