@@ -1,6 +1,6 @@
 # `status`: status bar items from `config.ts`
 
-2026-12-30, changed 2026-12-31. `every`, `on` and the consent are built (#1989), `live` with `mac.load`, and parts with `dots`; `drop`, `run` and the built-in load are not. Slice 13 of [plan.md](plan.md). Picture: [status.html](status.html), a mockup.
+2026-12-30, changed 2026-12-31. `every`, `on` and the consent are built (#1989), `live` with `mac.load`, parts with `dots`, and the built-in "Mac load", beside the Rust one; `drop` and `run` are not. Against the Rust one it lacks: the network, the heaviest and the busiest's programs in the hover, and going figure by figure in a narrow window (it goes whole, first). Slice 13 of [plan.md](plan.md). Picture: [status.html](status.html), a mockup.
 
 Bryan: "status bar would be another one"; "this could also be used for language server integration, or to replace the CPU/GPU/Mem/Network
 monitors potentially".

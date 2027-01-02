@@ -97,9 +97,9 @@ pub enum Step {
     /// What that read said, `now` (ms).
     ItemSaid { now: u64, said: Result<Option<Item>, String> },
     /// What the live item `id` of the text of `hash` said, `now` (ms).
-    ItemLive { hash: String, id: String, now: u64, said: Result<Option<Item>, String> },
+    ItemLive { hash: Option<String>, id: String, now: u64, said: Result<Option<Item>, String> },
     /// It froze too often: it is not called any more.
-    ItemOff { hash: String, id: String },
+    ItemOff { hash: Option<String>, id: String },
     /// The user clicked the item `id`: what it opens, on `axis`; for one that waits, the question; one that is off is called again.
     ItemClick { id: String, axis: Axis },
     /// The user's click, or ↵, on the open section's row `key`: its file, folder or page, as Projects opens one, or what it
@@ -373,6 +373,12 @@ impl Model {
         if on { &self.config_ts_built_in.layers } else { &[] }
     }
 
+    /// Ours run with no yes, so a live one alone: it can run no program.
+    pub(super) fn config_ts_statuses_built_in(&self) -> &[OwnStatus] {
+        let on = self.features.on(crate::features::Feature::ConfigTs);
+        if on { &self.config_ts_built_in.statuses } else { &[] }
+    }
+
     /// A text is on that has not said yet what it registers.
     pub(super) fn config_ts_pending(&self) -> bool {
         self.config_ts.on.is_some() && self.config_ts.ran.is_none()
@@ -523,10 +529,14 @@ impl Model {
                     effects.push(Effect::ConfigTsUndo);
                 }
             }
-            // Ours have no status item and no tags yet.
-            Step::BuiltIn { said: Ok(Registered { commands, sections, layers, lines, .. }) } => {
+            // Ours have no tags yet.
+            Step::BuiltIn { said: Ok(Registered { commands, sections, mut statuses, layers, lines, .. }) } => {
+                statuses.retain(|own| own.live);
+                statuses.truncate(own_status::PLACES - own_status::MOST);
+                let statuses = own_status::registered(statuses);
                 let (sections, layers) = (own_sections::registered(sections), own_layers::registered(layers));
-                self.config_ts_built_in = Registered { commands, sections, layers, lines, ..Registered::default() }
+                self.config_ts_built_in =
+                    Registered { commands, sections, statuses, layers, lines, ..Registered::default() }
             }
             Step::SectionRead | Step::SectionRows { .. } | Step::RowOpen { .. } | Step::Pressed { .. } => {
                 self.own_step(step, effects)

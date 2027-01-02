@@ -15,8 +15,10 @@ use crate::awake::Power;
 use crate::ax::truncate;
 use crate::spoken::one_line;
 
-/// The most items with a place.
+/// The most items of the user's with a place.
 pub const MOST: usize = 4;
+/// Every place there can be: theirs, then ours.
+pub const PLACES: usize = MOST + 1;
 const TITLE: usize = 80;
 const TEXT: usize = WIDEST_LIVE as usize;
 /// The widest place, in digits: a live one's may hold as many figures as the load.
@@ -133,6 +135,7 @@ impl Default for Allowed {
 /// What a read is of: another is due at once when any of it changes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Of {
+    /// None: of `config.builtins.ts`.
     hash: Option<String>,
     /// The workspace's folder, for an item that asks for it.
     folder: Option<String>,
@@ -167,6 +170,8 @@ pub(crate) struct OwnStatuses {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Place<'a> {
     pub own: &'a OwnStatus,
+    /// Of `config.builtins.ts`.
+    pub built_in: bool,
     /// It runs only once the user lets it.
     pub waits: bool,
     /// The last it gave; none: not read yet, or nothing to show.
@@ -292,16 +297,37 @@ fn cleaned(item: Item) -> Item {
     Item {
         text,
         parts,
-        hover: item.hover.map(|text| truncate(&super::own_sections::lines_of(&text), HOVER)),
+        hover: item
+            .hover
+            .map(|text| truncate(&super::own_sections::lines_of(&text), HOVER))
+            .filter(|t| !t.trim().is_empty()),
         open: item.open.filter(|open| crate::viewer::sound(open) || crate::calendar::joinable(open)),
         ..item
     }
 }
 
+/// Whether one of `theirs` takes the place of `our`.
+pub(super) fn replaced(theirs: &[OwnStatus], our: &OwnStatus) -> bool {
+    theirs.iter().any(|own| own.title == our.title || own.id == our.id)
+}
+
 impl Model {
-    fn item_of(&self, own: &OwnStatus) -> Of {
+    fn item_of(&self, own: &OwnStatus, built_in: bool) -> Of {
         let folder = self.workspace_folder().filter(|_| own.workspace).map(String::from);
-        Of { hash: self.config_ts.on.clone(), folder }
+        Of { hash: self.config_ts.on.clone().filter(|_| !built_in), folder }
+    }
+
+    /// The user's items, in their file's order, then ours, each with whether it is ours. One of theirs with the title of
+    /// one of ours is in its stead.
+    fn items(&self) -> impl Iterator<Item = (&OwnStatus, bool)> {
+        let theirs = self.config_ts_statuses();
+        let ours = self.config_ts_statuses_built_in().iter().filter(|our| !replaced(theirs, our));
+        theirs.iter().map(|own| (own, false)).chain(ours.map(|own| (own, true)))
+    }
+
+    /// Those with room: all but the last `hidden`.
+    fn items_shown(&self, hidden: usize) -> impl Iterator<Item = (&OwnStatus, bool)> {
+        self.items().take(self.items().count().saturating_sub(hidden))
     }
 
     pub(super) fn item_waits(&self, own: &OwnStatus) -> bool {
@@ -315,19 +341,20 @@ impl Model {
 
     /// The items' places, in the file's order, as at `now`.
     pub fn status_items(&self, now: u64) -> Vec<Place<'_>> {
-        let all = self.config_ts_statuses().iter();
-        all.map(|own| {
+        let places = self.items().map(|(own, built_in)| {
+            let of = self.item_of(own, built_in);
             let held = self.own_statuses.held.get(&own.id);
             let read = held.and_then(|held| held.read);
-            let stale = held.is_some_and(|held| held.of.folder != self.item_of(own).folder);
+            let stale = held.is_some_and(|held| held.of.folder != of.folder);
             let failed = held.and_then(|held| held.failed.as_deref());
             let old = !own.live && read.is_some_and(|read| now.saturating_sub(read) > 3 * self.own_every(own.every));
-            let off = own.live && held.is_some_and(|held| held.off && held.of == self.item_of(own));
-            let waits = self.item_waits(own);
+            let off = own.live && held.is_some_and(|held| held.off && held.of == of);
+            let waits = !built_in && self.item_waits(own);
             let item = held.and_then(|held| held.item.as_ref());
-            Place { own, waits, item, dim: waits || stale || failed.is_some() || old, stale, failed, off, read }
-        })
-        .collect()
+            let dim = waits || stale || failed.is_some() || old;
+            Place { own, built_in, waits, item, dim, stale, failed, off, read }
+        });
+        places.collect()
     }
 
     /// The item to read next and when, but for the last `hidden`, which have no room: the one due longest first; 0: at once.
@@ -339,24 +366,28 @@ impl Model {
         }
         let at = |own: &OwnStatus| match self.own_statuses.held.get(&own.id) {
             // Ended later than now: the clock was put back.
-            Some(held) if held.of == self.item_of(own) && held.ended <= now => held.ended + self.own_every(own.every),
+            Some(held) if held.of == self.item_of(own, false) && held.ended <= now => {
+                held.ended + self.own_every(own.every)
+            }
             _ => 0,
         };
-        let all = self.config_ts_statuses();
-        let own = all.iter().take(all.len().saturating_sub(hidden)).filter(|own| !own.live && !self.item_waits(own));
-        own.map(|own| (at(own), own.id.as_str())).min_by_key(|(at, _)| *at)
+        let own = self.items_shown(hidden).filter(|(own, built_in)| !built_in && !own.live && !self.item_waits(own));
+        own.map(|(own, _)| (at(own), own.id.as_str())).min_by_key(|(at, _)| *at)
     }
 
-    /// The live items to call now, by id, and the hash of their text, but for the last `hidden`. None while the bar is not on show.
-    pub fn items_live(&self, hidden: usize) -> Option<(&str, Vec<String>)> {
-        let hash = self.config_ts.on.as_deref()?;
-        if self.config_ts_pending() || self.zen.is_some() || self.curtain.is_some() {
-            return None;
+    /// The live items to call now, by id, with the hash of their text (none: ours), but for the last `hidden`. None while the
+    /// bar is not on show.
+    pub fn items_live(&self, hidden: usize) -> Vec<(Option<&str>, Vec<String>)> {
+        if self.zen.is_some() || self.curtain.is_some() {
+            return Vec::new();
         }
-        let all = self.config_ts_statuses();
-        let own = all.iter().take(all.len().saturating_sub(hidden)).filter(|own| own.live && !self.item_waits(own));
-        let ids: Vec<String> = own.map(|own| own.id.clone()).collect();
-        (!ids.is_empty()).then_some((hash, ids))
+        let ids = |ours: bool| -> Vec<String> {
+            let all = self.items_shown(hidden).filter(|(own, built_in)| *built_in == ours && own.live);
+            all.filter(|(own, _)| ours || !self.item_waits(own)).map(|(own, _)| own.id.clone()).collect()
+        };
+        let theirs =
+            self.config_ts.on.as_deref().filter(|_| !self.config_ts_pending()).map(|hash| (Some(hash), ids(false)));
+        theirs.into_iter().chain([(None, ids(true))]).filter(|(_, ids)| !ids.is_empty()).collect()
     }
 
     /// The items that wait for the user, by title and how often each would run.
@@ -392,7 +423,8 @@ impl Model {
             Step::ItemRead { id } => {
                 let found =
                     self.config_ts_statuses().iter().find(|own| own.id == id && !own.live && !self.item_waits(own));
-                let Some(of) = found.map(|own| self.item_of(own)).filter(|_| self.own_statuses.asked.is_none()) else {
+                let Some(of) = found.map(|own| self.item_of(own, false)).filter(|_| self.own_statuses.asked.is_none())
+                else {
                     return;
                 };
                 let Some(hash) = of.hash.clone() else { return };
@@ -402,7 +434,8 @@ impl Model {
             Step::ItemSaid { now, said } => {
                 let Some(Asked { id, of }) = self.own_statuses.asked.take() else { return };
                 // Of another text or workspace by now, or no longer there: dropped, and read again.
-                let now_of = self.config_ts_statuses().iter().find(|own| own.id == id).map(|own| self.item_of(own));
+                let now_of =
+                    self.config_ts_statuses().iter().find(|own| own.id == id).map(|own| self.item_of(own, false));
                 if now_of.as_ref() != Some(&of) {
                     return;
                 }
@@ -418,10 +451,12 @@ impl Model {
                 }
             }
             Step::ItemLive { hash, id, now, said } => {
-                let found = self.config_ts_statuses().iter().find(|own| own.id == id && own.live);
-                let of = found.filter(|own| !self.item_waits(own)).map(|own| self.item_of(own));
+                let found =
+                    self.items().find(|(own, built_in)| own.id == id && own.live && *built_in == hash.is_none());
+                let of = found.filter(|(own, built_in)| *built_in || !self.item_waits(own));
                 // Of another text by now: dropped.
-                let Some(of) = of.filter(|of| of.hash.as_ref() == Some(&hash)) else { return };
+                let of = of.map(|(own, built_in)| self.item_of(own, built_in)).filter(|of| of.hash == hash);
+                let Some(of) = of else { return };
                 let held = self.own_statuses.held.entry(id).or_default();
                 (held.of, held.ended, held.off) = (of, now, false);
                 match said {
@@ -430,7 +465,7 @@ impl Model {
                 }
             }
             Step::ItemOff { hash, id } => {
-                if let Some(held) = self.own_statuses.held.get_mut(&id).filter(|held| held.of.hash == Some(hash)) {
+                if let Some(held) = self.own_statuses.held.get_mut(&id).filter(|held| held.of.hash == hash) {
                     held.off = true;
                 }
             }
@@ -445,10 +480,11 @@ impl Model {
                     return;
                 }
                 if place.off {
+                    let built_in = place.built_in;
                     if let Some(held) = self.own_statuses.held.get_mut(&id) {
                         held.off = false;
                     }
-                    return effects.push(Effect::ConfigTsAgain { id });
+                    return effects.push(Effect::ConfigTsAgain { id, built_in });
                 }
                 let open = place.item.filter(|_| place.opens()).and_then(|item| item.open.clone());
                 match open {
@@ -466,8 +502,10 @@ impl Model {
 
     /// After what is registered changed: what was held of one no longer there goes.
     pub(super) fn items_settle(&mut self) {
-        let ids: Vec<String> = self.config_ts_statuses().iter().map(|own| own.id.clone()).collect();
-        self.own_statuses.held.retain(|id, _| ids.contains(id));
+        let there: Vec<(String, bool)> = self.items().map(|(own, built_in)| (own.id.clone(), built_in)).collect();
+        // One of theirs in the place of ours has none of its words, nor the other way round.
+        let of = |held: &Held| held.of.hash.is_none();
+        self.own_statuses.held.retain(|id, held| there.iter().any(|(own, ours)| own == id && *ours == of(held)));
     }
 }
 
@@ -676,15 +714,15 @@ mod tests {
     fn a_live_item_is_called_only_as_the_user_lets_it_and_the_bar_is_on_show_and_never_on_the_timer() {
         let live = || OwnStatus { live: true, every: 0, ..own("load", 0) };
         let (mut m, _) = on(vec![own("a", M), live()], all(&["a"]));
-        assert_eq!(m.items_live(0), None, "it waits");
+        assert_eq!(m.items_live(0), [], "it waits");
         assert!(m.status_items(0)[1].hover(|_| String::new()).contains("by itself, as the Mac's load changes"));
         m.config_ts.items = all(&["a", "load"]);
-        assert_eq!((m.items_live(0), m.items_live(1)), (Some(("a", vec!["load".into()])), None));
+        assert_eq!((m.items_live(0), m.items_live(1)), (vec![(Some("a"), vec!["load".into()])], vec![]));
         assert_eq!(m.item_next(0, 0), Some((0, "a")));
         assert_eq!(step(&mut m, Step::ItemRead { id: "load".into() }, Origin::System), []);
         m.update(Action::Split { axis: Axis::Right, kind: crate::Kind::Terminal });
         m.update(Action::Zen.sent_by(Origin::User));
-        assert_eq!(m.items_live(0), None);
+        assert_eq!(m.items_live(0), []);
     }
 
     #[test]
@@ -692,7 +730,7 @@ mod tests {
         let (mut m, _) = on(vec![OwnStatus { live: true, ..own("load", 0) }], all(&["load"]));
         let says = |hash: &str, now, said: Result<Option<Item>, &str>| {
             let said = said.map_err(String::from);
-            Step::ItemLive { hash: hash.into(), id: "load".into(), now, said }
+            Step::ItemLive { hash: Some(hash.into()), id: "load".into(), now, said }
         };
         step(&mut m, says("other", 0, text("no")), Origin::System);
         assert_eq!(m.status_items(0)[0].item, None, "of another text");
@@ -701,18 +739,56 @@ mod tests {
         assert_eq!((place.text(), place.dim, place.hover(|_| "x".into()).as_str()), ("41%", false, "load\u{301}!"));
         step(&mut m, says("a", 1, Err("it froze")), Origin::System);
         assert!(m.status_items(1)[0].dim && !m.status_items(1)[0].off);
-        step(&mut m, Step::ItemOff { hash: "a".into(), id: "load".into() }, Origin::System);
+        step(&mut m, Step::ItemOff { hash: Some("a".into()), id: "load".into() }, Origin::System);
         assert!(m.status_items(1)[0].off && m.status_items(1)[0].hover(|_| "x".into()).ends_with("try again"));
         let click = || Step::ItemClick { id: "load".into(), axis: Axis::Down };
         assert_eq!(
             step(&mut m, click(), Origin::Socket).iter().filter(|e| matches!(e, Effect::ConfigTsAgain { .. })).count(),
             0
         );
-        assert_eq!(step(&mut m, click(), Origin::User), [Effect::ConfigTsAgain { id: "load".into() }]);
+        assert_eq!(step(&mut m, click(), Origin::User), [Effect::ConfigTsAgain { id: "load".into(), built_in: false }]);
         assert!(!m.status_items(1)[0].off);
-        step(&mut m, Step::ItemOff { hash: "a".into(), id: "load".into() }, Origin::System);
+        step(&mut m, Step::ItemOff { hash: Some("a".into()), id: "load".into() }, Origin::System);
         save(&mut m, "b", vec![OwnStatus { live: true, ..own("load", 0) }]);
         assert!(!m.status_items(1)[0].off, "a save is tried");
+    }
+
+    /// Ours is last, runs with no yes and with no file of theirs, goes first, and gives way to one of theirs, with none of its words.
+    #[test]
+    fn a_built_in_one_is_live_alone_last_and_gives_way_to_theirs() {
+        let mut m = Model::default();
+        let live = |id: &str| OwnStatus { live: true, ..own(id, 0) };
+        let statuses = vec![own("timed", M), live("load"), live("more")];
+        let ours = Registered { statuses, ..Registered::default() };
+        step(&mut m, Step::BuiltIn { said: Ok(ours) }, Origin::System);
+        let ids = |m: &Model| -> Vec<(String, bool, bool)> {
+            m.status_items(0).iter().map(|place| (place.own.id.clone(), place.built_in, place.waits)).collect()
+        };
+        assert_eq!(ids(&m), [("load".into(), true, false)], "not a timed one, which could run a program");
+        assert_eq!(m.items_live(0), [(None, vec!["load".into()])]);
+        assert_eq!(m.item_next(0, 0), None);
+        let said = Ok(Some(Item { text: "41%".into(), hover: Some(String::new()), ..Item::default() }));
+        step(&mut m, Step::ItemLive { hash: None, id: "load".into(), now: 0, said }, Origin::System);
+        assert_eq!(m.status_items(0)[0].text(), "41%");
+        assert_eq!(m.status_items(0)[0].hover(|_| String::new()), "load\u{301}!", "no empty line for no hover");
+        let read = Step::Read {
+            file: Some("a".into()),
+            on: Some("a".into()),
+            reloads: true,
+            saved: false,
+            items: Allowed::All,
+        };
+        step(&mut m, read, Origin::System);
+        let said = Ok(Registered { statuses: vec![own("x", M), own("y", M)], ..Registered::default() });
+        step(&mut m, Step::Ran { hash: "a".into(), said, taken: vec![] }, Origin::System);
+        assert_eq!(ids(&m).last(), Some(&("load".into(), true, false)));
+        assert_eq!(m.items_live(1), [], "the first to go");
+        assert_eq!(m.item_next(1, 0).map(|(_, id)| id), Some("x"), "theirs have their room");
+        save(&mut m, "b", vec![live("load")]);
+        assert_eq!(ids(&m), [("load".into(), false, true)], "theirs waits for its yes");
+        assert_eq!(m.status_items(0)[0].item, None);
+        m.update(Action::SetFeatures { features: crate::features::Features::default() }.sent_by(Origin::System));
+        assert_eq!(ids(&m), []);
     }
 
     #[test]
@@ -732,6 +808,7 @@ mod tests {
         let of = own("a", 0);
         let mut place = Place {
             own: &of,
+            built_in: false,
             waits: false,
             item: Some(&item),
             dim: false,

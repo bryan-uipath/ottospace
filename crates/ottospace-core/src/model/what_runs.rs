@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-use super::{Effect, Model};
+use super::{Effect, Model, own_status};
 use crate::ax::truncate;
 use crate::layout::Axis;
 use crate::spoken::one_line;
@@ -147,8 +147,9 @@ impl Model {
                 add(Of::Layer, &own.title, &own.title, "while you have it on in a city".into(), state);
             }
             for own in &all.statuses {
-                let state = match self.item_waits(own) {
+                let state = match !built_in && self.item_waits(own) {
                     true => State::Waits,
+                    false if built_in && own_status::replaced(self.config_ts_statuses(), own) => State::Replaced,
                     false if own.live => State::Live,
                     false => State::On,
                 };
@@ -157,7 +158,9 @@ impl Model {
         }
         // A live one has no run of its own that ended.
         for place in self.status_items(0).into_iter().filter(|place| place.own.live) {
-            let row = rows.iter_mut().find(|row| row.what.of == Of::Status && row.what.id == place.own.id);
+            let row = rows.iter_mut().find(|row| {
+                row.what.of == Of::Status && row.what.built_in == place.built_in && row.what.id == place.own.id
+            });
             let failed = place.failed.map(String::from);
             if let Some(row) = row.filter(|_| failed.is_some()) {
                 row.last = Some(Last { at: 0, took: 0, failed });

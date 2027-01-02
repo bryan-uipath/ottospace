@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel}
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
-use ottospace_core::live::{Do, File, Heard, Keeper};
+use ottospace_core::live::{Do, File, Heard, Keeper, OURS};
 use ottospace_core::model::own_status::Item;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -417,7 +417,7 @@ fn slept(up: Duration, wall: Duration) -> Option<u64> {
 
 /// What a file is called in the process: ours, or the user's `config.ts`.
 pub(crate) fn name(built_in: bool) -> &'static str {
-    if built_in { "ours" } else { "yours" }
+    if built_in { OURS } else { "yours" }
 }
 
 #[cfg(test)]

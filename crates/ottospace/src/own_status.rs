@@ -4,7 +4,7 @@
 use gpui::{AnyView, Context, Div, Stateful, Window, div, prelude::*, px, svg};
 use ottospace_core::live::File;
 use ottospace_core::model::config_ts::Step;
-use ottospace_core::model::own_status::{Icon, LOCKED_MS, MOST, Place, Tone};
+use ottospace_core::model::own_status::{Icon, LOCKED_MS, PLACES, Place, Tone};
 use ottospace_core::{Action, Axis, Origin, theme};
 
 use crate::live::{Live, name};
@@ -88,10 +88,15 @@ impl Workspace {
     /// Tells the live process what is live now, and the Mac's load.
     pub(crate) fn tick_live_items(&mut self, window: &Window) {
         let live = self.model.items_live(self.status_fit.get().items_hidden);
-        let file = live.map(|(hash, ids)| File { name: name(false).into(), hash: hash.into(), ids });
+        let file = |(hash, ids): (Option<&str>, _)| File {
+            name: name(hash.is_none()).into(),
+            hash: hash.unwrap_or_default().into(),
+            ids,
+        };
+        let files: Vec<File> = live.into_iter().map(file).collect();
         // SAFETY: GPUI's own view, on the main thread.
         let shows = || crate::ns_view(window).is_some_and(|view| unsafe { ottospace_mac::window::visible(view) });
-        let want: Vec<File> = file.filter(|_| shows()).into_iter().collect();
+        let want = if files.is_empty() || !shows() { Vec::new() } else { files };
         if let Some(reader) = &self.usage_reader {
             reader.whole.store(!want.is_empty(), std::sync::atomic::Ordering::Relaxed);
         }
@@ -105,8 +110,8 @@ impl Workspace {
     }
 
     /// Each place's width with its gap, for `status_bar::fit`.
-    pub(crate) fn item_widths(&self, window: &Window) -> [f32; MOST] {
-        let mut all = [0.; MOST];
+    pub(crate) fn item_widths(&self, window: &Window) -> [f32; PLACES] {
+        let mut all = [0.; PLACES];
         for (width, place) in all.iter_mut().zip(self.model.status_items(now_ms())) {
             *width = place_width(&place, window) + GAP;
         }
@@ -194,7 +199,7 @@ impl Workspace {
         let marks = self.marks.borrow();
         let item = |(at, place): (usize, Place)| {
             let drawn = marks.get(&crate::Mark::StatusItem(at)).copied().map(rect);
-            serde_json::json!({ "every_ms": place.own.every, "live": place.own.live, "off": place.off, "waits": place.waits, "read": place.read.is_some(),
+            serde_json::json!({ "every_ms": place.own.every, "built_in": place.built_in, "live": place.own.live, "off": place.off, "waits": place.waits, "read": place.read.is_some(),
                 "failed": place.failed.is_some(), "dim": place.dim, "opens": place.opens(), "rect": drawn })
         };
         self.model.status_items(now_ms()).into_iter().enumerate().map(item).collect()
