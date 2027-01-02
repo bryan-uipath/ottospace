@@ -34,9 +34,13 @@ const LOOK_MOST: usize = 1600;
 pub(crate) enum WebAct {
     /// A click in the middle of a node of the page's tree, by its `ref`.
     Click(u64, Button),
+    /// The pointer onto the middle of a node, by its `ref`, and left there.
+    Hover(u64),
     /// Text typed into a field, by its `ref`. `replace`: in place of what it holds. `shown`: only one
     /// that has the keys already or has nothing drawn over it (a loading page's cover).
     Type { node: u64, text: String, replace: bool, shown: bool },
+    /// An option of a native `<select>`, by its `ref`, by its label.
+    Select(u64, String),
     /// A named key (`ax_web::key`).
     Key(String),
     /// Scrolled, in points, down positive.
@@ -52,7 +56,9 @@ impl WebAct {
     fn used(&self) -> AppUse {
         match self {
             WebAct::Click(..) => AppUse::Click,
+            WebAct::Hover(_) => AppUse::Hover,
             WebAct::Type { .. } => AppUse::Type,
+            WebAct::Select(..) => AppUse::Select,
             WebAct::Key(_) => AppUse::Key,
             WebAct::Scroll(_) => AppUse::Scroll,
             WebAct::Go(_) => AppUse::Go,
@@ -75,7 +81,9 @@ impl WebAct {
     fn done(&self) -> &'static str {
         match self {
             WebAct::Click(..) => "click",
+            WebAct::Hover(_) => "hover",
             WebAct::Type { .. } => "type",
+            WebAct::Select(..) => "select",
             WebAct::Key(_) => "key",
             WebAct::Scroll(_) => "scroll",
             WebAct::Go(_) => "go",
@@ -112,21 +120,23 @@ impl Workspace {
 }
 
 /// Why an act was not done. `early`: nothing had reached the page, and it may pass by itself (the
-/// node gone, covered, not drawn yet): a list of steps tries again.
+/// node gone, covered, not drawn yet): a list of steps tries again. `options`: the page's own words,
+/// so apart from `why`.
 struct Undone {
     why: String,
     early: bool,
+    options: Option<Vec<String>>,
 }
 
 impl Undone {
     fn early(why: String) -> Self {
-        Self { why, early: true }
+        Self { why, early: true, options: None }
     }
 }
 
 impl<T: Into<String>> From<T> for Undone {
     fn from(why: T) -> Self {
-        Self { why: why.into(), early: false }
+        Self { why: why.into(), early: false, options: None }
     }
 }
 
@@ -137,6 +147,11 @@ const CRASHED: &str = "the page crashed";
 const INSPECTED: &str = "this page's DevTools is open: run it in their Console";
 /// A right-click the page did not take, and how long Chromium's ask for a menu is waited for.
 const NO_MENU: &str = "the page showed no menu of its own; the browser's menu is never opened for an agent";
+/// A `<select>` already at the option asked for.
+const CHOSEN: &str = "it was chosen already: the page heard nothing";
+/// The most options named when none or several fit, and of each label.
+const OPTIONS_MOST: usize = 50;
+const LABEL_MOST: usize = 100;
 const MENU_WAIT: std::time::Duration = std::time::Duration::from_millis(300);
 const NO_PAGE: &str = "no page open in this pane: it opens once on show";
 const GONE: &str = "agent mode is no longer See and act on this pane";
@@ -2126,6 +2141,8 @@ enum Aim {
 struct Sent {
     act: u64,
     aim: Aim,
+    /// The option it chose, as the page names it: what was asked for may be a part.
+    chose: Option<String>,
 }
 
 /// The box around a content quad (`DOM.getContentQuads`: four corners, x then y).
@@ -2167,7 +2184,7 @@ fn stamp(
 /// The act's number, once its first event `asked` reached the page.
 fn mark_sent<T>(asked: &Result<T, String>, act: Option<u64>, aim: Aim) -> Option<Sent> {
     let act = act?;
-    reached(asked).then_some(Sent { act, aim })
+    reached(asked).then_some(Sent { act, aim, chose: None })
 }
 
 /// What an act's ghost cursor says: the act, what it typed or set, and its agent's status.
@@ -2185,11 +2202,12 @@ async fn ghost(
     cx: &mut gpui::AsyncWindowContext,
     pane: PaneId,
     (task, pass): (TaskId, Option<&Pass>),
-    tells: Tells,
+    mut tells: Tells,
     sent: Option<Sent>,
     ok: bool,
 ) {
     let Some(sent) = sent else { return };
+    tells.typed = sent.chose.or(tells.typed);
     let target = aimed(this, cx, pane, (task, pass, Level::Act), sent.aim).await;
     let _ = this.update_in(cx, |this, window, cx| {
         this.ghost_act(pane, (task, sent.act), tells, target, ok, window, cx);
@@ -2330,6 +2348,16 @@ async fn web_act(
                 }
             }
         }
+        WebAct::Hover(node) => {
+            let (quad, x, y) = reachable(this, cx, pane, who, node).await?;
+            let act = stamp(this, cx, may)?;
+            // Before the move: the user's own right after it ends this hover, and is noted.
+            let _ = this.update(cx, |this, _| this.web.hover(pane, true));
+            let event = json!({ "type": "mouseMoved", "x": x, "y": y, "button": "none" });
+            let moved = ask(this, cx, pane, who, "Input.dispatchMouseEvent", event).await;
+            *sent = mark_sent(&moved, act, Aim::After(node, quad_box(&quad)));
+            moved?;
+        }
         WebAct::Type { node, text, replace, shown } => {
             let (_, name, attributes) =
                 describe(this, cx, pane, who, json!({ "backendNodeId": node })).await.map_err(gone(node))?;
@@ -2363,6 +2391,37 @@ async fn web_act(
             let typed = ask(this, cx, pane, who, "Input.insertText", json!({ "text": text })).await;
             *sent = mark_sent(&typed, act, Aim::After(node, None));
             typed?;
+        }
+        WebAct::Select(node, option) => {
+            let (quad, ..) = reachable(this, cx, pane, who, node).await?;
+            let object = ask(this, cx, pane, who, "DOM.resolveNode", json!({ "backendNodeId": node }));
+            let object = object.await.map_err(gone(node))?["object"]["objectId"].clone();
+            let call = |script: &str, arguments: serde_json::Value, acts: bool| {
+                json!({ "objectId": object, "functionDeclaration": script, "arguments": arguments,
+                        "returnByValue": true, "userGesture": acts })
+            };
+            let read = ask(this, cx, pane, who, "Runtime.callFunctionOn", call(OPTIONS, json!([]), false)).await;
+            let options = read.map_err(gone(node))?["result"]["value"].take();
+            let Ok(options) = serde_json::from_value::<Vec<ottospace_core::web_steps::Choice>>(options) else {
+                return Err(format!("node {node} is no native <select>: click it, then its option").into());
+            };
+            let at = ottospace_core::web_steps::choose(&options, &option).map_err(|why| {
+                let label =
+                    |choice: &ottospace_core::web_steps::Choice| choice.label.chars().take(LABEL_MOST).collect();
+                let options = options.iter().filter(|choice| !choice.off).take(OPTIONS_MOST).map(label).collect();
+                // The page may still be filling it.
+                Undone { options: Some(options), ..Undone::early(format!("{why} (`captured.options`)")) }
+            })?;
+            let act = stamp(this, cx, may)?;
+            let arguments = json!([{ "value": at }, { "value": options[at].label }]);
+            let chose = ask(this, cx, pane, who, "Runtime.callFunctionOn", call(CHOOSE, arguments, true)).await;
+            *sent = mark_sent(&chose, act, Aim::After(node, quad_box(&quad)))
+                .map(|sent| Sent { chose: Some(options[at].label.clone()), ..sent });
+            match chose?["result"]["value"].as_str() {
+                Some("chosen") => {}
+                Some("already") => return Ok(Some(CHOSEN)),
+                _ => return Err(Undone::early("its options changed meanwhile".into())),
+            }
         }
         WebAct::Key(name) => {
             let key = ottospace_core::ax_web::key(&name).ok_or_else(|| format!("no key {name:?}"))?;
@@ -2549,6 +2608,19 @@ async fn web_read(
 const HIT: &str = "function (x, y) { const root = this.getRootNode(); \
     const hit = (root.elementFromPoint ? root : document).elementFromPoint(x, y); \
     return !!hit && (hit === this || this.contains(hit) || (this.nodeType === 3 && hit.contains(this))); }";
+
+/// A native `<select>`'s options (`web_steps::Choice`), each `label` as it is drawn; anything else: null.
+const OPTIONS: &str = "function () { return this.localName !== 'select' ? null : Array.from(this.options, o => \
+    ({ label: o.label, off: o.matches(':disabled') || o.hidden })); }";
+
+/// Chooses the option at `at` if, given the keys, it still says `label`, as a hand does: then `input` and
+/// `change`; neither if it was chosen already. Its list is the system's own popup, which no event of
+/// the page's reaches, and a page off show opens none.
+const CHOOSE: &str = "function (at, label) { this.focus(); const o = this.options[at]; \
+    if (!o || o.label !== label || o.matches(':disabled') || o.hidden) return 'gone'; \
+    if (o.selected && this.selectedOptions.length === 1) return 'already'; this.selectedIndex = at; \
+    this.dispatchEvent(new Event('input', { bubbles: true, composed: true })); \
+    this.dispatchEvent(new Event('change', { bubbles: true })); return 'chosen'; }";
 
 /// What has the keys in the page, followed into shadow roots: its node id, name and attributes.
 const ACTIVE: &str = "(() => { let e = document.activeElement; \

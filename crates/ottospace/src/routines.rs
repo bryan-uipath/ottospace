@@ -325,7 +325,8 @@ impl Workspace {
                     let (open, run, menu) = (routine.name.clone(), routine.name.clone(), routine.name.clone());
                     // ⋯ on hover (always while sneak labels, or its menu open): Open file, Delete routine….
                     let menu_open = menu_of == Some(routine.name.as_str());
-                    let menu = MenuOf::Row(ListRow::Routine(menu));
+                    let row_of = ListRow::Routine(menu);
+                    let menu = MenuOf::Row(row_of.clone());
                     let dots = self.row_dots(("routine-menu", at), format!("routine-menu:{at}"), menu, cx);
                     // A run whose agent runs (or is resuming): ■ stops it. Else ▶ runs one now.
                     let at_work = self.model.routine_stoppable(&routine.name);
@@ -474,6 +475,9 @@ impl Workspace {
                     let row = row.child(meta).child(end).on_click(cx.listener(move |this, _, window, cx| {
                         this.dispatch(Action::RoutineRuns { name: open.clone() }, this.input, window, cx);
                     }));
+                    let row = row
+                        .child(self.controls.mark(format!("routine-row:{at}")))
+                        .on_mouse_down(gpui::MouseButton::Right, Self::right_click_menu(row_of, cx));
                     let runs = if shown { self.routine_run_rows(&runs, &mut listed, now, cx) } else { Vec::new() };
                     let left = board_said(asked, queued);
                     (row, tip(routine, left, &self.model.routine_runner(routine), armed, paused, last, &home), runs)
@@ -516,7 +520,8 @@ impl Workspace {
                 let headline = run.verdict.as_ref().map(|v| v.headline.clone()).unwrap_or_default();
                 let control = format!("routine-runrow:{id}");
                 // ⋯ on hover (always while sneak labels, or its menu open): Discuss.
-                let menu = MenuOf::Row(ListRow::RoutineRun(id));
+                let row_of = ListRow::RoutineRun(id);
+                let menu = MenuOf::Row(row_of.clone());
                 let menu_open = self.model.row_menu_of() == Some(&menu);
                 let dots = self.row_dots(("routine-runmenu", id as usize), format!("routine-runmenu:{id}"), menu, cx);
                 let dots = crate::words::words("routine-runrow", self.model.sneak.is_some() || menu_open)
@@ -534,6 +539,7 @@ impl Workspace {
                     .child(cut_text(headline).flex_1())
                     .child(self.controls.mark(control))
                     .child(dots)
+                    .on_mouse_down(gpui::MouseButton::Right, Self::right_click_menu(row_of, cx))
                     // No tooltip while its menu is open: it would cover the menu.
                     .when(!menu_open, |row| {
                         row.tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))

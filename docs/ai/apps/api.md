@@ -1,7 +1,7 @@
 # What an app can call: `taloplex`
 
-A proposal, 2026-12-24; built: `ready`, `store`, `theme.kind` and `on("theme")`. Bryan: "we'll need to define the apis (like otto.ai.ask,
-otto.windows or something, etc)". Permissions, `fetch`, `open`, a pull request to `propose` and the widget's view: 2026-12-29,
+A proposal, 2026-12-24; built: `ready`, `store`, `theme.kind`, `on("theme")`, `fetch`, `open` and their permissions. Bryan: "we'll need to define the apis (like otto.ai.ask,
+otto.windows or something, etc)". A pull request to `propose` and the widget's view: 2026-12-29,
 not built. The rest of the design is in [plan.md](plan.md).
 
 **The name** (decided 2026-12-29; the code follows): `taloplex`. It was `otto`: that global, and the twelve colour variables that shipped
@@ -48,9 +48,9 @@ Bryan, 2026-12-29: "a set of permissions for apps too (network, agent, etc)".
 | `windows` | `taloplex.windows` | by app, read only |
 
 **One mechanism for every kind** (Bryan, 2026-12-30: "a general permission mechanism … is it ok that it: fetches, uses gh,
-can read app windows or web panes, can read tasks, etc"). Proposed. Built today for `network` alone (#1888), its login in #1889:
-the list in `app.json`, the card, the answers in `apps.json`, Take back. A kind adds a line to those, never a card or a file
-of its own.
+can read app windows or web panes, can read tasks, etc"). Built today for `network`, its login too, and `links`:
+the list in `app.json`, the dialog, the answers in `apps.json`, the row's hover, Take back. A kind adds a line to those, never
+a dialog or a file of its own.
 
 | Kind | Asked for each | Levels | What it gives away |
 |---|---|---|---|
@@ -74,35 +74,40 @@ of its own.
 - **For apps alone.** `config.ts` runs as you once turned on ([taloplex-api.md](../taloplex-api.md), "Trust stays apart").
 
 - **Asked as the app opens, all in one dialog** (Bryan, 2026-12-31: "we should just be presented with the full list when we
-  start the app"; until that is built, a card for each at its first use, #1888). It lists every line of `uses` not answered
+  start the app"). It lists every line of `uses` not answered
   yet: what it lets the app do, a switch for each, then one line for where what it reads could go, all of them together.
   - Block all, or Allow selected: a line left off is blocked. × is "not now": nothing is kept, and it asks as the app next
     opens.
-  - Proposed: a line that acts as you or runs code starts switched off.
+  - A line that changes things as you or runs code starts switched off. Writing to a host without a login starts on: it
+    is no act of yours.
+  - What carries your login is listed first. Allow works once every line was whole on show; a pane with no room for one line
+    and the buttons asks for a larger one. A host is whole in its own row; the last line names three, then how many more.
   - One line alone is the plain card: Block, Allow.
   - A line the app adds later is asked alone, as it next opens.
-  - The page draws behind it. A call that needs a line not answered waits; a blocked one fails with `not_approved`, and is
+  - The page draws behind it. A fetch that needs a line not answered waits, and a link opens nothing until clicked again; a blocked one fails with `not_approved`, and is
     not asked again until you change it. Only you answer, never a client, and by a click.
 - **Kept in `~/.ottospace/apps.json`**, outside the app's folder: neither its page nor its builder can grant anything.
 - **Editing your own app's page never asks again.** A new or changed line does, for that line. A line taken out ends its
   grant; the app's folder gone, all of them, so a later app of that name starts with none.
-- **A repository's app** may be someone else's page. Today its grants are its checkout's (as its id is), and end when any
-  file of its folder changes, by a pull too. So each new worktree asks again, of the same files. To change (decided
-  2026-12-31):
+- **A repository's app** may be someone else's page (decided 2026-12-31; built):
   - **Your answers are the repository's, for those files.** The same app with the same files in another worktree of it asks
     nothing. Another repository's asks for itself, whatever its files.
   - **To change (agreed 2027-01-01): [permissions.md](../permissions.md).** **Changed files ask again** as it opens, and the dialog says they changed since you allowed them. The answers for the
-    files before stay, for the worktrees that still have them.
+    files before stay, for the worktrees that still have them: the last 8 versions answered.
   - **Taking one back** does so in every worktree of the repository, for any files.
   - **The dialog and the row's hover name the repository**: "from flow-workbench"; one of your own says "yours".
   - Its files list what it needs, and never grant it.
-  - To settle in the build: what makes two checkouts one repository. Not a name or a remote alone, which a clone can claim.
+  - **One repository** is one git common directory, by its path and which folder it is, as Taloplex reads it: a worktree's
+    `.git` file counts only if git's record there names that worktree back (`repos::shared_git`). Never a name or a remote.
+    Anything else is its checkout's alone, and asks.
+  - Answers kept by checkout before this are dropped, and asked once more: they say nothing of the repository.
   - Your own Keep there ends none. `sources` and `run` end at each
   new commit of the checkout as well: a pull may change the program and not the line.
 - **What it keeps, too.** A repository's app has one store for all its checkouts today: a branch with no grant could
   read what another read with yours. One that lists anything here keeps its data by checkout.
 - **What it reads can leave** by a host or a site it lists. So a card for `network`, `links`, `windows` or `sources`
-  names all of those the app has, and says if it already keeps what it read.
+  names all of those the app has, and says it can send anything the app saves: a yes outlasts the dialog, so whether
+  something is saved yet is not asked. For a repository's app, in any worktree: the yes is for the same files in each.
 - **A card takes no ↵ from typing already under way**, nor does the new-task box a proposal opens.
 - **Resting the pointer on an app's row shows it** (Bryan, 2026-12-31: "hovering over the app should show what permissions it
   needs"): each line it lists, and whether you allowed it, blocked it or were not asked yet. The same for the row in list
@@ -176,11 +181,16 @@ call that would write over the network, open a link, propose a task or raise a p
   not reach it.
 - 1 MB out, 5 MB back, 30 s, 4 at a time; only while the app shows.
 
-**`taloplex.open`.** An app's links open nothing today. This opens a site listed in `links`, `https:` only: a click in a web
-pane beside the app, a ⌘click in your browser (decided 2026-12-30), as links in a conversation do.
+**`taloplex.open`** (built). Opens a site listed in `links`, `https:` only: a click in a web
+pane beside the app, a ⌘click in your browser (decided 2026-12-30), in your default profile.
+
+- **An app's links share one web pane** (`Apps.beside`, by the app's pane): a click goes there, in place of the page it showed,
+  until you close it or make it yours (`web::used`: typed, clicked, pasted, dropped a file, went elsewhere; or moved it, opened DevTools on it, or
+  changed its profile). Then the next gets its own. A page's own redirect is not yours. A pane already on that very address is
+  shown as it is. The page can't name a pane, nor learn what is in one.
 
 - Only as you click or press ↵ in the page, by ottospace's own record of your input, never the page's word nor an
-  agent's click. One opening a click.
+  agent's click. One opening a click, within 2 s of it (`Pages::applet_clicked`). Never in a draft.
 - An `<a href>` to a listed site does the same. Any other link still opens nothing.
 - ottospace reads ⌘ from its own record of the click too. The app does not choose where it opens.
 - An address can carry data out, and the site may send your browser on to another. The list holds the first step alone.

@@ -32,8 +32,7 @@ fix. Here the document is the user's and they are in the conversation.
   none, the message and the task, and they are told so.
 - The checkout as it is now. `AddWorktree { from }` leaves **untracked files** behind, so a proposal just written would
   be missing: the untracked files its handoff names (`files`) go too, never ignored ones, and members are told which others stayed.
-- The task's **permission mode** as it is now. A runner that has none (Codex) joins by its own rules, and the board says
-  so. Refusing it, as first planned, would refuse `@astra` in every task on Claude Code.
+- The task's **permission mode** as it is now, on Claude Code and Codex alike.
 - An alias (`@opus`) settled to its model when sent. The next round's `@opus` is the newest then.
 - A new session each round, given that round's message, the handoff and what was adopted. Not its old answer: it reviews
   the document as it is. (To test: whether showing it its old points finds more.)

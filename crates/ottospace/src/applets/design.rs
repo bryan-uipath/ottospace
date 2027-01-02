@@ -80,7 +80,7 @@ enum Told {
     /// The draft went back to this.
     Back(Both),
     /// The draft is the app. A repository's: its folder's stamp before, and after.
-    Kept(Option<(String, String)>),
+    Kept(Option<[String; 3]>),
     News(DesignNews),
 }
 
@@ -347,8 +347,8 @@ impl Files {
     }
 
     /// The draft becomes the app, one commit named by its comments. Refused if the app changed since. A repository's
-    /// says its stamp before and after: this Keep ends none of the user's answers to it.
-    fn keep(&self) -> Said<Option<(String, String)>> {
+    /// says which it is (`repository`), and its stamp before and after: this Keep ends none of the user's answers to it.
+    fn keep(&self) -> Said<Option<[String; 3]>> {
         let changed = || "The app changed outside Design since: discard the draft, or put the app back".to_string();
         let head = self.at("HEAD^{commit}").ok_or("the app has no version yet")?;
         let was = self.both_at(&head)?;
@@ -370,7 +370,7 @@ impl Files {
         let stamp = || ottospace_routines::applets::contents(&self.app);
         let stamps = (self.repo != self.app).then(|| {
             let (before, after) = (stamp()?, ottospace_routines::applets::contents_with(&self.app, &both.files())?);
-            (stamp()? == before).then_some((before, after))
+            (stamp()? == before).then_some([super::repository(&self.app)?, before, after])
         });
         let written = now.and_then(|()| {
             // One of the two may be written before it fails: both as they were.
@@ -549,6 +549,8 @@ impl Workspace {
                 }
             }
             DesignJob::Close => {
+                // A click in the draft opens nothing by the app it became.
+                self.web.applets_turn();
                 let shown = self.applets.designs.shown.take_if(|shown| shown.id == id);
                 // The pane may be gone, or never have shown a draft.
                 if let Some(shown) = shown
@@ -737,9 +739,8 @@ impl Workspace {
                 Told::Kept(stamps) => {
                     shown.kept = Some(shown.draft.clone());
                     (shown.seen, shown.based) = (Some(Arc::from(&shown.draft.page[..])), true);
-                    let app = self.model.design.as_ref().filter(|design| design.id == id).map(|d| d.app.clone());
-                    if let Some((app, (was, now))) = app.zip(stamps) {
-                        self.dispatch(Action::AppletKept { id: app, was, now }, Origin::System, window, cx);
+                    if let Some([repository, was, now]) = stamps {
+                        self.dispatch(Action::AppletKept { repository, was, now }, Origin::System, window, cx);
                     }
                     // Its title may be another: the app's name, where `app.json` gives none.
                     self.applets_read();
@@ -983,7 +984,8 @@ mod tests {
         let was = ottospace_routines::applets::contents(&files.app).unwrap();
         let stamps = files.keep().unwrap();
         let now = ottospace_routines::applets::contents(&files.app).unwrap();
-        assert_eq!((about(&files).as_str(), stamps), (asks, Some((was, now))));
+        let repository = super::super::repository(&files.app).unwrap();
+        assert_eq!((about(&files).as_str(), stamps), (asks, Some([repository, was, now])));
         // Changed outside meanwhile: never kept over.
         change(&files, "two", "Bigger");
         std::fs::write(files.app.join(ABOUT), "{}").unwrap();

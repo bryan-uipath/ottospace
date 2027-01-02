@@ -4,7 +4,7 @@
 //! or spoken). A tag typed in the line still wins over its picker's; taking a row takes it out.
 //! ⌥↵ on an agent makes it the default (`default_agent`), the user's act alone. The effort's (`!`)
 //! shows beside the agent's while its runner and model take effort levels: `@claude@high` in the line.
-//! Then the permission mode's (`?`), while its runner takes one: never typed, the user's alone.
+//! Then the permission mode's (`?`): never typed, the user's alone.
 
 use serde::Serialize;
 
@@ -154,17 +154,10 @@ impl Model {
         self.box_read().compose_pickers()
     }
 
-    /// Whether `agent` starts in a permission mode the user can pick: its runner takes one.
-    pub(super) fn takes_mode(&self, agent: &str) -> bool {
-        self.agent(agent).runner.is_some_and(|runner| runner.spec().terminal.mode_flag.is_some())
-    }
-
     /// The mode the box's own agent (a call's mediator) starts in. The user's own ↵ alone: a client's line never starts
     /// in a mode they picked.
     pub(super) fn chosen_permission(&self) -> Option<agents::Permission> {
-        self.compose_picked.permission.filter(|_| {
-            self.by_user && !self.box_sends() && self.compose_plan().is_some_and(|plan| self.takes_mode(&plan.agent))
-        })
+        self.compose_picked.permission.filter(|_| self.by_user && !self.box_sends())
     }
 
     /// The level the box's task starts with on its worker: the user's own ↵ alone, as `chosen_permission`.

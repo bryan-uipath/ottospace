@@ -211,10 +211,8 @@ impl Workspace {
     /// (else its repository) and how long ago. The rest is in its hover card, as Elsewhere's.
     pub(crate) fn render_history_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let rows = self.model.history_rows();
-        let empty = rows.is_empty().then(|| {
-            let hint = "No sessions yet: Claude Code and Codex sessions in your listed repositories show here.";
-            div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(hint)
-        });
+        let empty =
+            rows.is_empty().then(|| div().px_2().text_xs().text_color(rgb(theme::MUTED)).child("No sessions yet"));
         let drawn = rows.into_iter().enumerate().map(|(at, row)| {
             // As Elsewhere's: amber while it needs you, lit while it works.
             let color = match (row.waits_for, row.active) {

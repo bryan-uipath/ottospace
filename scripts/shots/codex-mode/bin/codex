@@ -1,0 +1,2 @@
+#!/bin/sh
+exec "{REPO}/crates/ottospace-agents/tests/fakes/codex" "$@"

@@ -200,7 +200,9 @@ pub(crate) fn aimable(target: Option<Rect>) -> Option<Rect> {
 pub(crate) fn words(kind: AppUse) -> &'static str {
     match kind {
         AppUse::Click => "clicked",
+        AppUse::Hover => "pointed",
         AppUse::Type => "typed",
+        AppUse::Select => "chose an option",
         AppUse::Key => "pressed a key",
         AppUse::Scroll => "scrolled",
         AppUse::Go => "went to an address",
@@ -278,7 +280,9 @@ impl Act {
         let (did, name) = match self.kind {
             AppUse::Click if self.right => ("right-clicked", "right-click"),
             AppUse::Click => (words(self.kind), "click"),
+            AppUse::Hover => (words(self.kind), "hover"),
             AppUse::Type => (words(self.kind), "typing"),
+            AppUse::Select => ("chose", "choosing"),
             AppUse::Key => (words(self.kind), "key press"),
             AppUse::Scroll => (words(self.kind), "scroll"),
             AppUse::Go => (words(self.kind), "going there"),
@@ -355,7 +359,7 @@ impl Act {
             (_, _, kind) if kind.whole() => Mark::Whole,
             (_, None, AppUse::Go) => Mark::Address,
             (_, None, _) => Mark::Words,
-            (_, Some(_), AppUse::Type | AppUse::Set) => Mark::Wash,
+            (_, Some(_), AppUse::Type | AppUse::Select | AppUse::Set) => Mark::Wash,
             (_, Some(_), AppUse::Key) => Mark::KeyCap,
             (_, Some(_), _) => Mark::Ring,
         }
