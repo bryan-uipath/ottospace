@@ -131,6 +131,7 @@ mod explorer_pane;
 mod factories;
 mod factory_floor;
 mod factory_land;
+mod factory_past;
 mod factory_store;
 mod features;
 mod field;

@@ -487,7 +487,7 @@ impl State {
     }
 
     /// The last entry's number.
-    pub(crate) fn last_entry(&self) -> u64 {
+    pub fn last_entry(&self) -> u64 {
         self.last
     }
 
@@ -574,6 +574,11 @@ impl Model {
             return false;
         }
         let Some(factory) = self.factory_shown(pane).filter(|_| self.by_user) else { return true };
+        // What is past takes no more orders: only its conversations open, and the factory can be turned off.
+        let past = self.factory_canvas(pane).then.is_some();
+        if past && !matches!(step, Step::Open(_) | Step::Try { .. } | Step::Power(false)) {
+            return true;
+        }
         let Some(log) = self.factory_log(factory) else { return true };
         let (file, at) = (factory.file.clone(), self.now);
         let event = match step {
@@ -588,7 +593,11 @@ impl Model {
                 None
             }
             Step::Open(packet) => {
-                self.packet_open(&file, *packet, effects);
+                self.packet_open(self.packet_task(&file, *packet), effects);
+                None
+            }
+            Step::Try { packet, attempt } => {
+                self.packet_open(self.packet_try(&file, *packet, *attempt), effects);
                 None
             }
             // Its why is typed (`packet_submit`).
@@ -641,8 +650,10 @@ impl Model {
             && let Err(why) = state.apply(entry)
         {
             *log = Err(why);
+            self.factory_entries_read(file, None);
             return;
         }
+        self.factories.entries.entry(file.into()).or_default().push(entry.clone());
         self.packet_started(file, entry, effects);
         // The one typed is kept: the field waits for the next.
         if let Event::Added { station: to, .. } = &entry.event
@@ -671,7 +682,10 @@ impl Model {
             packet.is_some_and(|packet| packet.station == station && self.packet_returns(factory, packet))
         };
         let open = torn || back.map_or(queue, returns) && self.factory_shown(pane).is_some();
-        here && open && canvas.picked.as_deref() == Some(station) && self.factory_log(factory).is_some()
+        here && open
+            && canvas.then.is_none()
+            && canvas.picked.as_deref() == Some(station)
+            && self.factory_log(factory).is_some()
     }
 
     /// A packet being typed goes with its card.

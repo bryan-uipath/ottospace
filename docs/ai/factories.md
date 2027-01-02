@@ -4,7 +4,7 @@ A factory is a file that connects routines, agents, queues and gates: a routine 
 is an item, and the item goes from station to station until a pull request lands or it comes to the user.
 
 Built (`factories` flag): files are read, checked, listed and drawn as a city; its routines ("Finds") and the user add work
-to its queues, kept in its log, and the user, or the queue itself, sends each to an agent ("Runs"). A fix goes on to a reviewer by itself ("Reviews"). What it approves is handed to whoever merges ("Landing"). Next: replaying the log.
+to its queues, kept in its log, and the user, or the queue itself, sends each to an agent ("Runs"). A fix goes on to a reviewer by itself ("Reviews"). What it approves is handed to whoever merges ("Landing"). What was so is its log, replayed ("Replay").
 
 ## Files
 
@@ -110,7 +110,9 @@ If a station does not read, the graph's rules wait for it: they would report its
 | City: the work in it, the demo | `ottospace-core/src/factory_work.rs` |
 | Log: what an entry says, what they add up to | `ottospace-core/src/factory_log.rs` |
 | Log: on disk | `ottospace/src/factory_store.rs` |
+| Its past: what a moment shows, a packet's trail | `ottospace-core/src/model/factory_past.rs` |
 | City: its picture, names, cards | `ottospace/src/factory_floor.rs` |
+| City: the time bar, its play, a trail's card | `ottospace/src/factory_past.rs` |
 
 ## City
 
@@ -223,7 +225,7 @@ The reviewer here is the only one: a repository whose rules ask for more has the
 ## Log
 
 A factory's work is its log and nothing else: `<home>/factory-runs/<file's name>-<hash of its path>/log.jsonl`, an
-`Entry` a line. What is so now is the log replayed whole; what was so at some moment is less of it (rewind, later).
+`Entry` a line. What is so now is the log replayed whole; what was so at some moment is less of it ("Replay").
 
 - **On disk, then so.** The core asks for an entry (`Effect::FactoryLog`); the shell writes and syncs it; only then does
   the state change (`Action::FactoryLogged`). A write that fails changes nothing and says so.
@@ -236,5 +238,16 @@ A factory's work is its log and nothing else: `<home>/factory-runs/<file's name>
 - **The user's alone**, but that a look at GitHub moves what is at a gate, an agent ends the try it was sent, a routine's run adds what it found (`factory_result`), and a try starts
   by itself from a queue with `release: auto` or after an agent (`Factory::releases`).
 - A packet whose station went from the file shows in the first queue, one an agent works on too, with Stop: none is out of sight.
+
+## Replay
+
+- **A moment is a fold of less.** `Canvas.then` is the log replayed up to one entry, a pane's own; what is so goes on behind it. No
+  second record, so it cannot tell another story.
+- **Nothing to press.** In the past the core takes no order but to open a conversation or turn the factory off.
+- **A trail** is the entries of one packet, the find it came of first: a line a try, what its label did left out. Each try has its task, so its conversation.
+- **Played** (`Step::Play`), it goes entry by entry, each drawn as it moved then (`Rides`, twice as fast, `Anim::FactoryReplay`); what moves
+  nothing on the city is passed over. The shell says when one is over (`Step::Next`), naming it: a click since goes first.
+- The city is drawn with the file as it is now: a station gone since has its packets in the first queue, as now.
+- A pull request's state and whose turn a packet was are not in the log: every agent sent one then shows at work.
 
 Not yet: how old or large a log may grow. It holds what the user types, what each agent was told and what it said.
