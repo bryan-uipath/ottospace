@@ -1,0 +1,47 @@
+# A repository's app allowed in its main checkout (`apps` flag), then opened in two more worktrees: one with the same files,
+# which asks nothing, and one whose files changed, which says so; then its ⋯. A stand-in for curl.
+{"env": {"OTTOSPACE_E2E_WEB": "1", "OTTOSPACE_FEATURES": "apps", "OTTOSPACE_REPOS": "{ROOT}/canvas", "OTTOSPACE_CURL": "{ROOT}/bin/curl"}}
+{"write": "bin/curl", "text": "#!/bin/sh\ncat > /dev/null\nprintf 'made up'\nprintf 200 >&2\n", "executable": true, "first": true}
+{"write": "canvas/.git/HEAD", "text": "ref: refs/heads/main\n", "first": true}
+{"write": "canvas/.ottospace/apps/bench/app.json", "text": "{\"name\": \"Render bench\", \"uses\": {\"network\": {\"api.example.com\": {\"access\": \"read\"}}}}", "first": true}
+{"write": "canvas/.ottospace/apps/bench/index.html", "text": "<body style='padding:320px 32px 0'><h1>Render bench</h1><p>Frames, before and after: 58 → 60<script type=module>taloplex.ready()</script>", "first": true}
+{"write": "canvas/.git/worktrees/same/HEAD", "text": "ref: refs/heads/same\n", "first": true}
+{"write": "canvas/.git/worktrees/same/commondir", "text": "../..\n", "first": true}
+{"write": "canvas/.git/worktrees/same/gitdir", "text": "../../../../same/.git\n", "first": true}
+{"write": "same/.git", "text": "gitdir: ../canvas/.git/worktrees/same\n", "first": true}
+{"write": "same/.ottospace/apps/bench/app.json", "text": "{\"name\": \"Render bench\", \"uses\": {\"network\": {\"api.example.com\": {\"access\": \"read\"}}}}", "first": true}
+{"write": "same/.ottospace/apps/bench/index.html", "text": "<body style='padding:320px 32px 0'><h1>Render bench</h1><p>Frames, before and after: 58 → 60<script type=module>taloplex.ready()</script>", "first": true}
+{"write": "canvas/.git/worktrees/changed/HEAD", "text": "ref: refs/heads/changed\n", "first": true}
+{"write": "canvas/.git/worktrees/changed/commondir", "text": "../..\n", "first": true}
+{"write": "canvas/.git/worktrees/changed/gitdir", "text": "../../../../changed/.git\n", "first": true}
+{"write": "changed/.git", "text": "gitdir: ../canvas/.git/worktrees/changed\n", "first": true}
+{"write": "changed/.ottospace/apps/bench/app.json", "text": "{\"name\": \"Render bench\", \"uses\": {\"network\": {\"api.example.com\": {\"access\": \"read\"}}}}", "first": true}
+{"write": "changed/.ottospace/apps/bench/index.html", "text": "<body style='padding:320px 32px 0'><h1>Render bench</h1><p>Frames, before and after: 58 → 61<script type=module>taloplex.ready()</script>", "first": true}
+{"cmd": "open_repo", "path": "{ROOT}/canvas"}
+{"section": "apps"}
+{"until": "apps_bar.rows", "len": 1}
+{"settle": 500}
+{"click": {"rect": "apps_bar.rows.0.row"}}
+{"sleep_ms": 2500}
+{"click": "applet-allow:2"}
+{"sleep_ms": 800}
+{"cmd": "open_repo", "path": "{ROOT}/same"}
+{"section": "apps"}
+{"until": "apps_bar.rows", "len": 1}
+{"settle": 500}
+{"click": {"rect": "apps_bar.rows.0.row"}}
+{"sleep_ms": 2500}
+{"shot": "same"}
+{"cmd": "open_repo", "path": "{ROOT}/changed"}
+{"section": "apps"}
+{"until": "apps_bar.rows", "len": 1}
+{"settle": 500}
+{"click": {"rect": "apps_bar.rows.0.row"}}
+{"sleep_ms": 2500}
+{"shot": "changed"}
+{"section":"apps"}
+{"settle":300}
+{"hover":"applet-menu:0"}
+{"click":"applet-menu:0"}
+{"settle":300}
+{"shot":"menu"}

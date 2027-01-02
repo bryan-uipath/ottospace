@@ -1029,7 +1029,11 @@ impl Gen<'_> {
         let hosts: Vec<_> = hosts.collect();
         let access = [Access::Read, Access::Write][self.rng.below(2)];
         let login = self.rng.coin().then_some(crate::applets::grants::Login::Gh);
-        hosts.into_iter().map(|host| Line { host: host.into(), login, access }).collect()
+        let mut lines: Vec<_> = hosts.into_iter().map(|host| Line { host: host.into(), login, access }).collect();
+        if self.rng.coin() {
+            lines.push(Line { host: "a.example.com".into(), login: None, access: Access::Open });
+        }
+        lines
     }
 
     /// A plain name from `pool`, else hostile text.
@@ -1990,28 +1994,42 @@ const MAKERS: &[Make] = &[
         let (pane, app) =
             if open.is_empty() { (g.pane(), "wheel".into()) } else { open[g.rng.below(open.len())].clone() };
         Action::AppletUse(crate::applets::grants::Use {
-            n: g.rng.below(1000) as u64,
+            call: g.rng.coin().then(|| crate::applets::grants::Called {
+                n: g.rng.below(1000) as u64,
+                host: g.name(&["a.example.com", "b.example.com", "c.example.com"]),
+                does: {
+                    use crate::applets::grants::Access;
+                    g.rng.pick(&[Access::Read, Access::Write, Access::Open])
+                },
+            }),
             pane,
             app,
-            host: g.name(&["a.example.com", "b.example.com", "c.example.com"]),
-            writes: g.rng.coin(),
             uses: g.applet_uses(),
             stamp: g.name(&["one", "two"]),
             draft: g.rng.coin(),
-            keeps: g.rng.coin(),
             repo: g.rng.coin().then(|| "a".to_string()),
+            repository: g.rng.coin().then(|| "a".to_string()),
         })
     },
     |g| {
-        let up: Vec<_> = g.m.applets.cards.iter().filter_map(|card| Some((card.pane, *card.calls.first()?))).collect();
+        let up: Vec<_> = g.m.applets.cards.iter().map(|card| (card.pane, card.n)).collect();
         let (pane, n) = if up.is_empty() { (g.pane(), 1) } else { up[g.rng.below(up.len())] };
         Action::AppletAnswer { pane, n, allowed: g.rng.coin().then(|| g.rng.coin()) }
     },
-    |g| Action::AppletClicked { pane: g.pane() },
+    |g| {
+        let up: Vec<_> = g.m.applets.cards.iter().map(|card| (card.pane, card.n)).collect();
+        let (pane, n) = if up.is_empty() { (g.pane(), 1) } else { up[g.rng.below(up.len())] };
+        Action::AppletSwitch { pane, n, at: g.rng.below(3) }
+    },
+    |g| {
+        let up: Vec<_> = g.m.applets.cards.iter().map(|card| (card.pane, card.n)).collect();
+        let (pane, n) = if up.is_empty() { (g.pane(), 1) } else { up[g.rng.below(up.len())] };
+        Action::AppletSeen { pane, n, rows: (0..g.rng.below(4)).collect() }
+    },
     |g| Action::AppletGone { pane: g.pane() },
     |g| {
         let (was, now) = (g.name(&["one", "two"]), g.name(&["one", "two"]));
-        Action::AppletKept { id: g.name(&["wheel", "notes", "draw"]), was, now }
+        Action::AppletKept { repository: "a".into(), was, now }
     },
     |_| Action::SetAppletGrants { kept: Default::default() },
     |_| Action::AppletNew,
@@ -2095,6 +2113,13 @@ const MAKERS: &[Make] = &[
             ["https://example.com/a", "http://example.com", "file:///etc/passwd", "javascript:x", "mailto:a@b.c"];
         let url = if g.rng.coin() { g.rng.pick(&urls).to_string() } else { g.text() };
         Action::LinkOpen { url, pane: g.rng.coin().then(|| g.pane()), browser: g.rng.coin() }
+    },
+    |g| {
+        // Mostly of an open app's own page.
+        let app = |p: &&Pane| matches!(&p.kind, Kind::Page { page: crate::model::web::Page::App { .. } });
+        let pane = g.m.panes.iter().find(app).map(|p| p.id).unwrap_or_else(|| g.pane());
+        let url = g.name(&["https://a.example.com/1", "https://a.example.com/2?q=two%20words", "http://a.example.com"]);
+        Action::AppletLink { pane, url, browser: g.rng.one_in(4), theirs: g.rng.coin() }
     },
     |g| {
         use crate::model::call_rows::{Go, Opened};
@@ -3369,6 +3394,7 @@ const MAKERS: &[Make] = &[
                 r#"{"theme": "Dracula"}"#,
                 r#"{"theme": {"file": "~/a.json"}}"#,
                 r#"{"rail_apps": ["Slack", "Notes"]}"#,
+                r#"{"rail_one_display": true}"#,
                 r#"{"editor": {"vim": true, "relative_numbers": true, "ignore_whitespace": true}}"#,
                 r#"{"summarize": {"task_names": false, "suggested_reply": false}}"#,
                 r#"{"summarize": {"task_summaries": false}}"#,
@@ -3968,7 +3994,7 @@ const MAKERS: &[Make] = &[
                     _ => Act::Forget { app, bundle },
                 }
             }
-            _ => Act::Pointer { x, y, now: g.rng.below(2000) as u64 },
+            _ => Act::Pointer { x, y, now: g.rng.below(2000) as u64, held: g.rng.one_in(4) },
         })
     },
     |g| g.desktop_windows(),
@@ -4013,7 +4039,13 @@ const MAKERS: &[Make] = &[
             let name = g.name(&["atlas", "Q4 plans", ""]).to_string();
             vec![Tag { name, folder: Some("/s/atlas".into()), ..Tag::default() }]
         };
-        Action::ConfigTs(match g.rng.below(41) {
+        Action::ConfigTs(match g.rng.below(44) {
+            41 | 42 => Step::RepoRead { repo: g.repo_path(), hash: (!g.rng.one_in(4)).then(|| hash(g)) },
+            43 => {
+                let own = OwnLayer { title: "Sentry".into(), heat: g.rng.coin(), ..OwnLayer::default() };
+                let said = if g.rng.coin() { Ok(vec![own]) } else { Err(g.text()) };
+                Step::RepoRan { repo: g.repo_path(), hash: hash(g), said }
+            }
             32 => Step::LayerAct { folder, layer, action: g.rng.below(2) as u8 },
             27 => {
                 let points = ("Tickets".into(), Mark::PointsAt, tags(g));
@@ -4627,6 +4659,8 @@ const MAKERS: &[Make] = &[
             about: crate::applets::About {
                 repo: g.rng.coin().then(|| g.text()),
                 uses: g.applet_uses(),
+                stamp: g.rng.coin().then(|| g.name(&["one", "two"])),
+                repository: g.rng.coin().then(|| "a".to_string()),
                 ..Default::default()
             },
         };
@@ -4987,7 +5021,9 @@ const MAKERS: &[Make] = &[
             AppUse::Read,
             AppUse::Look,
             AppUse::Click,
+            AppUse::Hover,
             AppUse::Type,
+            AppUse::Select,
             AppUse::Key,
             AppUse::Scroll,
             AppUse::Go,
@@ -5279,6 +5315,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::ViewerConflict { choice: crate::caret::Choice::Diff, .. }
             // A link a web pane already shows focuses that pane, in its tab (#656).
             | Action::LinkOpen { .. }
+            | Action::AppletLink { .. }
             // A project's link, as `LinkOpen` or `RepoClick` (seed 63302).
             | Action::ProjectLink { .. }
             // A page a pane shows already is focused there (seed 19498).
@@ -6029,9 +6066,11 @@ fn check(m: &Model) -> Result<(), String> {
         ensure!(rows == listed && rows.len() == places.len(), "the rail lists {rows:?} of {listed:?}");
         ensure!(places.is_sorted_by_key(|place| place.part), "the rail's list is out of order: {places:?}");
     }
-    // The side rail is never on ottospace's display, and pinned it is out.
+    // The side rail is on ottospace's display only if that is the only one, and pinned it is out.
     if let Some(rail) = m.side_rail() {
-        ensure!(Some(rail.display) != m.main_display(), "the side rail is on Taloplex's display");
+        let shared = Some(rail.display) == m.main_display();
+        ensure!(!shared || rail.alone && m.displays.len() == 1, "the side rail is on Taloplex's display");
+        ensure!(!rail.alone || !rail.code && rail.stage.is_none(), "a backdrop under a side rail alone");
         ensure!(rail.out || !rail.pinned, "a pinned side rail is in");
         let read = m.rail_lines().iter().filter(|l| matches!(l, rail_review::Line::File { done: true, .. })).count();
         ensure!(read <= m.rail_done(), "more files drawn read than are");
@@ -8699,7 +8738,7 @@ impl Run {
         // A line of the user's put aside stays there until a box takes it back, or a later line
         // of the user's is put aside: never for an empty line or a client's. That later line may be
         // back in a box already: the empty place arrived at took it (seed 26).
-        // A repository's or a group's + picks in the box: a tag of the line it picks over goes, and a `%machine` that
+        // A repository's, a project's or a group's + picks in the box: a tag of the line it picks over goes, and a `%machine` that
         // does not share the repository; the rest stays.
         let words = |field: &Field| -> Vec<String> {
             field
@@ -8710,7 +8749,10 @@ impl Run {
                 .collect()
         };
         let plus = origin == Origin::User
-            && matches!(action, Action::RepoNewTask { axis: None, .. } | Action::GroupNewTask { .. });
+            && matches!(
+                action,
+                Action::RepoNewTask { axis: None, .. } | Action::ProjectNewTask { .. } | Action::GroupNewTask { .. }
+            );
         let repicked = |line: &Field| plus && m.compose.as_ref().is_some_and(|now| words(now) == words(line));
         if let Some(line) = kept_before {
             let aside = m.compose_kept.as_ref().is_some_and(|kept| kept.line == line || !kept.theirs);
@@ -8726,9 +8768,6 @@ impl Run {
         if let Some((sidebar, field)) = beside {
             let asked = match &action {
                 Action::ToggleSection { section: Section::Calendar } if !m.calendar.on => Some(sidebar),
-                Action::ToggleSection { section: Section::Machines } if !m.features.on(Feature::Workers) => {
-                    Some(sidebar)
-                }
                 Action::ToggleSection { section: Section::Own(id) } if m.own_section(*id).is_none() => Some(sidebar),
                 Action::ToggleSection { section: Section::Machines } if !m.features.on(Feature::Workers) => {
                     Some(sidebar)
@@ -9433,6 +9472,7 @@ impl Run {
                 action,
                 Some(
                     Action::LinkOpen { .. }
+                        | Action::AppletLink { .. }
                         | Action::CallGo { .. }
                         | Action::PrOpen { browser: false, .. }
                         | Action::CityPrOpen { browser: false, .. }
@@ -11622,16 +11662,25 @@ impl Run {
                     "{origin:?}'s {action:?} lets items run"
                 ),
                 // Of a layer that is on alone, of the text turned on or Taloplex's own; picked by the user alone.
-                Effect::ConfigTsPins { hash, title, folder, action: button, ask: _ } => {
+                Effect::ConfigTsPins { hash, repo, title, folder, action: button, ask: _ } => {
                     let all = m.city_layers_on(folder);
-                    let on = all.iter().any(|(own, _)| own.layer.title == *title && own.built_in == hash.is_none());
+                    let on = all.iter().any(|(own, _)| {
+                        own.layer.title == *title && own.built_in == hash.is_none() && own.repo == repo.as_deref()
+                    });
                     ensure!(on && origin != Origin::Socket, "{origin:?}'s {action:?} reads {title:?}");
-                    ensure!(hash.is_none() || m.config_ts.on == *hash, "{action:?} reads a text not on");
+                    ensure!(
+                        hash.is_none() || repo.is_some() || m.config_ts.on == *hash,
+                        "{action:?} reads a text not on"
+                    );
                     // A button runs by the user's press alone.
                     let pressed =
                         user && matches!(action, Action::ConfigTs(crate::model::config_ts::Step::LayerAct { .. }));
                     ensure!(button.is_none() || pressed, "{origin:?}'s {action:?} pressed one");
                 }
+                Effect::ConfigTsRepo { repo, .. } => ensure!(
+                    origin != Origin::Socket && m.repos.iter().any(|of| of.path == *repo),
+                    "{origin:?}'s {action:?} runs the file of {repo}"
+                ),
                 Effect::ConfigTsFailed { .. } | Effect::ConfigTsKeyTaken { .. } => {
                     ensure!(origin != Origin::Socket && matches!(action, Action::ConfigTs(_)), "{action:?} failed it")
                 }
@@ -11799,7 +11848,14 @@ impl Run {
                 }
                 // A web pane goes where the user typed, a web page or a file; steps by the user's ‹ › ↻ alone.
                 Effect::WebLoad { pane, url } => {
-                    ensure!(user && matches!(action, Action::InlineSubmit), "{origin:?}'s {action:?} loaded {url}");
+                    // Their address, or a link of an app's in the web pane that is its own.
+                    let sent = match &action {
+                        Action::AppletLink { pane: app, theirs, .. } => {
+                            !theirs && m.applets.beside.get(app) == Some(pane)
+                        }
+                        _ => matches!(action, Action::InlineSubmit),
+                    };
+                    ensure!(user && sent, "{origin:?}'s {action:?} loaded {url}");
                     let web = crate::model::web::page_url(url).as_deref() == Some(url.as_str());
                     ensure!(web, "{url} is loaded in pane {pane}");
                 }
@@ -11820,11 +11876,22 @@ impl Run {
                     let allowed = match &action {
                         Action::AppletAnswer { allowed, .. } => user && *allowed == Some(true),
                         Action::AppletUse(asks) => {
-                            let line = asks.uses.iter().find(|line| line.host == asks.host);
-                            let read = line.is_some_and(|line| line.access == crate::applets::grants::Access::Read);
-                            let kept = m.applets.answered(&asks.app);
+                            let call = asks.call.as_ref();
+                            use crate::applets::grants::Access;
+                            let opens = |access| access == Access::Open;
+                            let by = |call: &crate::applets::grants::Called, line: &crate::applets::grants::Line| {
+                                line.host == call.host && opens(line.access) == opens(call.does)
+                            };
+                            let line = asks.uses.iter().find(|line| call.is_some_and(|call| by(call, line)));
+                            let read = line.is_some_and(|line| line.access == Access::Read);
+                            let kept = m.applets.kept.lines(&asks.app, asks.repository.as_deref(), &asks.stamp);
                             let yes = kept.iter().any(|answer| answer.allowed && Some(&answer.line) == line);
-                            origin == Origin::System && *n == asks.n && yes && !(asks.writes && (read || asks.draft))
+                            let fits = |call: &crate::applets::grants::Called| {
+                                let (writes, draft) =
+                                    (call.does == Access::Write, asks.draft && call.does != Access::Read);
+                                *n == call.n && !(writes && read || draft)
+                            };
+                            origin == Origin::System && yes && call.is_some_and(fits)
                         }
                         _ => false,
                     };
@@ -11868,8 +11935,11 @@ impl Run {
                         && matches!(&action, Action::Brief { id, does: crate::summary::Act::Open { n, .. } } if m.brief_link(*id, *n).as_ref() == Some(url));
                     // A sign-in the user opened: GitHub's own page.
                     let signs = signs_in(&action, origin) && url == crate::hosts::DEVICE_PAGE;
-                    ensure!(link || popped || briefed || signs, "{origin:?}'s {action:?} opened {url}");
-                    let web = matches!(crate::links::target(url, None), Some(crate::links::Target::Web(_)));
+                    // An app's link, with ⌘.
+                    let apps = user && matches!(action, Action::AppletLink { browser: true, .. });
+                    ensure!(link || popped || briefed || signs || apps, "{origin:?}'s {action:?} opened {url}");
+                    let web = matches!(crate::links::target(url, None), Some(crate::links::Target::Web(_)))
+                        || (apps && crate::model::web::web_url(url).is_some());
                     ensure!(web, "{url} is opened");
                 }
                 // The settings file is the user's: only their choice in Features… writes a flag.
@@ -13040,7 +13110,10 @@ fn code(sent: &Envelope) -> String {
             _ if token == "Inset" && text.get(end + 1) == Some(&'{') => out += "crate::insets::Inset",
             _ if token == "Gh" => out += "crate::applets::grants::Login::Gh",
             // What an app asks to do, in `AppletUse` and `SetApplets`.
-            _ if matches!(token.as_str(), "Use" | "Line") && out.contains("Action::") && out.contains("Applet") => {
+            _ if matches!(token.as_str(), "Use" | "Called" | "Line")
+                && out.contains("Action::")
+                && out.contains("Applet") =>
+            {
                 out += &format!("crate::applets::grants::{token}")
             }
             // What a call's pane showed, inside `go`.

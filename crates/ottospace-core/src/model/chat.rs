@@ -4263,7 +4263,14 @@ pub(in crate::model) mod tests {
             m.task_sections(now).into_iter().find_map(of)
         };
         let asleep = |fact: &str| Some((Heading::Sleeping, Some(fact.to_string()), None));
+        // What `config.ts` is told of it.
+        let told = |m: &Model, now: u64| {
+            let all = m.own_list(&crate::model::config_ts::Ask::Tasks, now, &Default::default()).unwrap();
+            all.as_array().unwrap().iter().find(|task| task["id"] == id).unwrap().clone()
+        };
         at(&mut m, MIN, sleep(13 * MIN));
+        let own = told(&m, MIN);
+        assert_eq!((&own["group"], &own["wakes"]), (&"sleeping".into(), &(13 * MIN).into()));
         assert_eq!(row(&m, MIN), asleep("wakes in 12m"));
         assert_eq!((m.tasks.needs_you(), m.agents().working), (1, 0), "the other task's alone");
         assert!(!format!("{:?}", m.task_sections(MIN)).contains("made-up"), "its words are the page's alone");
@@ -4271,6 +4278,7 @@ pub(in crate::model) mod tests {
         // A minute left: where it was.
         m.update(Action::Tick { now: 12 * MIN }.sent_by(Origin::System));
         assert_eq!(row(&m, 12 * MIN), asleep("wakes in 1m"));
+        assert_eq!(told(&m, 12 * MIN), own, "the time going on changes no row");
         // A phone says it sleeps too.
         let remote = |m: &Model| m.remote_agents().into_iter().find(|r| r.task == Some(id)).map(|r| r.state);
         assert_eq!(remote(&m), Some(crate::model::remote_agents::Presence::Sleeping));
@@ -4281,6 +4289,8 @@ pub(in crate::model) mod tests {
         at(&mut m, 14 * MIN, sleep(17 * MIN));
         let nap = row(&m, 14 * MIN).map(|(heading, _, live)| (heading, live));
         assert_eq!(nap, Some((Heading::Running, Some("wakes in 3m".into()))));
+        let own = told(&m, 14 * MIN);
+        assert_eq!((&own["group"], &own["wakes"]), (&"running".into(), &(17 * MIN).into()));
         assert_eq!(remote(&m), Some(crate::model::remote_agents::Presence::Working));
         // A background task runs too, a card waits, a turn failed: those say more.
         let bg = Event::Subtask { id: Some("bg".into()), description: Text::new("made up") };
@@ -4293,6 +4303,7 @@ pub(in crate::model) mod tests {
         assert_eq!(m.tasks.get(id).and_then(|t| t.group()), Some(Group::Sleeping));
         at(&mut m, 16 * MIN, vec![Event::TurnStarted, ask(1)]);
         assert_eq!(m.tasks.get(id).and_then(|t| t.group()), Some(Group::NeedsYou));
+        assert!(told(&m, 16 * MIN)["wakes"].is_null());
         let failed = Event::TurnFinished { outcome: Outcome::Failed { kind: "rate_limit".into() } };
         at(&mut m, 17 * MIN, vec![failed]);
         assert_eq!(m.tasks.get(id).and_then(|t| t.group()), Some(Group::NeedsYou));

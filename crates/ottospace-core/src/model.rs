@@ -1571,25 +1571,33 @@ pub enum Action {
         app: Option<crate::applets::App>,
         make: crate::applets::Make,
     },
-    /// An app's page asks for the network (`applets::grants`), as the shell read its files. The shell's alone.
+    /// An app opened, or its page asks for something (`applets::grants`), as the shell read its files. The shell's alone.
     AppletUse(crate::applets::grants::Use),
-    /// The user's Allow or Block on the card call `n` made over app pane `pane`; none: ×, not now.
+    /// The user's answer to dialog `n` over app pane `pane`: Allow (the lines switched on) or Block; none: ×, not now.
     AppletAnswer {
         pane: PaneId,
         n: u64,
         allowed: Option<bool>,
     },
-    /// The user clicked in the app in `pane`, where they had put a card off: it may ask again.
-    AppletClicked {
+    /// The user's click on the switch of line `at` in dialog `n` over app pane `pane`.
+    AppletSwitch {
         pane: PaneId,
+        n: u64,
+        at: usize,
+    },
+    /// Lines `rows` of dialog `n` over app pane `pane` were drawn whole. The shell's alone.
+    AppletSeen {
+        pane: PaneId,
+        n: u64,
+        rows: Vec<usize>,
     },
     /// Another document is in app pane `pane`: what the one before asked is nobody's.
     AppletGone {
         pane: PaneId,
     },
-    /// The user's Keep changed app `id` of a repository, its files' stamp from `was` to `now`.
+    /// The user's Keep changed the app in `repository` (`grants::Use.repository`), its files' stamp from `was` to `now`.
     AppletKept {
-        id: String,
+        repository: String,
         was: String,
         now: String,
     },
@@ -1641,6 +1649,14 @@ pub enum Action {
     WebAt {
         pane: PaneId,
         url: String,
+    },
+    /// The user's click on a link of the app in `pane`, to `url` (`grants`): its web pane beside goes there
+    /// (`Apps.beside`), or with ⌘ their `browser`. `theirs`: the user typed or clicked in that one since, so it is no more the app's.
+    AppletLink {
+        pane: PaneId,
+        url: String,
+        browser: bool,
+        theirs: bool,
     },
     /// The user's ⌘-click on a terminal's link (`term_links::link_at`), or click on a chat's or
     /// viewer's: it opens in the browser, or with `web_panes` beside `pane` (none: the focused one).
@@ -4758,7 +4774,6 @@ impl Action {
                 | Action::OpenRepo { .. }
                 | Action::RepoClick { .. }
                 | Action::RepoNewTask { axis: Some(_), .. }
-                | Action::ProjectNewTask { .. }
                 | Action::TaskGo { .. }
                 | Action::FocusList
                 | Action::ListSection { .. }
@@ -5037,6 +5052,7 @@ impl Action {
             | Action::PrOpen { .. }
             | Action::CityPrOpen { .. }
             | Action::LinkOpen { .. }
+            | Action::AppletLink { .. }
             | Action::CallGo { .. }
             | Action::WebOpen { .. }
             | Action::TerminalOpen { .. }
@@ -5050,7 +5066,8 @@ impl Action {
             | Action::AppletMade { .. }
             | Action::AppletUse(_)
             | Action::AppletAnswer { .. }
-            | Action::AppletClicked { .. }
+            | Action::AppletSwitch { .. }
+            | Action::AppletSeen { .. }
             | Action::AppletGone { .. }
             | Action::AppletKept { .. }
             | Action::SetAppletGrants { .. }
@@ -5981,7 +5998,8 @@ impl Action {
             | Action::DesignSaid { .. }
             | Action::AppletUse(_)
             | Action::AppletAnswer { .. }
-            | Action::AppletClicked { .. }
+            | Action::AppletSwitch { .. }
+            | Action::AppletSeen { .. }
             | Action::AppletGone { .. }
             | Action::AppletKept { .. }
             | Action::SetAppletGrants { .. }
@@ -6144,6 +6162,7 @@ impl Action {
             | Action::PrOpen { .. }
             | Action::CityPrOpen { .. }
             | Action::LinkOpen { .. }
+            | Action::AppletLink { .. }
             | Action::CallGo { .. }
             | Action::RestoreTasks { .. }
             | Action::TaskAdd { .. }
@@ -6849,10 +6868,17 @@ pub enum Effect {
     ConfigTsItems {
         ids: Vec<String>,
     },
+    /// Run the own file of the repository at `repo`, in the box, if it still is that of `hash`, for its layers
+    /// (`config_ts::Step::RepoRan`).
+    ConfigTsRepo {
+        repo: String,
+        hash: String,
+    },
     /// Run `pins` of its city layer `title`, its button `action` before if one is named, for the checkout at `folder`
-    /// (`config_ts::Step::LayerPins`). No `hash`: one of `config.builtins.ts`.
+    /// (`config_ts::Step::LayerPins`). No `hash`: one of `config.builtins.ts`. `repo`: of that repository's own file.
     ConfigTsPins {
         hash: Option<String>,
+        repo: Option<String>,
         title: String,
         folder: String,
         ask: u64,
@@ -7141,10 +7167,12 @@ pub enum Effect {
         n: u64,
         may: Result<(), crate::applets::Refused>,
     },
-    /// What app `app` has on its way to `host` stops: the user took that back.
+    /// What app `app` has on its way by `line` stops: the user took that back. With a `repository`
+    /// (`grants::Use.repository`), what the app has in any of its worktrees.
     AppletStop {
         app: String,
-        host: String,
+        repository: Option<String>,
+        line: crate::applets::grants::Line,
     },
     /// Write the user's answers to `apps.json`, replacing it.
     SaveAppletGrants {
@@ -10334,7 +10362,7 @@ impl Model {
             }
             // A link opens in the user's browser; only ottospace tells what gh said.
             Action::PrOpen { .. } | Action::CityPrOpen { .. } => Some(crate::prs::USERS_ALONE),
-            Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
+            Action::LinkOpen { .. } | Action::AppletLink { .. } => Some(crate::term_links::USERS_ALONE),
             Action::CallGo { .. } => Some(call_rows::USERS_ALONE),
             Action::WebNew { .. }
             | Action::WebTools { .. }
@@ -10348,8 +10376,9 @@ impl Model {
             Action::AppletNew | Action::AppletBring { .. } => Some(crate::applets::MAKERS_ALONE),
             Action::AppletDiscuss { .. } => Some(crate::applets::TALKERS_ALONE),
             Action::AppletMade { .. } if origin == Origin::Socket => Some(crate::applets::MAKERS_ALONE),
-            Action::AppletAnswer { .. } | Action::AppletClicked { .. } => Some(crate::applets::grants::USERS_ALONE),
+            Action::AppletAnswer { .. } | Action::AppletSwitch { .. } => Some(crate::applets::grants::USERS_ALONE),
             Action::AppletUse(_)
+            | Action::AppletSeen { .. }
             | Action::AppletGone { .. }
             | Action::AppletKept { .. }
             | Action::SetAppletGrants { .. }
@@ -10928,7 +10957,10 @@ impl Model {
         // The open box takes the machine, the repository or the group itself.
         let picks = matches!(
             action,
-            Action::MachineNewTask { .. } | Action::RepoNewTask { axis: None, .. } | Action::GroupNewTask { .. }
+            Action::MachineNewTask { .. }
+                | Action::RepoNewTask { axis: None, .. }
+                | Action::ProjectNewTask { .. }
+                | Action::GroupNewTask { .. }
         );
         let held = held && !(picks && self.composing());
         let opens = matches!(
@@ -12102,10 +12134,11 @@ impl Model {
             Action::AppletMade { app, make } => self.applet_made(app, make, effects),
             Action::AppletUse(asks) => self.applet_use(asks, effects),
             Action::AppletAnswer { pane, n, allowed } => self.applet_answer(pane, n, allowed, effects),
-            Action::AppletClicked { pane } => self.applet_clicked(pane),
+            Action::AppletSwitch { pane, n, at } => self.applet_switch(pane, n, at),
+            Action::AppletSeen { pane, n, rows } => self.applet_seen(pane, n, &rows),
             Action::AppletGone { pane } => self.applet_gone(pane, effects),
-            Action::AppletKept { id, was, now } => self.applet_restamp(&id, &was, now, effects),
-            Action::SetAppletGrants { kept } => self.applets.kept = kept,
+            Action::AppletKept { repository, was, now } => self.applet_restamp(&repository, &was, now, effects),
+            Action::SetAppletGrants { kept } => self.applets.kept = kept.read(),
             Action::AppletDiscuss { id, dir, page, data } => self.applet_discuss(&id, dir, &page, &data, effects),
             Action::Design { pane, design } => self.design_act(pane, design, effects),
             Action::DesignSaid { id, news } => self.design_news(id, news, effects),
@@ -12119,6 +12152,7 @@ impl Model {
             Action::LocalKept { pane, kept } => self.local_kept(pane, kept),
             Action::LocalForget { pane } => self.local_forget(pane, effects),
             Action::LinkOpen { url, pane, browser } => self.link_open(url, pane, browser, Axis::Right, effects),
+            Action::AppletLink { pane, url, browser, theirs } => self.applet_link(pane, url, browser, theirs, effects),
             Action::CallGo { go } => self.call_go(go, effects),
             Action::WorktreeAdded { repo, path, asked, fresh, repos } => {
                 self.repos = repos::arrange(repos, &self.repo_dirs);
@@ -19386,6 +19420,15 @@ impl Model {
         ListGroup::Apps(repo.map(folder))
     }
 
+    /// The app of list mode's selected row in Apps.
+    pub fn selected_applet(&self) -> Option<String> {
+        let at = self.list.filter(|_| self.sidebar() == Some(Section::Apps))?;
+        match self.list_rows().get(at)? {
+            ListRow::Applet(id) => Some(id.clone()),
+            _ => None,
+        }
+    }
+
     /// Whether `group`'s rows are folded under its heading.
     pub fn is_folded(&self, group: &ListGroup) -> bool {
         self.groups_folded.contains(group)
@@ -21163,7 +21206,8 @@ mod tests {
         Action::AppletMade { .. },
         Action::AppletUse(_),
         Action::AppletAnswer { .. },
-        Action::AppletClicked { .. },
+        Action::AppletSwitch { .. },
+        Action::AppletSeen { .. },
         Action::AppletGone { .. },
         Action::AppletKept { .. },
         Action::SetAppletGrants { .. },
@@ -21174,6 +21218,7 @@ mod tests {
         Action::LocalKept { .. },
         Action::LocalForget { .. },
         Action::LinkOpen { .. },
+        Action::AppletLink { .. },
         Action::CallGo { .. },
         Action::RestoreTasks { .. },
         Action::TaskAdd { .. },
@@ -21954,21 +21999,24 @@ mod tests {
             },
             Action::AppletMade { app: None, make: crate::applets::Start::Words { words: text() }.into() },
             Action::AppletUse(crate::applets::grants::Use {
-                n: 1,
+                call: Some(crate::applets::grants::Called {
+                    n: 1,
+                    host: "api.example.com".into(),
+                    does: crate::applets::grants::Access::Read,
+                }),
                 pane: 1,
                 app: "wheel".into(),
-                host: "api.example.com".into(),
-                writes: false,
                 uses: Vec::new(),
                 stamp: "a".into(),
                 draft: false,
-                keeps: false,
                 repo: None,
+                repository: None,
             }),
             Action::AppletAnswer { pane: 1, n: 1, allowed: Some(true) },
-            Action::AppletClicked { pane: 1 },
+            Action::AppletSwitch { pane: 1, n: 1, at: 0 },
+            Action::AppletSeen { pane: 1, n: 1, rows: vec![0] },
             Action::AppletGone { pane: 1 },
-            Action::AppletKept { id: "wheel".into(), was: "a".into(), now: "b".into() },
+            Action::AppletKept { repository: "wheel".into(), was: "a".into(), now: "b".into() },
             Action::SetAppletGrants { kept: Default::default() },
             Action::WebAt { pane: 1, url: text() },
             Action::LocalAsk {
@@ -21984,6 +22032,7 @@ mod tests {
             Action::LocalKept { pane: 1, kept: true },
             Action::LocalForget { pane: 1 },
             Action::LinkOpen { url: text(), pane: None, browser: false },
+            Action::AppletLink { pane: 1, url: text(), browser: false, theirs: false },
             Action::CallGo { go: call_rows::Go::Pane(call_rows::Opened::File { path: "/w/a.md".into(), page: false }) },
             Action::RestoreTasks { tasks: Vec::new(), floor: 0 },
             Action::TaskAdd { title: text(), priority: 3, state: State::Running, tab: None, assign: Assign::default() },
@@ -23954,7 +24003,7 @@ mod tests {
                         Some(crate::repos::USERS_ALONE)
                     }
                     Action::PrOpen { .. } | Action::CityPrOpen { .. } => Some(crate::prs::USERS_ALONE),
-                    Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
+                    Action::LinkOpen { .. } | Action::AppletLink { .. } => Some(crate::term_links::USERS_ALONE),
                     Action::CallGo { .. } => Some(call_rows::USERS_ALONE),
                     Action::WebNew { .. }
                     | Action::WebTools { .. }
@@ -23968,10 +24017,11 @@ mod tests {
                     Action::AppletNew | Action::AppletBring { .. } => Some(crate::applets::MAKERS_ALONE),
                     Action::AppletDiscuss { .. } => Some(crate::applets::TALKERS_ALONE),
                     Action::AppletMade { .. } if origin == Origin::Socket => Some(crate::applets::MAKERS_ALONE),
-                    Action::AppletAnswer { .. } | Action::AppletClicked { .. } => {
+                    Action::AppletAnswer { .. } | Action::AppletSwitch { .. } => {
                         Some(crate::applets::grants::USERS_ALONE)
                     }
                     Action::AppletUse(_)
+                    | Action::AppletSeen { .. }
                     | Action::AppletGone { .. }
                     | Action::AppletKept { .. }
                     | Action::SetAppletGrants { .. }
@@ -35825,7 +35875,7 @@ mod tests {
                         Some(crate::repos::USERS_ALONE)
                     }
                     Action::PrOpen { .. } | Action::CityPrOpen { .. } => Some(crate::prs::USERS_ALONE),
-                    Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
+                    Action::LinkOpen { .. } | Action::AppletLink { .. } => Some(crate::term_links::USERS_ALONE),
                     Action::CallGo { .. } => Some(call_rows::USERS_ALONE),
                     Action::WebNew { .. }
                     | Action::WebTools { .. }
@@ -35839,10 +35889,11 @@ mod tests {
                     Action::AppletNew | Action::AppletBring { .. } => Some(crate::applets::MAKERS_ALONE),
                     Action::AppletDiscuss { .. } => Some(crate::applets::TALKERS_ALONE),
                     Action::AppletMade { .. } if origin == Origin::Socket => Some(crate::applets::MAKERS_ALONE),
-                    Action::AppletAnswer { .. } | Action::AppletClicked { .. } => {
+                    Action::AppletAnswer { .. } | Action::AppletSwitch { .. } => {
                         Some(crate::applets::grants::USERS_ALONE)
                     }
                     Action::AppletUse(_)
+                    | Action::AppletSeen { .. }
                     | Action::AppletGone { .. }
                     | Action::AppletKept { .. }
                     | Action::SetAppletGrants { .. }

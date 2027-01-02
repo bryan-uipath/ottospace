@@ -183,10 +183,13 @@ pub enum Said {
         ms: u64,
         bytes: usize,
     },
+    /// A page not opened. `host`: as in `Fetch`.
+    Open {
+        host: Option<String>,
+        code: Refused,
+    },
     Permission {
-        host: String,
-        /// None: taken back, whichever it was.
-        line: Option<Line>,
+        line: Line,
         did: Did,
     },
     Store {
@@ -206,10 +209,11 @@ impl Said {
         (!fine).then_some(Said::Fetch { host, gh, came, ms, bytes })
     }
 
-    /// A `get`, `set` or `fetch` (`op`) refused as it was read, or in the page: its host is then the page's words.
+    /// A `get`, `set`, `fetch` or `open` (`op`) refused as it was read, or in the page: its host is then the page's words.
     pub fn refused(op: &str, code: Refused) -> Option<Self> {
         match op {
             "fetch" => Self::fetch(None, false, Err(code), 0, 0),
+            "open" => Some(Said::Open { host: None, code }),
             "get" => Some(Said::Store { op: "get", code }),
             "set" => Some(Said::Store { op: "set", code }),
             _ => None,
@@ -221,6 +225,7 @@ impl Said {
             Said::Error(_) => "app_error",
             Said::Entry(_) => "app_log",
             Said::Fetch { .. } => "app_fetch",
+            Said::Open { .. } => "app_open",
             Said::Permission { .. } => "app_permission",
             Said::Store { .. } => "app_store",
             Said::NotReady { .. } => "app_not_ready",
@@ -244,10 +249,14 @@ impl Said {
                     json!({ "host": host, "gh": gh, "status": status, "code": code, "ms": ms, "bytes": bytes });
                 (fields, Some(key))
             }
-            Said::Permission { host, line, did } => {
-                let access = line.as_ref().map(|line| line.access);
-                let gh = line.as_ref().map(|line| line.login.is_some());
-                (json!({ "host": host, "access": access, "gh": gh, "did": did }), None)
+            Said::Open { host, code } => {
+                let fields = json!({ "host": host, "code": code.code() });
+                let key = fields.to_string();
+                (fields, Some(key))
+            }
+            Said::Permission { line, did } => {
+                let (access, gh) = (line.access, line.login.is_some());
+                (json!({ "host": line.host, "access": access, "gh": gh, "did": did }), None)
             }
             Said::Store { op, code } => {
                 (json!({ "op": op, "code": code.code() }), Some(format!("{op} {}", code.code())))
@@ -552,7 +561,8 @@ mod tests {
     #[test]
     fn the_users_answers_are_always_told() {
         let (mut log, who) = (Log::default(), who());
-        let said = |did| Said::Permission { host: "a.example.com".into(), line: None, did };
+        let line = Line { host: "a.example.com".into(), login: None, access: super::super::grants::Access::Read };
+        let said = |did| Said::Permission { line: line.clone(), did };
         let told = |log: &mut Log, did| (0..30).filter(|_| log.hear(&who, &said(did), 0).0.is_some()).count();
         assert_eq!(told(&mut log, Did::Asked), LINES);
         assert_eq!([Did::Allowed, Did::Refused, Did::Later, Did::TakenBack].map(|did| told(&mut log, did)), [30; 4]);

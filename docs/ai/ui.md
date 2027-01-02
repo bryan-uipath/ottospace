@@ -130,6 +130,7 @@ action row.
 | `segments`, `segment` | two to four options, one chosen (a lifted fill, white), each with its letter |
 | `consequence` | the line under a choice: what the chosen option does |
 | `choice_row` | a checkbox or radio row: the box is the control, the value it acts on muted |
+| `switch_row` | a yes or no of its own, kept by the dialog's button: the label over one muted sentence, the switch at the right |
 | `text_box` | a field in a dialog; beside `segments` of is / contains / starts with, a title test |
 | `row` | a form's row: a muted label right-aligned in a 96 column, the value on one left edge |
 | `summary` | the rule or question in one sentence (15/500), first in the body |
@@ -137,6 +138,9 @@ action row.
 
 - **One primary**, filled in the accent, right-most, with its key. The accent in a dialog is the primary's alone:
   never selection (a lifted fill), never information.
+  - **None in an app's permissions dialog** (`render_applet_card`): the user says what something else may do, so both answers are
+    `Secondary` and neither is pressed for its looks. They have no key and no sneak label: a click alone answers. Allow is
+    `Disabled` until each line was whole on show, and the status line says why.
 - **Focus is a ring** in list mode's colour; selection is a fill. Both can sit on one control.
 - **Destructive**: red words, no fill, at the far left, never the default. A dialog that exists to
   destroy (delete a worktree) has a red primary that asks ⌘↵; ↵ alone does nothing there.
@@ -202,7 +206,6 @@ differ. One it states, with why, is none, unless it breaks a rule of this page t
 - **Every button is a real control with a sneak label.** A clickable element has an id, a
   control mark and a click; sneak mode reaches it as a hand would. But one that gives or refuses a permission,
   as `sneak::permission` lists, has none: a click answers it, or a key it shows, so no letters typed for something else do.
-  A terminal's copy ask and a machine's Pair keep theirs: they have no key.
 
 ## Gallery
 

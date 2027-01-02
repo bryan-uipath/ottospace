@@ -39,8 +39,12 @@ pub(crate) struct UsersKeys {
     /// Another opened the list or the menu that has the keyboard: a letter the user types for a terminal may choose
     /// in it.
     others: bool,
-    /// What the list selects by the user's own steps alone, since they opened it. None once anyone else changed it.
+    /// What the list selects by the user's own steps alone, since they opened it. None: not the user's, or no list.
     row: Option<Selected>,
+    /// What a key gives now, and since when it was in front of them, by the shell's clock (`keys_seen`).
+    shown: Option<(Gives, u64)>,
+    /// The pane the user's own step last put the keyboard in, while it is there.
+    pane: Option<PaneId>,
 }
 
 impl std::fmt::Debug for UsersKeys {
@@ -49,8 +53,16 @@ impl std::fmt::Debug for UsersKeys {
     }
 }
 
-/// The list's section and its selected row: its index says nothing once the rows change.
-type Selected = (Option<Section>, ListRow);
+/// A yes that a key gives: ⌘↵ to a machine, ⌥⌘C to this pane's ask to copy.
+#[derive(Clone, Copy, PartialEq)]
+enum Gives {
+    Pair,
+    Copy(PaneId, u64),
+}
+
+/// The list's section and its selected row: its index says nothing once the rows change. No row: a section without any
+/// (Machines), still that section and no other.
+type Selected = (Option<Section>, Option<ListRow>);
 
 impl Model {
     /// One step (`update_step`), then whose the keyboard is. A request that waits has it only by the user's own move
@@ -67,11 +79,23 @@ impl Model {
                 | Action::TaskCard { .. }
                 | Action::SessionOpen { .. }
         );
+        let goes_pane = matches!(sent.action, Action::Focus { .. });
+        // A section the user names, new in a list no other opened: theirs, whatever slid under the selection before.
+        let names = match sent.action {
+            Action::ToggleSection { section }
+                if theirs && !self.users_keys.others && self.sidebar() != Some(section) =>
+            {
+                Some(section)
+            }
+            _ => None,
+        };
         let (was, focused, mode) = (self.keyed(), self.focused, self.mode());
         let users_was = was.is_none() || self.keys_are_users();
-        let row = if theirs { self.selected() } else { None };
-        let own_list = row == self.users_keys.row;
-        let listed = self.list.is_some();
+        // A client that changes what is selected takes it from the user, though it puts the same back.
+        let clients = !theirs && sent.origin != Origin::System && self.users_keys.row.is_some();
+        let row = if theirs || clients { self.selected() } else { None };
+        let own_list = row.is_some() && row == self.users_keys.row;
+        let (listed, terminal) = (self.list.is_some(), self.in_terminal());
         let user = theirs && (goes || !self.users_keys.others && (own_list || !listed));
         let outer = std::mem::replace(&mut self.users_keys.step, user);
         let mut effects = self.update_step(sent);
@@ -85,8 +109,11 @@ impl Model {
             self.users_keys.at = now.filter(|_| users);
         }
         if theirs {
-            let own = if listed { own_list } else { user };
+            let named = names.is_some() && self.sidebar() == names;
+            let own = if listed { own_list || named } else { user };
             self.users_keys.row = self.selected().filter(|_| own);
+        } else if clients && self.selected() != row {
+            self.users_keys.row = None;
         }
         let menu = |mode| {
             matches!(
@@ -95,16 +122,105 @@ impl Model {
             )
         };
         let now = self.mode();
-        self.users_keys.others = menu(now) && if now == mode { self.users_keys.others } else { !user };
+        // The rail and a list are one mode: a client's step from one to the other opens it.
+        let same = now == mode && (theirs || self.list.is_some() == listed);
+        self.users_keys.others = menu(now) && if same { self.users_keys.others } else { !user };
         self.keys_taken_back(&mut effects);
+        // A terminal put in the pane they were in is one they did not go to.
+        if self.focused != focused || user && goes_pane || !terminal && self.in_terminal() {
+            self.users_keys.pane = self.focused.filter(|_| user);
+        }
+        let gives = self.gives();
+        self.users_keys.shown.take_if(|(of, _)| gives != Some(*of));
         effects
     }
 
     /// None with no list open: its rows are read only then.
     fn selected(&self) -> Option<Selected> {
         let at = self.list?;
-        let row = self.list_rows().into_iter().nth(at)?;
-        Some((self.sidebar(), row))
+        Some((self.sidebar(), self.list_rows().into_iter().nth(at)))
+    }
+
+    /// The list that has the keyboard is as the user's own steps left it.
+    fn list_is_users(&self) -> bool {
+        !self.users_keys.others && self.selected().is_some_and(|now| self.users_keys.row == Some(now))
+    }
+
+    fn in_terminal(&self) -> bool {
+        self.focused.and_then(|id| self.pane(id)).is_some_and(|pane| pane.kind == super::Kind::Terminal)
+    }
+
+    fn gives(&self) -> Option<Gives> {
+        let copy = self.copy_key().map(|(pane, ask)| Gives::Copy(pane, ask));
+        copy.or_else(|| self.pair_shows().then_some(Gives::Pair))
+    }
+
+    /// The shell's word as it draws, and as its window goes behind another app, by a clock that only goes forward: what a
+    /// key gives now is in front of the user. None: Taloplex is behind another app.
+    pub fn keys_seen(&mut self, now: Option<u64>) {
+        let gives = self.gives();
+        let kept = self.users_keys.shown.filter(|(of, _)| gives == Some(*of));
+        self.users_keys.shown = now.and_then(|now| kept.or(gives.map(|of| (of, now))));
+    }
+
+    /// In front of them a moment, so the key is never one pressed for what was there before.
+    fn gives_at(&self, now: u64) -> Option<Gives> {
+        let (of, at) = self.users_keys.shown?;
+        (self.gives() == Some(of) && now >= at.saturating_add(crate::copy_ask::GUARD_MS)).then_some(of)
+    }
+
+    /// `copy_key`, once ⌥⌘C may answer it.
+    pub fn copy_key_at(&self, now: u64) -> Option<(PaneId, u64)> {
+        match self.gives_at(now)? {
+            Gives::Copy(pane, ask) => Some((pane, ask)),
+            Gives::Pair => None,
+        }
+    }
+
+    /// The pane whose program asks to copy, and the ask, that ⌥⌘C answers: in the terminal the user put the keyboard
+    /// in, so a client that moves it has them answer no other program's. Not while the sidebar or the drawer floats
+    /// over the panes: it may cover the ask, and a client opens either without taking the keyboard.
+    pub fn copy_key(&self) -> Option<(PaneId, u64)> {
+        let floats = self.on_left.is_some() && !self.sidebar_pinned || !self.drawer_collapsed();
+        if floats || self.rail_over() || self.curtain.is_some() || self.slot_dialog.is_some() {
+            return None;
+        }
+        let pane =
+            self.keyboard_terminal().filter(|pane| self.keys_to_pane() && self.users_keys.pane == Some(*pane))?;
+        self.copy_asks.get(&pane).filter(|ask| !ask.too_large).map(|ask| (pane, ask.id))
+    }
+
+    /// The pairing takes its code's letters and a paste: Machines' list has the keyboard, with no menu nor the
+    /// Curtain over it.
+    pub fn pairing_types(&self) -> bool {
+        let listed = self.pairing.is_some() && self.sidebar() == Some(Section::Machines);
+        let over = || self.ask_covered() || self.agent.menu.is_some() || self.curtain.is_some();
+        listed && self.list.is_some() && self.mode() == Mode::List && !over()
+    }
+
+    /// And Esc, ↵ and ⌘↵, which Ask's card takes while it proposes.
+    pub fn pairing_keys(&self) -> bool {
+        let asks = || {
+            let ask = self.ask_keys();
+            ask.escape || ask.enter || ask.send
+        };
+        self.pairing_types() && !asks()
+    }
+
+    /// Pair shows, allowed on the worker, in the Machines list the user opened, with nothing over it.
+    pub fn pair_shows(&self) -> bool {
+        let allowed = matches!(self.pairing, Some(crate::workers::Pairing::Compare { allowed: true, .. }));
+        allowed && self.pairing_keys() && self.list_is_users() && !self.rail_over()
+    }
+
+    /// The side rail, out on the only display, may cover a button in our window: its apps, its box, its edge.
+    fn rail_over(&self) -> bool {
+        self.side_rail().is_some_and(|rail| rail.alone && rail.out)
+    }
+
+    /// ⌘↵ is Pair.
+    pub fn pair_key(&self, now: u64) -> bool {
+        self.gives_at(now) == Some(Gives::Pair)
     }
 
     /// A request that waits where the user did not put the keyboard: it goes back to the pane it came from.
@@ -322,6 +438,27 @@ mod tests {
         }
     }
 
+    /// A client puts Tasks in the user's list; the user's own key for Tasks, under the key reference, does nothing: not
+    /// theirs by that.
+    #[test]
+    fn a_section_key_that_does_nothing_makes_no_clients_list_the_users() {
+        let tasks = || Action::ToggleSection { section: Section::Tasks };
+        let at = {
+            let (m, of) = listed(Section::Tasks);
+            m.list_rows().iter().position(|row| *row == ListRow::Task(of.task().unwrap())).unwrap()
+        };
+        let (mut m, _) = listed(Section::Machines);
+        m.update(Action::FocusList);
+        m.update(tasks().sent_by(Origin::Socket));
+        m.list = Some(at);
+        for action in [Action::ToggleKeys, tasks(), Action::ToggleKeys] {
+            m.update(action);
+        }
+        assert_eq!((m.sidebar(), m.mode(), m.list), (Some(Section::Tasks), Mode::List, Some(at)));
+        m.update(Action::ListChoose { axis: Axis::Right });
+        assert!(!answers(&m));
+    }
+
     /// The selected row goes, and the request's slides under the selection: by a client, or by nobody.
     #[test]
     fn a_request_that_slides_under_the_selection_gets_no_keyboard() {
@@ -356,7 +493,7 @@ mod tests {
             let at = m.list_rows().iter().position(|row| *row == asked).unwrap();
             go_to(&mut m, at);
             // As a poll would: another row at the same place, the selection not following.
-            m.users_keys.row = Some((m.sidebar(), ListRow::Task(TaskId::MAX)));
+            m.users_keys.row = Some((m.sidebar(), Some(ListRow::Task(TaskId::MAX))));
             m
         };
         for action in super::super::tests::samples() {
@@ -409,12 +546,93 @@ mod tests {
                 let (mut m, of) = listed(Section::Tasks);
                 go_to(&mut m, at);
                 m.update(action.clone().sent_by(Origin::Socket));
-                let same = m.selected().is_some_and(|(_, row)| row == rows[at]);
+                let same = m.selected().is_some_and(|(_, row)| row.as_ref() == Some(&rows[at]));
                 m.update(Action::ListChoose { axis: Axis::Right });
                 let want = same && rows[at] == ListRow::Task(of.task().unwrap());
                 assert_eq!(answers(&m), want, "{action:?}, row {at}");
             }
         }
+    }
+
+    /// ⌥⌘C answers the program in the terminal the user is in: not in one a client moved the keyboard to.
+    #[test]
+    fn a_programs_copy_takes_its_key_only_in_the_terminal_the_user_went_to() {
+        let mut m = Model::default();
+        for _ in 0..2 {
+            m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        }
+        let text = || "x".to_string();
+        m.update(Action::CopyAsked { pane: 1, text: text(), now: 5 }.sent_by(Origin::System));
+        assert_eq!(m.copy_key(), None, "the user is in the other");
+        m.update(Action::Focus { pane: 1 }.sent_by(Origin::Socket));
+        assert_eq!((m.focused, m.copy_key()), (Some(1), None), "a client's focus");
+        m.update(Action::Focus { pane: 1 });
+        assert_eq!(m.copy_key(), Some((1, m.copy_asks[&1].id)), "the user's click there");
+        m.update(Action::ZoomOut);
+        assert_eq!(m.copy_key(), None, "zoomed out, the ask out of sight");
+        m.update(Action::ZoomOut);
+        m.update(Action::FocusList);
+        assert_eq!(m.copy_key(), None, "the list has the keyboard");
+        m.update(Action::FocusList);
+        m.update(
+            Action::CopyAsked { pane: 1, text: "x".repeat(crate::copy_ask::MOST + 1), now: 9 }.sent_by(Origin::System),
+        );
+        assert_eq!(m.copy_key(), None, "refused already: nothing to copy");
+    }
+
+    /// A client puts a terminal in the empty pane the user is in: its program's ask is not one they went to.
+    #[test]
+    fn a_terminal_a_client_puts_in_the_users_pane_gives_its_copy_no_key() {
+        for by in [Origin::Socket, Origin::User] {
+            let mut m = Model::default();
+            m.update(Action::Split { axis: Axis::Right, kind: Kind::Empty });
+            m.update(Action::Focus { pane: 1 });
+            m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(by));
+            assert!(m.focused == Some(1) && m.in_terminal(), "filled: {:?}", m.panes);
+            m.update(Action::CopyAsked { pane: 1, text: "x".into(), now: 5 }.sent_by(Origin::System));
+            assert_eq!(m.copy_key().is_some(), by == Origin::User, "{by:?}");
+        }
+    }
+
+    /// The ask under ⌥⌘C changes while something covers it, or Taloplex is behind another app: in front a moment first.
+    #[test]
+    fn a_copy_takes_its_key_only_after_a_moment_in_front() {
+        let moment = crate::copy_ask::GUARD_MS;
+        let asked = |text: &str| Action::CopyAsked { pane: 1, text: text.into(), now: 0 }.sent_by(Origin::System);
+        let mut m = Model::default();
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        m.update(asked("a"));
+        m.keys_seen(Some(1_000));
+        let ready = |m: &Model, at| (m.copy_key_at(at + moment - 1).is_some(), m.copy_key_at(at + moment).is_some());
+        assert_eq!(ready(&m, 1_000), (false, true));
+        for _ in 0..2 {
+            m.update(Action::ToggleKeys.sent_by(Origin::Socket));
+        }
+        assert_eq!(m.copy_key_at(u64::MAX), None, "covered between two of the shell's words");
+        m.keys_seen(Some(1_500));
+        m.update(Action::ToggleSection { section: Section::Repos }.sent_by(Origin::Socket));
+        m.keys_seen(Some(1_600));
+        assert!(m.keyboard_terminal().is_some() && m.copy_key_at(u64::MAX).is_none(), "under a client's sidebar");
+        m.update(Action::SidebarPin);
+        m.keys_seen(Some(1_700));
+        assert_eq!(ready(&m, 1_700), (false, true), "pinned, it is beside the panes");
+        m.update(Action::CurtainDraw { now: 1_000, seed: 7 });
+        assert!(m.curtain.is_some() && m.copy_key().is_none(), "under the Curtain");
+        m.curtain = None;
+        assert!(m.copy_key().is_some());
+        m.update(Action::SidebarPin);
+        m.update(Action::ToggleSection { section: Section::Repos }.sent_by(Origin::Socket));
+        m.update(Action::ToggleKeys.sent_by(Origin::Socket));
+        m.update(asked("b"));
+        m.keys_seen(Some(2_000));
+        assert_eq!(m.copy_key_at(u64::MAX), None, "covered");
+        m.update(Action::ToggleKeys.sent_by(Origin::Socket));
+        m.keys_seen(Some(9_000));
+        assert_eq!(ready(&m, 9_000), (false, true));
+        m.keys_seen(None);
+        assert_eq!(m.copy_key_at(u64::MAX), None, "behind another app");
+        m.keys_seen(Some(20_000));
+        assert_eq!(ready(&m, 20_000), (false, true));
     }
 
     /// The user's place under the key reference stays theirs, though a client closes it.

@@ -1,0 +1,22 @@
+# A repository's app that lists a host (`apps` flag): the dialog names the repository, and its yes holds until its
+# files change; then its row's hover. A stand-in for curl answers.
+{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"apps","OTTOSPACE_REPOS":"{ROOT}/canvas","OTTOSPACE_CURL":"{ROOT}/bin/curl"}}
+{"write":"bin/curl","text":"#!/bin/sh\ncat > /dev/null\nprintf 'made up'\nprintf 200 >&2\n","executable":true,"first":true}
+{"write":"canvas/.git/HEAD","text":"ref: refs/heads/main\n","first":true}
+{"write":"canvas/.ottospace/apps/bench/app.json","text":"{\"name\": \"Render bench\", \"uses\": {\"network\": {\"api.example.com\": {\"access\": \"write\"}}}}","first":true}
+{"write":"canvas/.ottospace/apps/bench/index.html","text":"<body style='padding:320px 32px 0'><h1>Render bench</h1><p>Frames, before and after: 58 → 60<script type=module>taloplex.ready(); taloplex.fetch('https://api.example.com/').catch(() => {})</script>","first":true}
+{"cmd":"open_repo","path":"{ROOT}/canvas"}
+{"section":"apps"}
+{"until":"apps_bar.rows","len":1}
+{"settle":500}
+{"click":{"rect":"apps_bar.rows.0.row"}}
+{"until":"apps_bar.cards","len":1}
+{"sleep_ms":1500}
+{"shot":"asks"}
+{"click":"applet-allow:2"}
+{"sleep_ms":800}
+{"section":"apps"}
+{"settle":500}
+{"hover":"applet-menu:0","at":[-4,0.5]}
+{"sleep_ms":1200}
+{"shot":"hover"}

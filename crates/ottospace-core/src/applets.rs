@@ -2,7 +2,7 @@
 //! no network in it but what the user allows (`docs/ai/apps/plan.md`). Here: the section's list, what a page may ask
 //! (`ask`) and what it keeps (`Store`); what the user lets it do is in `grants`. "Applet" in code: "app" is another app's window.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -153,8 +153,12 @@ pub struct About {
     pub draft: bool,
     /// The repository whose folder it is in, by name (`IN_REPO`); none: the user's own.
     pub repo: Option<String>,
-    /// What it lists in `uses`, asked of the user at first use (`grants`).
+    /// What it lists in `uses`, asked of the user as it opens (`grants`).
     pub uses: Vec<grants::Line>,
+    /// What an answer is for now (`grants::Answers.stamp`). None for a repository's that lists nothing, nor its draft.
+    pub stamp: Option<String>,
+    /// As `grants::Use.repository`.
+    pub repository: Option<String>,
     /// Its page erred: there is a file of it (`log::FILE`).
     pub errors: bool,
     /// `app.json`'s `model`: the Claude model that builds it.
@@ -187,7 +191,7 @@ pub(crate) fn discussing(app: &App, page: &str, data: &str) -> String {
          - Its one file: {page}\n\
          - What it keeps (it may not be there yet): {data}\n\
          - It runs in a pane of Taloplex: script and style inline, nothing loaded from outside, the network only by \
-         taloplex.fetch, to hosts app.json beside it lists in `uses` and the user allowed. It calls \
+         taloplex.fetch, to hosts app.json beside it lists in `uses` and the user allowed; taloplex.open and links open sites `links` there lists, as the user clicks. It calls \
          taloplex.ready() once drawn, keeps data with taloplex.store.get and taloplex.store.set, and takes its colours \
          from var(--taloplex-…) (in an older app: otto, --otto-…).{}\n\n\
          The user changes it by Comment in Taloplex's top bar, then a click on the app: a draft they keep or drop. \
@@ -221,10 +225,16 @@ pub struct Apps {
     pub(crate) making: Option<Make>,
     /// The user's answers to what apps ask to do (`<home>/apps.json`).
     pub kept: grants::Kept,
+    /// Each repository's app listed or opened so far, by id: as `grants::Use.repository`, one for all its worktrees.
+    pub(crate) repositories: BTreeMap<String, String>,
     /// What is asked of them now, oldest first.
     pub cards: Vec<grants::Card>,
-    /// Lines the user put off (×), by pane: not asked there again until they click in the app, or open it anew.
-    pub(crate) put_off: Vec<(crate::PaneId, grants::Line)>,
+    /// The last dialog's number (`grants::Card.n`).
+    pub(crate) asked: u64,
+    /// The panes whose dialog the user put off (×): not asked there again until the app is opened anew.
+    pub(crate) put_off: BTreeSet<crate::PaneId>,
+    /// The web pane each app's links share, by the app's pane, while it is still the app's (`Model::applet_link`).
+    pub beside: BTreeMap<crate::PaneId, crate::PaneId>,
 }
 
 impl Apps {
@@ -245,6 +255,9 @@ impl Apps {
             *seen <= MAX_APPS
         });
         self.names.extend(listed.iter().map(|app| (app.id.clone(), app.name.clone())));
+        for app in &listed {
+            self.is_in(&app.id, app.about.repository.as_deref());
+        }
         self.models.extend(listed.iter().map(|app| (app.id.clone(), app.about.model.clone())));
         self.making = self.making.take().filter(|_| on);
         (self.on, self.listed) = (on, listed);
@@ -255,14 +268,36 @@ impl Apps {
         self.listed.iter().any(|app| app.id == id && app.about.repo.is_none())
     }
 
-    /// The user's answers for app `id`, as its row's ⋯ lists them.
-    pub fn answered(&self, id: &str) -> &[grants::Answer] {
-        self.kept.grants.get(id).map_or(&[], |answers| answers.lines())
+    /// App `id` is in `repository` now.
+    fn is_in(&mut self, id: &str, repository: Option<&str>) {
+        match repository {
+            Some(of) => drop(self.repositories.insert(id.into(), of.into())),
+            None => drop(self.repositories.remove(id)),
+        }
     }
 
-    /// Whether the user put a card of `pane`'s off.
-    pub fn put_off(&self, pane: crate::PaneId) -> bool {
-        self.put_off.iter().any(|(of, _)| *of == pane)
+    /// The user's answers for app `id`, as its row's ⋯ lists them: a repository's for any of its files, a yes before a no.
+    pub fn answered(&self, id: &str) -> Vec<grants::Answer> {
+        let mut all: Vec<grants::Answer> = Vec::new();
+        let versions = self.kept.versions(id, self.repositories.get(id).map(String::as_str));
+        for answer in versions.iter().rev().flat_map(grants::Answers::lines) {
+            match all.iter_mut().find(|had| had.line == answer.line) {
+                Some(had) => had.allowed |= answer.allowed,
+                None => all.push(answer.clone()),
+            }
+        }
+        all
+    }
+
+    /// Each line `app` lists, in its dialog's order, with the user's answer to it. None: not asked yet, or an answer
+    /// for other files.
+    pub fn may<'a>(&'a self, app: &'a App) -> Vec<(&'a grants::Line, Option<bool>)> {
+        let of = app.about.repository.as_deref();
+        let answers = app.about.stamp.as_deref().map_or(&[][..], |now| self.kept.lines(&app.id, of, now));
+        let answer = |line: &grants::Line| answers.iter().find(|said| said.line == *line).map(|said| said.allowed);
+        let mut may: Vec<_> = app.about.uses.iter().map(|line| (line, answer(line))).collect();
+        may.sort_by_key(|(line, _)| line.later());
+        may
     }
 
     /// The model that builds app `id`.
@@ -422,7 +457,7 @@ pub enum Call {
     Error(log::Failure),
     /// `taloplex.log`.
     Log(log::Entry),
-    /// A `get`, `set` or `fetch` the page's side refused, so never sent: for the log.
+    /// A `get`, `set`, `fetch` or `open` the page's side refused, so never sent: for the log.
     Unsent(log::Said),
     /// What is under comment mode's pointer in it, the outermost first.
     Parts {
@@ -438,6 +473,10 @@ pub enum Call {
     },
     /// Of the network, by the user's leave.
     Fetch(fetch::Request),
+    /// A page for the user to see, by their leave and their click.
+    Open {
+        url: String,
+    },
 }
 
 /// A page's ask: answered by its document's `token` and its `id`, so an answer to a document
@@ -448,7 +487,7 @@ pub struct Ask {
     pub id: u64,
     /// The document that says so (`web::Bytes`): only it was given the word.
     pub doc: String,
-    /// `get`, `set` or `fetch`, also of a call refused as it is read; else none.
+    /// `get`, `set`, `fetch` or `open`, also of a call refused as it is read; else none.
     pub op: Option<&'static str>,
     pub call: Result<Call, Refused>,
 }
@@ -483,10 +522,14 @@ pub fn ask(line: &str) -> Option<Ask> {
         Some("fetch") => {
             line["value"].as_str().ok_or(Refused::BadInput).and_then(fetch::Request::read).map(Call::Fetch)
         }
+        Some("open") => {
+            let url = line["value"].as_str().filter(|url| url.len() <= crate::links::MAX_LINK);
+            url.map(|url| Call::Open { url: url.into() }).ok_or(Refused::BadInput)
+        }
         _ => stored(&line),
     };
     let doc = line["doc"].as_str().unwrap_or_default().to_string();
-    let op = ["get", "set", "fetch"].into_iter().find(|op| line["op"] == *op);
+    let op = ["get", "set", "fetch", "open"].into_iter().find(|op| line["op"] == *op);
     Some(Ask { token, id, doc, op, call })
 }
 

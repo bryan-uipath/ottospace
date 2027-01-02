@@ -138,7 +138,7 @@ pub enum Item {
     /// An app's ⋯, the user's own: moved to the Trash, after a question.
     DeleteApplet,
     /// An app's row, or its pane's ⋯: the user's answer at this place in `Apps::answered`, taken back.
-    AppletLine(u8),
+    AppletLine(usize),
     /// An app's row, or its pane's ⋯: its file of errors in a viewer (`applets::log::FILE`).
     AppletErrors,
     /// A routine run's or an app's ⋯: a new task to talk about it (`Action::RoutineDiscuss`, `AppletDiscuss`).
@@ -165,6 +165,8 @@ pub enum Item {
     RunSlower,
     /// A row of a city's layers menu.
     CityLayer(crate::city_layers::Pick),
+    /// There, the repository's own `config.ts`, which fails: why, and a click opens it.
+    RepoConfig,
     /// There, a layer of `config.ts`, by its number (`own_layers`).
     OwnLayer(u16),
     /// One of `MenuOf::CityPins`, by its place in the read.
@@ -352,6 +354,7 @@ impl Item {
             Item::FullSpeed(_) => "full_speed",
             Item::RunSlower => "run_slower",
             Item::CityLayer(_) => "city_layer",
+            Item::RepoConfig => "repo_config",
             Item::OwnLayer(_) => "own_layer",
             Item::CityPin(_) => "city_pin",
             Item::Notice(_) => "notice",
@@ -464,6 +467,7 @@ impl Item {
             Item::FullSpeed(_) => "Full speed",
             Item::RunSlower => "Run slower",
             Item::CityLayer(_) => "Layer",
+            Item::RepoConfig => "config.ts failed",
             Item::OwnLayer(_) => "Layer of config.ts",
             Item::CityPin(_) => "Pin",
             Item::Notice(_) => "Notice",
@@ -852,7 +856,8 @@ impl Model {
                     .filter(|pick| !heated || !matches!(pick, crate::city_layers::Pick::Rest(_)));
                 let dir = self.empty_folder(*at).unwrap_or_default();
                 let own = self.own_layers_at(dir).into_iter().map(|own| Item::OwnLayer(own.id));
-                return picks.map(Item::CityLayer).chain(own).collect();
+                let failed = self.repo_layers_failed(dir).map(|_| Item::RepoConfig);
+                return picks.map(Item::CityLayer).chain(own).chain(failed).collect();
             }
             MenuOf::CityPins { pins, .. } => return pins.iter().map(|pin| Item::CityPin(*pin as u16)).collect(),
             MenuOf::Notices => return self.notice_log.listed().map(Item::Notice).collect(),
@@ -952,7 +957,7 @@ impl Model {
 
     fn applet_items(&self, id: &str) -> impl Iterator<Item = Item> + use<> {
         let errors = self.applets.listed.iter().any(|app| app.id == id && app.about.errors);
-        let lines = (0..self.applets.answered(id).len()).map(|at| Item::AppletLine(at as u8));
+        let lines = (0..self.applets.answered(id).len()).map(Item::AppletLine);
         errors.then_some(Item::AppletErrors).into_iter().chain(lines)
     }
 
@@ -1077,8 +1082,18 @@ impl Model {
             Item::OwnLayer(id) => {
                 let MenuOf::CityLayers(at) = &menu.row else { return String::new() };
                 let on = self.empty_folder(*at).is_some_and(|dir| self.city_layer_on(dir, id).is_some());
-                let title = self.own_layer(id).map(|own| own.layer.title.as_str()).unwrap_or_default();
-                format!("{}config.ts: {title}", if on { "✓ " } else { "" })
+                let own = self.own_layer(id);
+                let title = own.map(|own| own.layer.title.as_str()).unwrap_or_default();
+                let of = own.and_then(|own| self.repos.iter().find(|repo| Some(repo.path.as_str()) == own.repo));
+                let of = of.map_or("config.ts", |repo| &repo.name);
+                format!("{}{of}: {title}", if on { "✓ " } else { "" })
+            }
+            Item::RepoConfig => {
+                let MenuOf::CityLayers(at) = &menu.row else { return String::new() };
+                let dir = self.empty_folder(*at).unwrap_or_default();
+                let (repo, failed) = (self.layers_repo(dir), self.repo_layers_failed(dir));
+                let Some((repo, (_, why))) = repo.zip(failed) else { return String::new() };
+                crate::ax::truncate(&format!("{}: failed: {why}", repo.name), MENU_TITLE)
             }
             Item::CityPin(at) => {
                 let MenuOf::CityPins { at: city, layer, pins, .. } = &menu.row else { return String::new() };
@@ -1206,8 +1221,10 @@ impl Model {
             // e.g. `Take back: read api.example.com`; one refused: `Ask again: …`.
             Item::AppletLine(at) => {
                 let Some(id) = self.menu_applet(&menu.row) else { return String::new() };
-                let Some(answer) = self.applets.answered(id).get(usize::from(at)) else { return String::new() };
-                format!("{}: {}", if answer.allowed { "Take back" } else { "Ask again" }, answer.line.words())
+                let answers = self.applets.answered(id);
+                let Some(answer) = answers.get(at) else { return String::new() };
+                let all = if self.applets.repositories.contains_key(id) { ", all worktrees" } else { "" };
+                format!("{}: {}{all}", if answer.allowed { "Take back" } else { "Ask again" }, answer.line.words())
             }
             // The space's name: `bug-we-should-consider`.
             Item::Back(at) => {
@@ -1493,6 +1510,11 @@ impl Model {
                 let folder = self.empty_folder(*at)?.to_string();
                 return Some(Action::ConfigTs(Step::Layer { folder, layer: *layer }));
             }
+            (MenuOf::CityLayers(at), Item::RepoConfig) => {
+                let (path, _) = self.repo_layers_failed(self.empty_folder(*at)?)?;
+                let (axis, beside) = (crate::layout::Axis::Right, crate::model::own_layers::pane_of(*at));
+                return Some(Action::OpenFile { path, axis, beside, reuse: false, at: None, owner: None, tab: false });
+            }
             (MenuOf::CityPins { at, layer, read, browser, .. }, Item::CityPin(pin)) => {
                 let (folder, pin) = (self.empty_folder(*at)?.to_string(), usize::from(*pin));
                 let beside = crate::model::own_layers::pane_of(*at);
@@ -1748,7 +1770,7 @@ impl Model {
             && let Some(Item::AppletLine(at)) = index.or(*selected).and_then(|at| items.get(at))
             && let Some(id) = self.menu_applet(row).map(String::from)
         {
-            return self.applet_take_back(&id, usize::from(*at), effects);
+            return self.applet_take_back(&id, *at, effects);
         }
         if let Some(RowMenu { row: MenuOf::Row(row), selected, items, .. }) = &menu
             && let ListRow::ProjectEntry(path) | ListRow::ProjectFile(path) = row
@@ -1850,6 +1872,10 @@ impl Model {
         }
         match action {
             Action::LinkOpen { url, pane, browser } => self.link_open(url, pane, browser, crate::Axis::Right, effects),
+            // The repository's own config.ts, which fails.
+            Action::OpenFile { path, axis, beside, .. } => {
+                self.open_file(path, axis, beside, false, None, false, effects)
+            }
             Action::RoutineDiff { name } => self.routine_diff(&name, effects),
             Action::ExplorerOpen { root, axis } => self.explorer_open(root, axis, effects),
             Action::ReviewOpen { root } => self.review_open(root, effects),
