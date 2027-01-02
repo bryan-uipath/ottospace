@@ -1,0 +1,18 @@
+# Codex's permission modes, closed: `box`, the new-task box's pickers on a Codex line; `chat`, a conversation's chips.
+# The stand-in `codex` replays fixtures (made up, shapes from codex-cli 0.179).
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WINDOW":"900x760"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"settle":800}
+{"keys_typed":"retry failed uploads @codex >app "}
+{"settle":600}
+{"shot":"box"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"cmd":"section","section":"tasks"}
+{"cmd":"task_new","line":"retry failed uploads @codex >app"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"sleep_ms":2500}
+{"settle":500}
+{"shot":"chat"}

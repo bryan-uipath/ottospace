@@ -1987,6 +1987,7 @@ impl Workspace {
             // itself delivers late (the race that used to bounce windows straight back).
             cx.observe_window_activation(window, |this, window, cx| {
                 this.tell_focus(cx);
+                this.keys_seen(window.is_window_active());
                 // A web page's focus follows the window's: drawn again, `Pages::sync` tells it.
                 cx.notify();
                 if !window.is_window_active() {
@@ -3136,7 +3137,7 @@ impl Workspace {
             self.diff_reread(pane);
         }
         let mut effects = self.model.update(action.sent_by(origin));
-        self.model.pair_seen(loop_ms());
+        self.keys_seen(cx.active_window().is_some());
         self.sync_draft();
         // Long lines broken again as they are typed, before they are drawn.
         let again = self.wraps_due(window, cx);
@@ -9169,8 +9170,7 @@ impl Workspace {
 
     /// A project's +: the box with it picked (`Action::ProjectNewTask`), as ⌘N reads the repositories first.
     fn project_new_task(&mut self, path: String, window: &Window, cx: &mut Context<Self>) {
-        self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
-        self.tell_compose_context(cx);
+        self.read_for_box(cx);
         self.dispatch(Action::ProjectNewTask { path }, self.input, window, cx);
     }
 

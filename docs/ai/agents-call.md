@@ -35,7 +35,7 @@ designs. Built: the member, kept apart, the apart round's rules (`call`, `model/
   An answer names the agent, its run and the ticket; Esc and Stop act on the shown tab's agent alone.
 - The new-task box says before ↵ who is called, the most turns, a worktree each, and `no builds` under 20 GB free.
   With `+shared`, also that the agents see each other's terminals and pages, and `shared` in the cost.
-  With a permission mode picked, who starts in it, that it acts unasked if it does, and who keeps its own rules.
+  With a permission mode picked, that all start in it, and that they act unasked if they do.
   Its `@` picker is the mediator's: a pick changes no tag. A call needs a listed repository and this Mac; only the
   user's own line makes one. Else ↵ says why, and the line stays.
 - Four members' tabs in a narrow drawer drop their second line.
@@ -67,12 +67,10 @@ new-task box, only on a line that calls agents, and only among the tags before t
 quotes or in the lines below it is text. No agent, client or setting can say it. Kept with the call, also one
 filed for later.
 
-**The permission mode** picked in the box is every agent's of the call, the mediator's too, where its runner has modes
-(by capability, `mode_flag`); Codex keeps its own rules. It is settled for each at ↵ (`Member.mode`), kept with a call
-filed for later and part of what arming one consents to: a saved agent moved to another runner since gains none, and
-one moved to a runner without modes does not start (a member is out, and says why). A mediator picked again on a filed
-call, or the agent a call that is over is handed to, is in the call's mode (a notice says so if it acts unasked), or a
-notice says it has none. An armed start is of the call as filed: its mode, its members' and that it has not begun.
+**The permission mode** picked in the box is every agent's of the call, the mediator's too, whatever its runner. It is
+settled for each at ↵ (`Member.mode`), kept with a call filed for later and part of what arming one consents to. A
+mediator picked again on a filed call, or the agent a call that is over is handed to, is in the call's mode (a notice
+says so if it acts unasked). An armed start is of the call as filed: its mode, its members' and that it has not begun.
 With none picked each starts as its runner does; a saved agent's file names no mode. Only the user's own pick counts.
 Changed later on a tab, it is that tab's agent's alone.
 

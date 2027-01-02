@@ -177,7 +177,7 @@ its question as the placeholder; inside its field one row: + (a file, a snapshot
 anything in any window: below), what it will point at (a folder taken from a path's dropdown, snapshots,
 the quick note's pills), and Start ↵. Two of those show; "+2" opens the list of all, each with × to
 leave it out. Under the field, the pickers, each saying what ↵ will use: where (a branch with a plus and the repository: a new worktree on a new branch; a branch and "app · main": the checkout on that branch, or at that commit; a folder: no repository),
-who (a dot in its colour; `worker` is the default agent), effort, permission mode (Claude Code only), when, the machine (once a worker is paired:
+who (a dot in its colour; `worker` is the default agent), effort, permission mode, when, the machine (once a worker is paired:
 "this Mac"), and the project (once a task has one). What you chose is white, a default grey. With no
 room for all, the last go into "…", yours last of all; its rows open their lists. (Where Chromium
 cannot start, or its page stopped, the box says why, with Relaunch or Reload; what you wrote is kept until Taloplex quits, also when you close it.) A click on one, or Tab with no tag to
@@ -887,10 +887,13 @@ review the export PR >canvas-app @codex $code-review /src/export
   agent's `effort:`, else `default_effort` (only on the worker's runner), else none: the CLI's own.
   In a conversation the chip beside the model's changes it: an idle agent on its session goes on at
   it at once, a running one from its next start (`low → high` until then; picked again once idle, at once).
-- **A permission mode.** Claude Code's `manual`, `accept edits`, `plan` or `auto`, from the picker after
-  the effort's (`mode`: your own Claude Code default); never `bypass`. In a conversation the mode's chip
-  changes it at once, also mid-turn, and a resume keeps it. Yours alone to pick: no client can. In a call (`calls`) it is every agent's that has modes, and the box
-  says who acts unasked and who keeps its own rules; changed later on a tab, that agent's alone. Codex has none; a task on a machine (`%`) has the machine's levels there in their place (**One task's own**, below).
+- **A permission mode.** `manual`, `accept edits`, `plan` or `auto`, from the picker after
+  the effort's (`mode`: your own Claude Code or Codex default); never `bypass`. On Codex: `manual` writes nothing unasked,
+  `accept edits` writes in its folder, `plan` is its plan mode, and in `auto` its own reviewer answers in your place. In a
+  conversation the mode's chip changes it, and a resume keeps it: Claude Code at once, also mid-turn; Codex from its next
+  turn (`auto → plan` until then). In Terminal, Codex's `plan` is read-only and asks (⇧⇥ there for its plan mode). Yours
+  alone to pick: no client can. In a call (`calls`) it is every agent's, and the box says if they act unasked; changed later
+  on a tab, that agent's alone. A task on a machine (`%`) has the machine's levels there in their place (**One task's own**, below).
 - **A saved agent.** `~/.ottospace/agents/<name>.md`: its frontmatter's `runner:` (`claude` or
   `codex`), `model:` (`gpt-6-astra`, or ottobot's `codex/gpt-6-astra@high`, its effort kept;
   alone, `codex` or `codex-gpt-6-astra` names the runner too; an alias is its runner's `--model`:
@@ -1450,7 +1453,7 @@ A program that asks for the kitty keyboard protocol (Claude Code does) gets it: 
 reach it as their own keys (flags 1 and 4), so ⇧↵ makes a new line there instead of sending.
 A program that asks to set the clipboard (OSC 52) copies nothing by itself: its pane's header shows
 `A program here wants to copy 1,240 characters “…” · 3 lines · Copy · Always for this pane · ×`, and only your
-click copies, or ⌥⌘C (⌥⇧⌘C: Always) in the terminal you put the keyboard in, on the ask you saw: a newer ask has its own pill, and its Copy is dim and does nothing
+click copies, or ⌥⌘C (⌥⇧⌘C: Always) in the terminal you put the keyboard in, half a second after it is in front of you there, on the ask you saw: a newer ask has its own pill, and its Copy is dim and does nothing
 for half a second. The preview is the first line, cut short with `…` when it is not the whole text,
 with invisible or reordering characters as `�`; the pill also says how many lines and whether the text
 ends with a newline. Always lasts while that pane does. Over 100 KB is refused (the pill says so). A
@@ -2409,8 +2412,8 @@ few seconds, not once the project has a task. Yours alone.
 
 A task's agent is told where its project's note is, never the note's text; it reads the note when it
 needs it, and asks `workspace` for the project's links and other open tasks. A project's + starts the task in the
-first of its `links` that is a repository or worktree in Repos, unless a line kept in the box says where or names
-another project. For a worktree that is a new worktree of its repository, unless you choose the linked one in the box.
+first of its `links` that is a repository or worktree in Repos, unless a line kept in the box says where; a
+`#project` that line has gives way to the one you pressed. For a worktree that is a new worktree of its repository, unless you choose the linked one in the box.
 A task with no repository or folder works in
 its project's folder (a lone `.md`: the top of the notes), which the box says as `its notes folder`: its agent may
 change those notes, under its usual permissions.
@@ -2809,7 +2812,7 @@ section("Notes", {
 `rows` runs only while the section is open: as it opens, when the workspace or the file that is on changes, then 10 s after it last ended, 5 s at
 most each. Opened again, it is read anew. The rows before stay up meanwhile, and if it fails, under a line that says why; another workspace's open
 nothing, and go if it fails. It may ask what a command may
-(`skills.list()`, `tasks.list()`: your tasks as they are now, without those snoozed from their row or by a device; `tasks.conversation(id)`: what was said in one and what its agent called; `repos.list()`, with their worktrees; `agents.list()`: each
+(`skills.list()`, `tasks.list()`: your tasks as they are now, each with its machine and times, without those snoozed from their row or by a device; `tasks.conversation(id)`: what was said in one and what its agent called; `repos.list()`, with their worktrees; `agents.list()`: each
 session and what it does now; `cards.list()`: the questions that wait on you; `machines.list()`: this Mac and your workers, with their load; `routines.list()`, read as you ask; `prs.list()`: each repository's pull requests as last read, none with `repos_prs` off; `workspace.current()`: the workspace's `{ name, folder }`, or null; `projects.list()`: each `#` name, with its open tasks;
 `settings.get("notes_dir")` and `settings.get("todo_note")`), but not open a file: `await open.file(path)` is a
 command's, and opens nothing while a box, the palette or the key reference is up. In a command and in what a `press` runs, `files.write(path, text, { was, in: folder })` writes a file in that folder, whole or not at all: only if its text

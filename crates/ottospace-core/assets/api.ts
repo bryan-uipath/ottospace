@@ -129,6 +129,16 @@ export type Task = {
   card: number | null;
   /** Its row says what it needs of you. */
   needs: boolean;
+  /** The `Machine.name` it runs on, or would; `a removed machine` once that one is no longer paired. With the `workers` flag off, each is on `this Mac`. */
+  machine: string;
+  /** When you or an agent filed it, in milliseconds since 1970, as are those below; null: filed before this was kept. */
+  filed: number | null;
+  /** When its agent was first started, on a worker too: one that is away may begin later. null: not yet, or not known. */
+  started: number | null;
+  /** When it was done; null: it is not, or not known. */
+  finished: number | null;
+  /** When its agent wakes itself: while it is `sleeping`, or `running` where that is in under 5 minutes. null: not asleep. */
+  wakes: number | null;
 };
 
 export type Tasks = {
