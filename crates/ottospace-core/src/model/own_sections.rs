@@ -658,6 +658,7 @@ impl Model {
                     return;
                 };
                 match (line.press.clone(), line.open.clone()) {
+                    (Some(Act { call: Some(call), with, .. }), _) => self.own_call(call, &with, axis, effects),
                     (Some(act), _) => self.own_pressed(id, key, act, effects),
                     (None, Some(open)) => self.own_go(open, axis, effects),
                     _ => {}
@@ -674,6 +675,7 @@ impl Model {
                     return self.own_type(id, key, offer, effects);
                 }
                 match (offer.press, offer.open) {
+                    (Some(Act { call: Some(call), with, .. }), _) => self.own_call(call, &with, axis, effects),
                     (Some(act), _) => self.own_queue(id, key, None, act, None, effects),
                     (None, Some(open)) => self.own_go(open, axis, effects),
                     _ => {}
@@ -770,8 +772,7 @@ impl Model {
     fn own_pressed(&mut self, id: u16, key: String, act: Act, effects: &mut Vec<Effect>) {
         let Some(held) = self.own.held.get_mut(&id) else { return };
         let Some(line) = held.lines.iter_mut().find(|line| line.key == key) else { return };
-        // A call runs nothing that could tick it.
-        let was = line.check.filter(|_| act.call.is_none());
+        let was = line.check;
         if let Some(done) = was {
             line.check = Some(!done);
             self.own.ticked.insert((id, key.clone()));
@@ -779,7 +780,7 @@ impl Model {
         self.own_queue(id, Some(key), was, act, None, effects);
     }
 
-    /// Runs `act` for the row `key`, or the section, after the presses before it; a call of Taloplex's at once.
+    /// Runs `act` for the row `key`, or the section, after the presses before it.
     fn own_queue(
         &mut self,
         id: u16,
@@ -789,9 +790,6 @@ impl Model {
         typed: Option<InlineInput>,
         effects: &mut Vec<Effect>,
     ) {
-        if let Some(call) = act.call {
-            return self.own_call(call, &act.with, effects);
-        }
         // The section's own are of the text on now; a row's of the one that gave it, the same (`own_fresh`).
         let Some(Of { hash, folder, .. }) = self.own_now(id) else { return };
         // What a read that runs says is from before.
@@ -802,8 +800,8 @@ impl Model {
         }
     }
 
-    /// What a press asks of Taloplex itself.
-    fn own_call(&mut self, call: Call, with: &[serde_json::Value], effects: &mut Vec<Effect>) {
+    /// What a press asks of Taloplex itself, at once: it ticks nothing.
+    fn own_call(&mut self, call: Call, with: &[serde_json::Value], axis: Axis, effects: &mut Vec<Effect>) {
         // No longer than `with` may be.
         let of = |name: &str| {
             let text = with.first().and_then(|given| given.get(name)?.as_str()).map(str::trim);
@@ -825,7 +823,7 @@ impl Model {
             }
             Call::ExplorerOpen => {
                 if let Some(folder) = of("folder") {
-                    self.explorer_of(&folder, of("workspace"), of("file"), effects);
+                    self.explorer_of(&folder, of("workspace"), of("file"), axis, effects);
                 }
             }
         }

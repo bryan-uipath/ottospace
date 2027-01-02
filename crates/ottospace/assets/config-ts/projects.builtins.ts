@@ -523,9 +523,10 @@ section("Projects (config.ts)", {
         const theirs = agents === null ? null : agents || (e.isDirectory() && e.name === "ai");
         if (!e.isDirectory()) return { ...row, icon: theirs ? "robot" : { file: e.name }, open: path };
         const icon = theirs ? "robot" : "folder";
+        const actions = [explore("Open in explorer", path), ...inFolder(path)];
         // Eight deep at most.
-        if (deep > 7) return { ...row, icon };
-        return { ...row, icon, actions: [explore("Open in explorer", path), ...inFolder(path)], folded: true, rows: unfolded.includes(path) ? inside(path, deep + 1, theirs) : "later" };
+        if (deep > 7) return { ...row, icon, actions };
+        return { ...row, icon, actions, folded: true, rows: unfolded.includes(path) ? inside(path, deep + 1, theirs) : "later" };
       });
       const more = files.length - shown.length;
       return more ? [...rows, { title: `${more} more: fold another folder to see them`, tone: "dim" }] : rows;

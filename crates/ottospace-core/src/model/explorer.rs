@@ -45,13 +45,14 @@ impl Model {
     }
 
     /// A row's `explorer.open`: an explorer of `root`, a listed checkout or a folder of the notes, in a workspace
-    /// called `workspace`, or the one it is open in already; with none, beside the focused pane. As it opens, `file`
+    /// called `workspace`, or the one it is open in already; with none, `axis` of the focused pane. As it opens, `file`
     /// shows beside it, as if chosen there. Only the user's.
     pub(super) fn explorer_of(
         &mut self,
         root: &str,
         workspace: Option<String>,
         file: Option<String>,
+        axis: Axis,
         effects: &mut Vec<Effect>,
     ) {
         let root = root.trim_end_matches('/').to_string();
@@ -68,9 +69,8 @@ impl Model {
             }
             self.named_workspace(name, None, effects);
         }
-        let was = self.panes.len();
-        self.open(Kind::Explorer { root }, Axis::Right, None, effects);
-        if let (Some(path), Some(pane)) = (file, self.focused.filter(|_| self.panes.len() > was)) {
+        let pane = self.open(Kind::Explorer { root }, axis, None, effects);
+        if let Some(path) = file {
             let beside = Some(pane);
             let open =
                 Action::OpenFile { path, axis: Axis::Right, beside, reuse: true, at: None, owner: None, tab: false };
@@ -469,7 +469,7 @@ mod tests {
         let open = |m: &mut Model, folder: &str, workspace: Option<&str>| {
             let mut effects = Vec::new();
             let file = workspace.map(|_| format!("{folder}README.md"));
-            m.explorer_of(folder, workspace.map(String::from), file, &mut effects);
+            m.explorer_of(folder, workspace.map(String::from), file, Axis::Right, &mut effects);
             m.settle_explorers(&mut effects);
             effects
         };
@@ -486,13 +486,20 @@ mod tests {
         assert_eq!((names(&m).len(), m.panes.len()), (1, 3));
         open(&mut m, "/n/projects/atlas", Some("Atlas"));
         assert_eq!((names(&m).len(), m.panes.len(), m.focused), (1, 3, Some(id)));
+        // In an empty pane, which it fills: its file beside it too.
+        m.named_workspace("Empty".into(), None, &mut Vec::new());
+        m.open(Kind::Empty, Axis::Right, None, &mut Vec::new());
+        let mut effects = Vec::new();
+        m.explorer_of("/n/areas", None, Some("/n/areas/ci.md".into()), Axis::Down, &mut effects);
+        m.settle_explorers(&mut effects);
+        assert!(m.panes.iter().any(|pane| pane.kind == Kind::File { path: "/n/areas/ci.md".into() }));
         // Nowhere else, and not once the notes are another folder's.
         for other in ["/n2/x", "/n/../etc", "/etc", ""] {
             assert!(matches!(&open(&mut m, other, Some("No"))[..], [Effect::Notice { .. }]), "{other}");
         }
         m.update(notes(None));
         open(&mut m, "/n/projects/atlas", Some("Atlas"));
-        assert_eq!((names(&m).len(), m.panes.len()), (1, 3));
+        assert_eq!((names(&m).len(), m.panes.len()), (2, 5));
     }
 
     #[test]

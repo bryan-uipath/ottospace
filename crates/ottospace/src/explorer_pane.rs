@@ -323,7 +323,7 @@ impl Workspace {
         let said = match explorer.listings.get("") {
             Some(Listing::Reading) => Some("Reading…"),
             Some(Listing::Unread) | None => Some("This folder could not be read"),
-            Some(Listing::Unlisted) => Some("Not a checkout Repos lists: add it to Repos to see its files"),
+            Some(Listing::Unlisted) => Some("Not a checkout Repos lists, nor in your notes folder"),
             Some(Listing::Read { entries, .. }) if entries.is_empty() => Some("Empty folder"),
             Some(Listing::Read { .. }) => None,
         };

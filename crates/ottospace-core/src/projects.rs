@@ -402,7 +402,7 @@ impl Projects {
 
     /// `path` is the notes folder or a folder in it, by its words: the shell checks where it leads.
     pub fn holds(&self, path: &str) -> bool {
-        let rest = self.dir.as_deref().and_then(|dir| path.strip_prefix(dir));
+        let rest = self.dir.as_deref().and_then(|dir| path.strip_prefix(dir.trim_end_matches('/')));
         rest.is_some_and(|rest| (rest.is_empty() || rest.starts_with('/')) && !rest.split('/').any(|part| part == ".."))
     }
 
