@@ -386,9 +386,14 @@ export type Files = {
 
 /**
  * What a press does: runs a function of the section's `run`, by name, given `with` (4,000 characters of JSON at most); or, with
- * `call`, opens Taloplex's new-task box at once, for a `#project` and with `text` if given. You still start the task.
+ * `call`, at once one of Taloplex's own. `tasks.new`: the new-task box, for a `#project` and with `text` if given; you still start
+ * the task. `explorer.open`: the files of `folder`, a checkout Repos lists or a folder of your notes, beside what you are in; with
+ * `workspace`, in a new workspace of that name, or where they are open already; `file` shows beside them as they open.
  */
-export type Act = { run: string; with?: Json[] } | { call: "tasks.new"; with?: [{ project?: string; text?: string }] };
+export type Act =
+  | { run: string; with?: Json[] }
+  | { call: "tasks.new"; with?: [{ project?: string; text?: string }] }
+  | { call: "explorer.open"; with: [{ folder: string; workspace?: string; file?: string }] };
 
 /** What you may do with a row, a heading or a section. */
 export type RowAction = {

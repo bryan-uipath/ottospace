@@ -137,6 +137,9 @@ pub enum Call {
     /// The new-task box, of a `project` and with `text` if given.
     #[serde(rename = "tasks.new")]
     TasksNew,
+    /// An explorer of `folder`, in a workspace called `workspace` if given, with `file` beside it.
+    #[serde(rename = "explorer.open")]
+    ExplorerOpen,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -818,6 +821,11 @@ impl Model {
                 }
                 if let Some(project) = of("project") {
                     self.tag_new_task(&project);
+                }
+            }
+            Call::ExplorerOpen => {
+                if let Some(folder) = of("folder") {
+                    self.explorer_of(&folder, of("workspace"), of("file"), effects);
                 }
             }
         }

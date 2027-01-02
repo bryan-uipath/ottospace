@@ -9,6 +9,8 @@ use crate::vim::{self, Press};
 
 /// Why a client's listing or marks are refused: only the shell reads the folders.
 pub(crate) const SHELLS_ALONE: &str = "only Taloplex lists an explorer's folders";
+/// Said when a row names another folder.
+pub(crate) const NOT_YOURS: &str = "An explorer opens a checkout Repos lists, or a folder of your notes";
 /// Said when ⌘O finds no checkout to show.
 pub(crate) const NO_CHECKOUT: &str = "No checkout on show: open one from Repos or ⌘P, then the explorer";
 
@@ -40,6 +42,45 @@ impl Model {
         if let Some(root) = self.checkout_to_open(root, NO_CHECKOUT, effects) {
             self.open(Kind::Explorer { root }, axis, None, effects);
         }
+    }
+
+    /// A row's `explorer.open`: an explorer of `root`, a listed checkout or a folder of the notes, in a workspace
+    /// called `workspace`, or the one it is open in already; with none, beside the focused pane. As it opens, `file`
+    /// shows beside it, as if chosen there. Only the user's.
+    pub(super) fn explorer_of(
+        &mut self,
+        root: &str,
+        workspace: Option<String>,
+        file: Option<String>,
+        effects: &mut Vec<Effect>,
+    ) {
+        let root = root.trim_end_matches('/').to_string();
+        if !self.explorable(&root) {
+            return effects.push(Effect::Notice { text: NOT_YOURS.into() });
+        }
+        // The list gives way to what it opened.
+        self.close_overlay_sidebar();
+        if let Some(name) = workspace {
+            let open = |pane: &&super::Pane| matches!(&pane.kind, Kind::Explorer { root: at } if *at == root);
+            let open = self.panes.iter().filter(open).map(|pane| pane.id).find(|id| !self.in_closing(*id));
+            if let Some(id) = open {
+                return self.focus(id, effects);
+            }
+            self.named_workspace(name, None, effects);
+        }
+        let was = self.panes.len();
+        self.open(Kind::Explorer { root }, Axis::Right, None, effects);
+        if let (Some(path), Some(pane)) = (file, self.focused.filter(|_| self.panes.len() > was)) {
+            let beside = Some(pane);
+            let open =
+                Action::OpenFile { path, axis: Axis::Right, beside, reuse: true, at: None, owner: None, tab: false };
+            self.act(open, effects);
+        }
+    }
+
+    /// An explorer may read `root`: a checkout Repos lists, or a folder of the notes.
+    pub fn explorable(&self, root: &str) -> bool {
+        crate::viewer::sound(root) && (self.repo_listed(root) || self.projects.holds(root))
     }
 
     /// `root`, else the checkout on show, if Repos lists it; else none, and the user is told `why`.
@@ -231,8 +272,8 @@ impl Model {
     /// A folder opened (listed when it is first) or closed.
     fn explorer_turn(&mut self, pane: PaneId, path: &str, effects: &mut Vec<Effect>) {
         let Some(Kind::Explorer { root }) = self.pane(pane).map(|p| p.kind.clone()) else { return };
-        // Read only while Repos lists it (a restored one may name a checkout since taken off).
-        if !self.repo_listed(&root) {
+        // Read only while Repos lists it (a restored one may name a checkout since taken off), or the notes hold it.
+        if !self.explorable(&root) {
             return;
         }
         let Some(explorer) = self.explorers.get_mut(&pane) else { return };
@@ -314,14 +355,17 @@ impl Model {
         for (id, root) in panes {
             // Listed only while Repos lists its checkout: restored before Repos is read, or of one
             // taken off since, it waits, and is read once Repos lists it (again).
-            let listed = crate::viewer::sound(&root) && self.repo_listed(&root);
+            let listed = self.explorable(&root);
             let explorer = self.explorers.entry(id).or_default();
             let waits = explorer.listings.get("").is_none_or(|l| *l == Listing::Unlisted);
             match (waits, listed) {
                 (true, true) => {
                     explorer.listings.insert(String::new(), Listing::Reading);
                     effects.push(Effect::ListDir { pane: id, root: root.clone(), dir: String::new() });
-                    effects.push(Effect::ExplorerMarks { pane: id, root });
+                    // Git is run in a listed checkout alone.
+                    if self.repo_listed(&root) {
+                        effects.push(Effect::ExplorerMarks { pane: id, root });
+                    }
                 }
                 (true, false) => drop(explorer.listings.insert(String::new(), Listing::Unlisted)),
                 (false, _) => {}
@@ -412,6 +456,43 @@ mod tests {
         let panes = m.panes.len();
         key(&mut m, "D");
         assert_eq!((m.panes.len(), m.focused), (panes, Some(id)));
+    }
+
+    #[test]
+    fn a_row_opens_a_folder_of_the_notes_in_a_workspace_of_its_own_once() {
+        let mut m = Model::default();
+        let notes = |dir: Option<&str>| {
+            let dir = dir.map(String::from);
+            Action::SetNotesFiles { dir, resources: vec![], files: Default::default() }.sent_by(Origin::System)
+        };
+        m.update(notes(Some("/n")));
+        let open = |m: &mut Model, folder: &str, workspace: Option<&str>| {
+            let mut effects = Vec::new();
+            let file = workspace.map(|_| format!("{folder}README.md"));
+            m.explorer_of(folder, workspace.map(String::from), file, &mut effects);
+            m.settle_explorers(&mut effects);
+            effects
+        };
+        let asked = open(&mut m, "/n/projects/atlas/", Some("Atlas"));
+        let id = m.focused.unwrap();
+        let root = "/n/projects/atlas".to_string();
+        assert!(asked.contains(&Effect::ListDir { pane: id, root, dir: String::new() }), "{asked:?}");
+        assert!(!asked.iter().any(|e| matches!(e, Effect::ExplorerMarks { .. })), "no git there");
+        let names = |m: &Model| m.workbooks.list.iter().map(|book| book.name.clone()).collect::<Vec<_>>();
+        assert_eq!((names(&m), m.panes.len()), (vec!["Atlas".to_string()], 2));
+        assert!(m.explorer(id).is_some(), "the keyboard is in the files, the note beside them");
+        // A folder in it beside; then the workspace's again: gone to, not made twice.
+        open(&mut m, "/n/projects/atlas/mocks", None);
+        assert_eq!((names(&m).len(), m.panes.len()), (1, 3));
+        open(&mut m, "/n/projects/atlas", Some("Atlas"));
+        assert_eq!((names(&m).len(), m.panes.len(), m.focused), (1, 3, Some(id)));
+        // Nowhere else, and not once the notes are another folder's.
+        for other in ["/n2/x", "/n/../etc", "/etc", ""] {
+            assert!(matches!(&open(&mut m, other, Some("No"))[..], [Effect::Notice { .. }]), "{other}");
+        }
+        m.update(notes(None));
+        open(&mut m, "/n/projects/atlas", Some("Atlas"));
+        assert_eq!((names(&m).len(), m.panes.len()), (1, 3));
     }
 
     #[test]

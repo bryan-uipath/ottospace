@@ -51,6 +51,7 @@ The file's top level has `command`, `section`, `status`, `tags`, `cityLayer`, `f
 | `review.tour(folder)` (proposed there) | not yet: once allowed, as its paths and words are yours | yes | no |
 | `open.file` | not yet: `editor.open` has its own files | yes, in a command or what a row's `press` runs | `config.ts` |
 | `tasks.new`, by name in a row's `press` | not yet: `tasks.propose` is its | yes: the new-task box opens with a project and text, and you start it | `config.ts` |
+| `explorer.open`, by name in a row's `press` | not yet | yes: the files of a checkout Repos lists or a folder of your notes, in a workspace of their own if it names one | `config.ts` |
 | `repo.files()`, `repo.read(paths)`, of what a city layer is given | no: an app has no city | yes, a repository's own too, of the checkout on show: what git tracks | `config.ts` |
 | `files.write(path, text, { was, in })` | no: an app keeps to `store` and its own files | yes, in a command or what a row's `press` runs: never as something is read | `config.ts` |
 | `workspace.current` | not yet: once allowed, as a path is yours | yes | `config.ts` |

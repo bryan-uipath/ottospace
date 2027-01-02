@@ -410,6 +410,11 @@ async function newFolder(folder: string, name: string): Promise<void> {
 
 const reveal = async (path: string) => void (await shell.cmd(`open -R '${path.replaceAll("'", `'\\''`)}'`));
 
+/** Its files, where you can move among them: a project's in a workspace of its own. */
+const explore = (title: string, folder: string, workspace?: string, file?: string): RowAction => ({
+  title, press: { call: "explorer.open", with: [{ folder, workspace, file }] },
+});
+
 /** What a folder of yours offers, a project's own among them. */
 const inFolder = (path: string): RowAction[] => [
   { title: "New note…", press: { run: "newNote", with: [path] }, input: { hint: "Note title" } },
@@ -520,7 +525,7 @@ section("Projects (config.ts)", {
         const icon = theirs ? "robot" : "folder";
         // Eight deep at most.
         if (deep > 7) return { ...row, icon };
-        return { ...row, icon, actions: inFolder(path), folded: true, rows: unfolded.includes(path) ? inside(path, deep + 1, theirs) : "later" };
+        return { ...row, icon, actions: [explore("Open in explorer", path), ...inFolder(path)], folded: true, rows: unfolded.includes(path) ? inside(path, deep + 1, theirs) : "later" };
       });
       const more = files.length - shown.length;
       return more ? [...rows, { title: `${more} more: fold another folder to see them`, tone: "dim" }] : rows;
@@ -546,7 +551,7 @@ section("Projects (config.ts)", {
       const actions: RowAction[] = [
         ...(agents === null ? [] : [newTask("New task…", { project: name }, "plus")]),
         ...(folder && note.note ? [{ title: "Open its note", icon: "file" as const, open: note.note }] : []),
-        ...(folder ? inFolder(path) : [{ title: "Reveal in Finder", press: { run: "reveal", with: [path] } }]),
+        ...(folder ? [explore("Open in a workspace", path, title, note.note ?? undefined), ...inFolder(path)] : [{ title: "Reveal in Finder", press: { run: "reveal", with: [path] } }]),
       ];
       const rows = (): Entry[] => [
         ...links.map((link, at) => linkRow(note, link, at)),
