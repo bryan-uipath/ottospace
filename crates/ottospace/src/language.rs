@@ -45,6 +45,8 @@ const WIDEST: f32 = 560.;
 const TALLEST: f32 = 320.;
 /// A call's parameters' shortest: one line.
 const HINT: f32 = 36.;
+/// The least room under a line for the completion list, when the line's other side is a call's parameters'.
+const UNDER: f32 = 160.;
 /// The completion list's width, and its rows' height.
 const LIST: f32 = 340.;
 const ROW: f32 = 22.;
@@ -116,6 +118,15 @@ pub(crate) fn level_colour(level: Level) -> theme::Token {
         Level::Error => theme::ERROR,
         Level::Warning => theme::WARNING,
         Level::Hint => theme::MUTED,
+    }
+}
+
+/// The word's card goes over the line in the lower half of `area`; with a call's parameters on show, only where there is no
+/// room under it, as those go over the line.
+fn card_over(caret: Bounds<Pixels>, area: Bounds<Pixels>, called: bool) -> bool {
+    match called {
+        true => area.bottom() - caret.bottom() < px(UNDER),
+        false => caret.center().y > area.center().y,
     }
 }
 
@@ -657,7 +668,7 @@ impl Workspace {
         let [above, below] = [caret.top() - area.top(), area.bottom() - caret.bottom()].map(|room| room - px(4.));
         // No room over the first line: under it, unless the list is there. Then it is over the pane's header.
         let listed = self.model.language_shown().is_some();
-        let over = caret.center().y <= area.center().y && (listed || above >= px(HINT));
+        let over = if listed { !card_over(caret, area, true) } else { above >= px(HINT) };
         // It stays where it came while the arguments are typed.
         let head = self.model.viewer(id)?.caret.as_ref()?.head;
         let typed = self.model.viewer_buffer(id)?.text().get(from..head).filter(|typed| !typed.contains('\n'));
@@ -699,7 +710,7 @@ impl Workspace {
         }
         let view = self.viewers.get(&id)?;
         let (caret, area) = (view.caret_at.get()?, view.handle().bounds());
-        let over = caret.center().y > area.center().y;
+        let over = card_over(caret, area, self.model.language_call(id).is_some());
         let room = if over { caret.top() - area.top() } else { area.bottom() - caret.bottom() } - px(4.);
         let tallest = room.min(px(TALLEST)).max(px(60.));
         let words = |text: String| div().text_color(rgb(theme::MUTED)).child(text);

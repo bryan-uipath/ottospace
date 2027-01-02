@@ -34927,9 +34927,10 @@ fn a_calls_parameters_are_shown_by_the_language_server() {
     });
     std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
     let file = repo.join("sail.ts");
-    std::fs::write(&file, "function sail(from: string, to: string) {}\n\n\n\n\nsail").unwrap();
+    // The call at the pane's foot, where nothing fits under it.
+    std::fs::write(&file, format!("function sail(from: string, to: string) {{}}{}sail", "\n".repeat(80))).unwrap();
     let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "language")];
-    let (otto, _) = editor_viewer_with("call", &file, 6, &env);
+    let (otto, _) = editor_viewer_with("call", &file, 81, &env);
     let language = |o: &Otto| o.call(json!({"cmd": "state"}))["language"].clone();
     otto.user_key("cmd-down");
     // The key starts the server; in no call yet.
