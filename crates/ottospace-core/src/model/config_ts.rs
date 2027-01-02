@@ -559,7 +559,7 @@ impl Model {
             Step::CheckoutAsk { .. } | Step::CheckoutEachSave | Step::CheckoutOff | Step::CheckoutRead { .. } => {
                 self.checkout_step(step, effects)
             }
-            Step::BuiltIn { of, .. } if !self.checkout_hears(of.as_deref()) => {}
+            Step::BuiltIn { of, .. } if !self.checkout_hears(of.as_deref()) => self.checkout_try(effects),
             // Ours have no tags yet.
             Step::BuiltIn { of, said: Ok(Registered { commands, sections, mut statuses, layers, lines, .. }) } => {
                 statuses.retain(|own| own.live);
@@ -569,8 +569,12 @@ impl Model {
                 let all = Registered { commands, sections, statuses, layers, lines, ..Registered::default() };
                 let was = std::mem::replace(&mut self.config_ts_built_in, all.clone());
                 self.checkout_runs(of, &was, &all, effects);
+                self.checkout_try(effects);
             }
-            Step::BuiltIn { of: Some(_), said: Err(why) } => self.checkout_failed(&why, effects),
+            Step::BuiltIn { of: Some(_), said: Err(why) } => {
+                self.checkout_failed(&why, effects);
+                self.checkout_try(effects);
+            }
             Step::SectionRead | Step::SectionRows { .. } | Step::RowOpen { .. } | Step::Pressed { .. } => {
                 self.own_step(step, effects)
             }

@@ -500,12 +500,12 @@ impl Model {
         }
     }
 
-    /// After what is registered changed: what was held of one no longer there goes.
     /// Taloplex's own are another text now: one that was off may be right.
     pub(super) fn items_again(&mut self) {
         self.own_statuses.held.values_mut().filter(|held| held.of.hash.is_none()).for_each(|held| held.off = false);
     }
 
+    /// After what is registered changed: what was held of one no longer there goes.
     pub(super) fn items_settle(&mut self) {
         let there: Vec<(String, bool)> = self.items().map(|(own, built_in)| (own.id.clone(), built_in)).collect();
         // One of theirs in the place of ours has none of its words, nor the other way round.

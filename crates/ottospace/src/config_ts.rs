@@ -211,11 +211,6 @@ impl ConfigTs {
         (!all.is_empty()).then(|| all.join(" · "))
     }
 
-    /// The checkout's built-ins are read into the core again.
-    pub(crate) fn checkout_again(&mut self) {
-        self.checkout.read = None;
-    }
-
     /// Ends each run with all it started, and its folder.
     pub(crate) fn quit(&mut self) {
         self.quits.store(true, Relaxed);
@@ -946,7 +941,7 @@ impl Workspace {
         }
         // The flag is of the user's own file.
         if !self.model.features.on(Feature::ConfigTs) {
-            return self.checkout_flag_off(&home);
+            return;
         }
         self.sync_checkout(&home, window, cx);
         self.config_ts_hosted();

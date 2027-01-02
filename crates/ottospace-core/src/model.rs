@@ -15149,7 +15149,10 @@ impl Model {
         self.features = features;
         if !self.features.on(Feature::ConfigTs) {
             self.config_ts = Default::default();
-            self.own_checkout = Default::default();
+            // The shell runs the app's own from here on.
+            if std::mem::take(&mut self.own_checkout).runs.is_some() {
+                self.own_again(effects);
+            }
             if self.palette.take_if(|palette| palette.runs.is_some()).is_some() {
                 self.palette_closed(effects);
             }

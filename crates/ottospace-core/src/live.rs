@@ -288,8 +288,10 @@ impl Keeper {
             return out;
         }
         // Ours stays with no calls while the user's runs: to end it, as a narrow window hides it, would start theirs again.
+        // Not once it is another text.
+        let hidden = |thread: &Thread| thread.file.name == OURS && !want.iter().any(|f| f.name == OURS);
         let wanted = |thread: &Thread| want.iter().any(|f| f.name == thread.file.name && f.hash == thread.file.hash);
-        let stays = |thread: &Thread| thread.file.name == OURS || wanted(thread);
+        let stays = |thread: &Thread| hidden(thread) || wanted(thread);
         if self.runs && !self.threads.values().all(stays) {
             out.push(Do::Kill);
             self.runs = false;
@@ -335,6 +337,18 @@ impl Keeper {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A checkout's text in place of the app's own, of the same item: the thread of the one before is not kept.
+    #[test]
+    fn ours_of_another_text_starts_again() {
+        let (mut k, load) = (Keeper::default(), |hash: &str| Do::Load { file: OURS.into(), hash: hash.into() });
+        k.want(vec![file(OURS, "", &["load"])], 0);
+        k.heard(up(OURS), 0);
+        let yours = Do::Load { file: "yours".into(), hash: "a".into() };
+        k.want(vec![file("yours", "a", &["x"]), file(OURS, "", &["load"])], 1);
+        let both = vec![file("yours", "a", &["x"]), file(OURS, "b", &["load"])];
+        assert_eq!(k.want(both, 2), [Do::Kill, Do::Start, yours, load("b")]);
+    }
 
     fn file(name: &str, hash: &str, ids: &[&str]) -> File {
         File { name: name.into(), hash: hash.into(), ids: ids.iter().map(|id| id.to_string()).collect() }

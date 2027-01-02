@@ -11568,7 +11568,7 @@ impl Run {
                     ensure!(user, "{action:?} chose whose built-ins run, not the user")
                 }
                 Effect::ConfigTsCheckoutRun { hash } | Effect::ConfigTsCheckoutRuns { hash } => ensure!(
-                    hash.as_deref() == m.own_checkout.wants() && (hash.is_none() || m.features.on(Feature::ConfigTs)),
+                    m.own_checkout.lets(hash.as_deref()) && (hash.is_none() || m.features.on(Feature::ConfigTs)),
                     "{action:?} runs built-ins of a checkout the user did not say yes to"
                 ),
                 // The user's own choice alone, of a command of the text they turned on.

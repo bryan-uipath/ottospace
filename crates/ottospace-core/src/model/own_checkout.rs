@@ -34,10 +34,16 @@ impl Checkout {
 #[derive(Debug, Default)]
 pub(crate) struct OwnCheckout {
     pub(super) read: Option<Checkout>,
+    /// The user's last choice was not read back yet: until then nothing is tried.
+    unread: bool,
     /// The text whose commands are there; none: the app's own.
     pub(super) runs: Option<String>,
+    /// The one that runs now for what it registers: what any other says is dropped.
+    waits: Option<Option<String>>,
     /// The one last given to run: once, until a save.
     tried: Option<Option<String>>,
+    /// The text kept was given to run since the yes, or since Taloplex started.
+    kept_tried: bool,
     /// The user has just said yes: what comes of it is told.
     asked: bool,
     /// It was told that the checkout's text is another than the one on.
@@ -45,8 +51,29 @@ pub(crate) struct OwnCheckout {
 }
 
 impl OwnCheckout {
-    pub(super) fn wants(&self) -> Option<&str> {
+    /// The user chose anew: what was read or runs of the choice before counts no more. What is there stays until the new one runs.
+    fn forget(&mut self) {
+        *self = Self { runs: self.runs.take(), unread: true, ..Self::default() };
+    }
+
+    fn wants(&self) -> Option<&str> {
         self.read.as_ref().map(Checkout::wants)
+    }
+
+    /// Whether the user's yes is to the text `of`, or it is the app's own.
+    pub(super) fn lets(&self, of: Option<&str>) -> bool {
+        of.is_none() || self.wants() == of || self.read.as_ref().is_some_and(|read| Some(read.on.as_str()) == of)
+    }
+
+    /// The text to run now, if another than what does: the one kept first, as the save since may fail.
+    fn next(&mut self) -> Option<Option<String>> {
+        if self.unread || self.waits.is_some() {
+            return None;
+        }
+        let kept = self.read.as_ref().filter(|_| self.runs.is_none() && !self.kept_tried).map(|read| read.on.clone());
+        self.kept_tried |= kept.is_some();
+        let next = kept.or_else(|| self.wants().map(String::from));
+        (next != self.runs && self.tried.as_ref() != Some(&next)).then_some(next)
     }
 }
 
@@ -65,16 +92,15 @@ impl Model {
                 self.confirm = Some(Confirm { checkout: Some((folder, hash)), ..Confirm::default() });
             }
             Step::CheckoutEachSave => self.checkout_yes(true, effects),
-            Step::CheckoutOff if self.own_checkout.read.is_none() => {
-                effects.push(Effect::Notice { text: "Taloplex's own built-ins are on already".into() });
-            }
             Step::CheckoutOff => {
+                // Also of a yes not read back yet: what runs of it is heard no more.
+                self.own_checkout.forget();
                 effects.push(Effect::ConfigTsCheckoutOff);
                 effects.push(Effect::Notice { text: "Taloplex's own built-ins are on".into() });
             }
             Step::CheckoutRead { checkout, saved } => {
                 let own = &mut self.own_checkout;
-                own.read = checkout;
+                (own.read, own.unread) = (checkout, false);
                 own.tried.take_if(|_| saved);
                 let other = own
                     .read
@@ -85,11 +111,7 @@ impl Model {
                     effects.push(Effect::Told { text: text.into() });
                 }
                 own.told = other;
-                let wants = own.wants().map(String::from);
-                if wants != own.runs && own.tried.as_ref() != Some(&wants) {
-                    own.tried = Some(wants.clone());
-                    effects.push(Effect::ConfigTsCheckoutRun { hash: wants });
-                }
+                self.checkout_try(effects);
             }
             _ => {}
         }
@@ -98,17 +120,29 @@ impl Model {
     /// Yes to "Run the built-ins of this checkout?".
     pub(super) fn checkout_yes(&mut self, each_save: bool, effects: &mut Vec<Effect>) {
         if let Some((folder, hash)) = self.confirm.take_if(|c| c.checkout.is_some()).and_then(|c| c.checkout) {
-            (self.own_checkout.asked, self.own_checkout.told) = (true, false);
-            self.own_checkout.tried = None;
+            self.own_checkout.forget();
+            self.own_checkout.asked = true;
             effects.push(Effect::ConfigTsCheckoutOn { folder, hash, each_save });
+        }
+    }
+
+    /// Runs what is wanted and was not tried yet.
+    pub(super) fn checkout_try(&mut self, effects: &mut Vec<Effect>) {
+        if let Some(hash) = self.own_checkout.next() {
+            (self.own_checkout.tried, self.own_checkout.waits) = (Some(hash.clone()), Some(hash.clone()));
+            effects.push(Effect::ConfigTsCheckoutRun { hash });
         }
     }
 
     /// Whether what the text `of` said still counts: one turned off or saved over since does not, nor the app's own,
     /// read as Taloplex starts, once a checkout's runs.
-    pub(super) fn checkout_hears(&self, of: Option<&str>) -> bool {
-        let own = &self.own_checkout;
-        own.wants() == of || of.is_none() && own.runs.is_none()
+    pub(super) fn checkout_hears(&mut self, of: Option<&str>) -> bool {
+        let own = &mut self.own_checkout;
+        let waited = own.waits.take_if(|waits| waits.as_deref() == of).is_some();
+        match of {
+            Some(_) => waited && own.lets(of),
+            None => own.read.is_none() || own.runs.is_none(),
+        }
     }
 
     /// The text `of` registered `all`, in place of `was`.
@@ -132,7 +166,7 @@ impl Model {
         own.runs = of.clone();
         effects.push(Effect::ConfigTsCheckoutRuns { hash: of });
         // What the text before gave stays up until this one's is read.
-        self.own_again();
+        self.own_again(effects);
         self.items_again();
         self.own_layers_again(effects);
     }
@@ -228,14 +262,38 @@ mod tests {
         let failed = said(&mut m, Some("b"), Err("line 3: no"));
         assert!(matches!(&failed[..], [Effect::ConfigTsFailed { title: Some(of), .. }] if of == FAILED), "{failed:?}");
         assert_eq!((titles(&m), m.own_checkout()), (vec!["One"], Some((true, false))));
-        // Saved twice: what the first says is dropped.
-        read(&mut m, Some("c"), "a", true);
-        read(&mut m, Some("d"), "a", true);
-        assert_eq!(said(&mut m, Some("c"), Ok(&["C"])), []);
+        // Saved twice: what the first says is dropped, and then the second runs.
+        assert_eq!(read(&mut m, Some("c"), "a", true), [run(Some("c"))]);
+        assert_eq!(read(&mut m, Some("d"), "a", true), [], "one at a time");
+        assert_eq!(said(&mut m, Some("c"), Ok(&["C"])), [run(Some("d"))]);
         assert!(said(&mut m, Some("d"), Ok(&["D"])).contains(&runs(Some("d"))));
         assert_eq!(titles(&m), ["D"]);
         // Gone for a moment, as git changes branch: the last that ran stays.
         assert_eq!(read(&mut m, None, "d", true), []);
+    }
+
+    #[test]
+    fn a_start_runs_the_text_kept_before_a_save_that_may_fail() {
+        let mut m = Model::default();
+        assert_eq!(read(&mut m, Some("broken"), "a", true), [run(Some("a"))]);
+        let first = said(&mut m, Some("a"), Ok(&["One"]));
+        assert!(first.contains(&runs(Some("a"))) && first.contains(&run(Some("broken"))), "{first:?}");
+        said(&mut m, Some("broken"), Err("no"));
+        assert_eq!(titles(&m), ["One"]);
+        assert_eq!(read(&mut m, Some("broken"), "a", true), [run(Some("broken"))], "saved again");
+    }
+
+    #[test]
+    fn a_slow_run_of_the_checkout_before_changes_nothing_once_another_has_the_yes() {
+        let mut m = Model::default();
+        read(&mut m, Some("a"), "a", true);
+        said(&mut m, Some("a"), Ok(&["One"]));
+        read(&mut m, Some("slow"), "a", true);
+        user(&mut m, Step::CheckoutAsk { folder: "/code/b".into(), hash: "b".into() });
+        m.update(Action::QuitConfirm.sent_by(Origin::User));
+        assert_eq!(said(&mut m, Some("slow"), Ok(&["Slow"])), []);
+        assert_eq!((titles(&m), m.own_checkout()), (vec!["One"], None), "until the new yes is read back");
+        assert_eq!(read(&mut m, Some("b"), "b", false), [run(Some("b"))]);
     }
 
     #[test]
@@ -250,7 +308,11 @@ mod tests {
         assert_eq!(system(&mut m, Step::CheckoutRead { checkout: None, saved: false }), [run(None)]);
         assert!(said(&mut m, None, Ok(&["Dock"])).contains(&runs(None)));
         assert_eq!((titles(&m), m.own_checkout()), (vec!["Dock"], None));
-        assert!(!user(&mut m, Step::CheckoutOff).contains(&Effect::ConfigTsCheckoutOff), "it is off");
+        // Off before the yes was read back: it is taken back, and what runs of it changes nothing.
+        user(&mut m, ask());
+        m.update(Action::QuitConfirm.sent_by(Origin::User));
+        assert!(user(&mut m, Step::CheckoutOff).contains(&Effect::ConfigTsCheckoutOff));
+        assert_eq!(system(&mut m, Step::CheckoutRead { checkout: None, saved: false }), []);
 
         read(&mut m, Some("a"), "a", true);
         said(&mut m, Some("a"), Ok(&["One"]));

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use gpui::{Context, Window};
+use ottospace_core::features::Feature;
 use ottospace_core::model::config_ts::Step;
 use ottospace_core::model::own_checkout::{Checkout, FAILED, FOLDER};
 use ottospace_core::{Action, Effect, Origin};
@@ -158,9 +159,10 @@ impl Workspace {
         }
         let saved = watch.read.as_ref().is_some_and(|last| last.1 != now.1);
         let kept = Kept::of(home);
-        // Of another checkout than before: its files are looked at from the next look on.
         watch.folder = kept.as_ref().map(|kept| kept.folder.clone().into());
-        watch.read = Some(now);
+        // Before its files are read, and with those of a checkout only just known: else the next look finds a save.
+        watch.looked = watch.look(home);
+        watch.read = Some(watch.looked.clone());
         let checkout = kept.map(|Kept { folder, each_save, files }| Checkout {
             now: Files::read(Path::new(&folder)).map(|files| files.hash()),
             on: files.hash(),
@@ -171,11 +173,16 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The flag went off: the app's own again.
-    pub(super) fn checkout_flag_off(&mut self, home: &Path) {
-        if self.config_ts.ours.files().is_some() {
+    /// The flag changed: the checkout's are read again, and with it off the app's own run at once.
+    pub(crate) fn checkout_flag(&mut self) {
+        self.config_ts.checkout.read = None;
+        let off = !self.model.features.on(Feature::ConfigTs);
+        if let Some(home) = config::settings_dir()
+            && off
+            && self.config_ts.ours.files().is_some()
+        {
             self.config_ts.ours.set(None);
-            self.run_config_ts(home.into(), For::BuiltIns(None));
+            self.run_config_ts(home, For::BuiltIns(None));
         }
     }
 
