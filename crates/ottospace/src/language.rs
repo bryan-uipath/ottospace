@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::SystemTime;
 
 use gpui::{
     AnyElement, Bounds, Context, Corner, Div, FontWeight, HighlightStyle, MouseDownEvent, Pixels, StyledText, Window,
@@ -73,6 +74,8 @@ struct Question {
     repo: String,
     file: String,
     byte: usize,
+    /// When it was asked.
+    at: SystemTime,
 }
 
 enum About {
@@ -209,8 +212,14 @@ fn read_references(found: Vec<(PathBuf, [Position; 2])>, open: HashMap<String, S
     found.into_iter().map(&mut read).collect()
 }
 
-/// Each file a rename's `answer` changes, with its text unless it is one of those `open`; none if one may not be written.
-fn read_changed(answer: &Value, open: &HashSet<String>, utf16: bool) -> Result<Vec<Changed>, String> {
+/// Each file a rename's `answer` changes, with its text unless it is one of those `open`. None if one may not be
+/// written, or one not open changed since it was `asked`: the answer may be of its text before.
+fn read_changed(
+    answer: &Value,
+    open: &HashSet<String>,
+    utf16: bool,
+    asked: SystemTime,
+) -> Result<Vec<Changed>, String> {
     let files = renamed(answer).ok_or("it asks for more than changes of text")?;
     if files.len() > MOST_RENAMED {
         return Err(format!("it changes {} files, more than the {MOST_RENAMED} one rename may", files.len()));
@@ -221,6 +230,10 @@ fn read_changed(answer: &Value, open: &HashSet<String>, utf16: bool) -> Result<V
             return Err(format!("it changes {}, which {why}", file.rsplit('/').next().unwrap_or(&file)));
         }
         let text = (!open.contains(&file)).then(|| crate::editing::text_and_stamp(Path::new(&file))).flatten();
+        // After it is read: what was read is from before, then.
+        if text.is_some() && crate::editing::changed_since(Path::new(&file), asked) {
+            return Err(format!("{} changed meanwhile: try again", file.rsplit('/').next().unwrap_or(&file)));
+        }
         Ok(Changed { edits: edits_of(&file, edits, utf16), file, text })
     };
     files.into_iter().map(read).collect()
@@ -379,6 +392,7 @@ impl Running {
 
 impl Workspace {
     pub(crate) fn language_effect(&mut self, effect: &Effect) {
+        let at = SystemTime::now();
         match effect {
             Effect::LanguagePlace { file } => {
                 let (file, tx) = (file.clone(), self.languages.placed.0.clone());
@@ -400,18 +414,25 @@ impl Workspace {
             Effect::LanguageAsk { ask, want, repo, file, byte } => {
                 let (repo, file) = (repo.clone(), file.clone());
                 self.languages.held.retain(|held| apart(held, *want, &file));
-                self.languages.held.push(Question { ask: *ask, about: About::Word(*want), repo, file, byte: *byte });
+                self.languages.held.push(Question {
+                    ask: *ask,
+                    about: About::Word(*want),
+                    repo,
+                    file,
+                    byte: *byte,
+                    at,
+                });
             }
             Effect::LanguageAdds { ask, item, repo, file } => {
                 let offered = self.languages.offered.as_ref().filter(|(of, _)| of == ask);
                 if let Some(item) = offered.and_then(|(_, answer)| completion_item(answer, *item)) {
                     let (about, repo, file) = (About::Item(item.clone()), repo.clone(), file.clone());
-                    self.languages.held.push(Question { ask: *ask, about, repo, file, byte: 0 });
+                    self.languages.held.push(Question { ask: *ask, about, repo, file, byte: 0, at });
                 }
             }
             Effect::LanguageRename { ask, repo, file, byte, to } => {
                 let (about, repo, file) = (About::Rename(to.clone()), repo.clone(), file.clone());
-                self.languages.held.push(Question { ask: *ask, about, repo, file, byte: *byte });
+                self.languages.held.push(Question { ask: *ask, about, repo, file, byte: *byte, at });
             }
             _ => {}
         }
@@ -463,7 +484,7 @@ impl Workspace {
                         let Some(asked) = running.asked.iter().position(|(asked, ..)| *asked == id) else { continue };
                         let (_, question, at, revision) = running.asked.swap_remove(asked);
                         let result = result.map_err(|why| why.text().to_string());
-                        let ask = question.ask;
+                        let (ask, since) = (question.ask, question.at);
                         let utf16 = running.server.encoding() == Some(Encoding::Utf16);
                         let want = match question.about {
                             About::Word(want) => want,
@@ -472,7 +493,7 @@ impl Workspace {
                                 let open = self.model.texts_open().map(str::to_string).collect();
                                 let tx = languages.placed.0.clone();
                                 std::thread::spawn(move || {
-                                    let said = result.and_then(|said| read_changed(&said, &open, utf16));
+                                    let said = result.and_then(|said| read_changed(&said, &open, utf16, since));
                                     let _ = tx.send(Step::Renamed { ask, said });
                                     ottospace_mac::wake::post();
                                 });
@@ -886,15 +907,23 @@ mod tests {
         let edit = json!({ "range": { "start": at(0), "end": at(4) }, "newText": "swell" });
         let answer = json!({ "changes": { address(&file): [edit] } });
         let open = HashSet::from([file.to_string_lossy().into_owned()]);
-        let said = || [&HashSet::new(), &open].map(|open| read_changed(&answer, open, true));
+        let none = HashSet::new();
+        let said = || [&none, &open].map(|open| read_changed(&answer, open, true, SystemTime::now()));
         let mode = |path: &Path, mode| std::fs::set_permissions(path, PermissionsExt::from_mode(mode)).unwrap();
         let [closed, opened] = said().map(|said| said.unwrap().remove(0).text.is_some());
         assert!(closed && !opened);
-        for (path, shut, back) in [(&file, 0o444, 0o644), (&dir, 0o555, 0o755)] {
+        let late = read_changed(&answer, &none, true, SystemTime::UNIX_EPOCH);
+        assert_eq!(late, Err("a.ts changed meanwhile: try again".into()));
+        let unread = "could not be read";
+        for (path, shut, back, why) in [
+            (&file, 0o444, 0o644, "may not be written"),
+            (&dir, 0o555, 0o755, "may not be written"),
+            (&dir, 0o000, 0o755, unread),
+        ] {
             mode(path, shut);
             let refused = said();
             mode(path, back);
-            assert!(refused.iter().all(|said| said == &Err("it changes a.ts, which may not be written".into())));
+            assert!(refused.iter().all(|said| said == &Err(format!("it changes a.ts, which {why}"))), "{refused:?}");
         }
         std::fs::hard_link(&file, root.join("outside.ts")).unwrap();
         assert!(said().iter().all(|said| said == &Err("it changes a.ts, which has a second name on disk".into())));

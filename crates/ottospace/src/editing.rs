@@ -12,7 +12,7 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::channel;
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{Context, KeyDownEvent, Window, div, prelude::*, px};
 use ottospace_core::caret::{self, Choice, Conflict, Input, Saved};
@@ -237,8 +237,10 @@ pub(crate) fn text_and_stamp(path: &Path) -> Option<(Arc<str>, caret::Stamp)> {
 
 /// Why a rename may not write `path`: a hard link could reach out of its checkout, and a save needs its folder too.
 pub(crate) fn not_to_write(path: &Path) -> Option<&'static str> {
-    if fs::metadata(path).ok()?.nlink() > 1 {
-        return Some("has a second name on disk");
+    match fs::metadata(path) {
+        Ok(meta) if meta.nlink() == 1 => {}
+        Ok(_) => return Some("has a second name on disk"),
+        Err(_) => return Some("could not be read"),
     }
     // SAFETY: a NUL-terminated path that lives through the call.
     let may = |path: &Path| {
@@ -246,6 +248,15 @@ pub(crate) fn not_to_write(path: &Path) -> Option<&'static str> {
             .is_ok_and(|path| unsafe { libc::access(path.as_ptr(), libc::W_OK) } == 0)
     };
     (!may(path) || !path.parent().is_some_and(may)).then_some("may not be written")
+}
+
+/// `path` was written, moved or relinked at `time` or after: its change time, which no program sets, says so.
+pub(crate) fn changed_since(path: &Path, time: SystemTime) -> bool {
+    let changed = |meta: fs::Metadata| {
+        Some(Duration::new(u64::try_from(meta.ctime()).ok()?, u32::try_from(meta.ctime_nsec()).ok()?))
+    };
+    let changed = fs::metadata(path).ok().and_then(changed);
+    changed.zip(time.duration_since(UNIX_EPOCH).ok()).is_none_or(|(changed, time)| changed >= time)
 }
 
 /// A displaced file's text, whole; none if it is past the viewer's cap or not UTF-8.
@@ -270,11 +281,18 @@ pub(crate) fn edit_name(event: &KeyDownEvent) -> Option<String> {
 
 impl Workspace {
     /// `Effect::SaveFile`: `text` written to file `file` on a thread; `ViewerSaved` once done.
-    pub(crate) fn save_file(&mut self, file: &str, text: Arc<str>, save: u64, expect: caret::Stamp, in_place: bool) {
+    pub(crate) fn save_file(
+        &mut self,
+        file: &str,
+        text: Arc<str>,
+        save: u64,
+        expect: caret::Stamp,
+        [in_place, renames]: [bool; 2],
+    ) {
         let (send, saving) = channel();
         let path = file.to_string();
         std::thread::spawn(move || {
-            let _ = send.send(write_safely(&path, &text, expect, in_place, || {}));
+            let _ = send.send(write(&path, &text, expect, in_place, renames, || {}));
             ottospace_mac::wake::post();
         });
         self.saves.push((file.to_string(), save, saving));

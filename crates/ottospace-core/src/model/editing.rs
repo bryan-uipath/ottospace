@@ -676,14 +676,13 @@ impl Model {
         let text = Arc::from(doc.buffer.text());
         self.saves = save;
         let in_place = self.program_holds(&file);
-        effects.push(Effect::SaveFile { file, text, save, expect, in_place });
+        let renames = self.language.writes.contains(&save);
+        effects.push(Effect::SaveFile { file, text, save, expect, in_place, renames });
     }
 
     /// What the shell's write `save` of file `file` did.
     pub(super) fn viewer_saved(&mut self, file: &str, save: u64, saved: Saved, effects: &mut Vec<Effect>) {
-        if self.rename_written(&file, save, &saved, effects) {
-            return;
-        }
+        let renamed = self.rename_written(file, save, &saved, effects);
         let Some(doc) = self.buffers.get_mut(file) else { return };
         let Some((_, revision)) = doc.saving.filter(|(id, _)| *id == save) else { return };
         doc.saving = None;
@@ -707,7 +706,9 @@ impl Model {
             }
             Saved::Failed { why } => {
                 doc.failed = Some(doc.buffer.version());
-                effects.push(Effect::Notice { text: format!("Not saved: {why}") })
+                if !renamed {
+                    effects.push(Effect::Notice { text: format!("Not saved: {why}") })
+                }
             }
         }
         // Closed meanwhile, and not written as it was: its page is back, to ask.
