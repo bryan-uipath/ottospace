@@ -2411,8 +2411,8 @@ few seconds, not once the project has a task. Yours alone.
 
 A task's agent is told where its project's note is, never the note's text; it reads the note when it
 needs it, and asks `workspace` for the project's links and other open tasks. A project's + starts the task in the
-first of its `links` that is a repository or worktree in Repos, unless a line kept in the box says where or names
-another project. For a worktree that is a new worktree of its repository, unless you choose the linked one in the box.
+first of its `links` that is a repository or worktree in Repos, unless a line kept in the box says where; a
+`#project` that line has gives way to the one you pressed. For a worktree that is a new worktree of its repository, unless you choose the linked one in the box.
 A task with no repository or folder works in
 its project's folder (a lone `.md`: the top of the notes), which the box says as `its notes folder`: its agent may
 change those notes, under its usual permissions.
