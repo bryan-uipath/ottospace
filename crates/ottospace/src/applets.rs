@@ -782,7 +782,8 @@ impl Workspace {
                 let name = cut_text(app.name.clone()).flex_1();
                 let card = this.applet_hover(app);
                 // ⋯ on hover (always while sneak labels, or its menu open): Discuss.
-                let menu = MenuOf::Row(ListRow::Applet(app.id.clone()));
+                let row_of = ListRow::Applet(app.id.clone());
+                let menu = MenuOf::Row(row_of.clone());
                 let menu_open = this.model.row_menu_of() == Some(&menu);
                 let dots = this.row_dots(("applet-menu", at), format!("applet-menu:{at}"), menu, cx);
                 let dots = crate::words::words("applet-row", this.model.sneak.is_some() || menu_open)
@@ -798,6 +799,8 @@ impl Workspace {
                     .child(if app.why.is_some() { name.text_color(rgb(theme::ERROR)) } else { name })
                     .children(app.why.as_ref().map(|_| row_meta("can't open")))
                     .child(dots)
+                    .child(this.controls.mark(format!("applet-row:{at}")))
+                    .on_mouse_down(gpui::MouseButton::Right, Self::right_click_menu(row_of, cx))
                     // None while its menu is open: it would cover the menu.
                     .when(!menu_open, |row| row.tooltip(move |_, cx| AnyView::from(cx.new(|_| card.clone()))))
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -960,32 +963,28 @@ mod tests {
         assert_eq!(of("00000000000000002"), (alone.clone(), false));
         lists("{");
         assert_eq!(of("00000000000000003"), (alone.clone(), false), "one that can't be read may ask for anything");
-        // The network's own look at it: none for the first, and all it could have read is said of the second.
+        // The network's own look at it: none for the first.
         lists(asks);
-        std::fs::create_dir_all(&shared).unwrap();
-        std::fs::write(shared.join(STORE), r#"{"a":1}"#).unwrap();
         let found = |shared: bool| {
             let bound = Bound { doc: "d".into(), data: alone.clone(), shared };
             network::tests::looked(&repo, None, Some(b"a"), &bound)
         };
-        assert_eq!((found(true), found(false)), (None, Some(true)));
+        assert_eq!((found(true), found(false)), (false, true));
         // What the page before it read may be in this one's hands: none, until it is opened anew.
         let after = Bound::of(&mut all, 1, "0123456789abcdef4", &repo, None);
-        assert_eq!(network::tests::looked(&repo, None, Some(b"a"), after), Some(true));
+        assert!(network::tests::looked(&repo, None, Some(b"a"), after));
         lists("{}");
         assert!(Bound::of(&mut all, 1, "0123456789abcdef5", &repo, None).shared);
         lists(asks);
         assert_eq!(Bound::of(&mut all, 1, "0123456789abcdef5a", &repo, None).data, shared, "nor may it keep it apart");
-        for (doc, found) in
-            [("0123456789abcdef6", None), ("0123456789abcdef7", None), ("fedcba98765432108", Some(true))]
-        {
+        for (doc, found) in [("0123456789abcdef6", false), ("0123456789abcdef7", false), ("fedcba98765432108", true)] {
             let after = Bound::of(&mut all, 1, doc, &repo, None);
             assert_eq!(network::tests::looked(&repo, None, Some(b"a"), after), found, "{doc}");
         }
         let after = Bound::of(&mut all, 1, "fedcba98765432108", &repo, None);
         // Another page than the user saw, by a pull, has no part in what is allowed: nor by a draft's card.
         for design in [None, Some(Listed(Some(asks.into())))] {
-            assert_eq!(network::tests::looked(&repo, design, Some(b"other"), after), None);
+            assert!(!network::tests::looked(&repo, design, Some(b"other"), after));
         }
         // In Design by the version loaded, whatever the files say.
         lists("{}");

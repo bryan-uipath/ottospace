@@ -106,7 +106,8 @@ a dialog or a file of its own.
 - **What it keeps, too.** A repository's app has one store for all its checkouts today: a branch with no grant could
   read what another read with yours. One that lists anything here keeps its data by checkout.
 - **What it reads can leave** by a host or a site it lists. So a card for `network`, `links`, `windows` or `sources`
-  names all of those the app has, and says if it already keeps what it read.
+  names all of those the app has, and says it can send anything the app saves: a yes outlasts the dialog, so whether
+  something is saved yet is not asked. For a repository's app, in any worktree: the yes is for the same files in each.
 - **A card takes no ↵ from typing already under way**, nor does the new-task box a proposal opens.
 - **Resting the pointer on an app's row shows it** (Bryan, 2026-12-31: "hovering over the app should show what permissions it
   needs"): each line it lists, and whether you allowed it, blocked it or were not asked yet. The same for the row in list

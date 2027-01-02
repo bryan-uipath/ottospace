@@ -2007,7 +2007,6 @@ const MAKERS: &[Make] = &[
             uses: g.applet_uses(),
             stamp: g.name(&["one", "two"]),
             draft: g.rng.coin(),
-            keeps: g.rng.coin(),
             repo: g.rng.coin().then(|| "a".to_string()),
             repository: g.rng.coin().then(|| "a".to_string()),
         })

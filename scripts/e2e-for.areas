@@ -227,6 +227,7 @@ main: the_mcp_server_answers_a_tasks_agent_on_the_sockets_terms
 ^crates/ottospace-core/src/handoff\.rs$                                     a_handoff
 ^crates/ottospace-core/src/(dispatch|model/dispatch_rows|model/lookups|model/ask_search|model/question)\.rs$ a_dispatchers_block|the_dispatchers_look|an_ask_is_given|a_look_up_shows|asks_card_is|a_handoff|^a_calls_
 ^crates/ottospace-core/src/model/(sending|returning)\.rs$                      machines|a_handoff|paired_worker
+^crates/ottospace-core/src/model/users_keys\.rs$                             a_clients_focus_never|a_held_key_answers|a_request_opened_whole|programs_copy_waits|pairs_a_real_worker
 ^crates/ottospace-core/src/model/looks\.rs$                                  the_code_view|machines
 /src/(model/)?memory\.rs$                                                  saves_its_memory
 /src/audit\.rs$|/assets/steps/                                                reads_a_desktop_window|opens_what_its_agent_did|row_opens_its_step

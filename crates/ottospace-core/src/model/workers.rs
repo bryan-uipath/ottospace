@@ -539,6 +539,14 @@ impl Model {
         }
     }
 
+    /// Its job ran on its machine before this run, its turn over by then: taken up again, it rests. What came since
+    /// the quit is replayed, and moves it on.
+    pub(super) fn rests_there(&self, task: TaskId) -> bool {
+        let Some(task) = self.tasks.get(task).filter(|task| task.machine.is_some()) else { return false };
+        let ran = task.job.as_ref().is_some_and(|job| job.stage == crate::workers::JobState::Running);
+        ran && matches!(task.state, crate::tasks::State::NeedsYou | crate::tasks::State::Parked)
+    }
+
     /// The `machines` tool's list (`workers` flag): this Mac first, its load `here` as the status
     /// bar read it, then each paired worker. Refused with the flag off.
     pub fn machines_listed(&self, now: u64, here: &crate::status_bar::Usage) -> Result<Vec<Listed>, &'static str> {
@@ -1400,7 +1408,6 @@ impl Model {
                 Some(Pairing::Compare { peer, allowed: false, closes })
             }
             (Some(Pairing::Compare { peer, closes, .. }), PairStep::Allowed) => {
-                self.pair_allowed_at = self.now;
                 Some(Pairing::Compare { peer, allowed: true, closes })
             }
             // Paired again (its user forgot this Mac): the new pairing's row replaces its old one.
@@ -2596,6 +2603,65 @@ pub(super) mod tests {
         assert_eq!(m.agent_start(&Subject::Task(gone)), None, "its worker has none: Run here, the user's");
     }
 
+    /// Atlas's task `was` at the quit, its job taken up again after it.
+    fn taken_up(was: crate::tasks::State) -> (Model, TaskId) {
+        let mut m = paired();
+        let id = on_atlas(&mut m, crate::workers::JobState::Running);
+        m.tasks.set_state(id, was);
+        let restore = Action::WorkersRestore { workers: vec![atlas()], jobs: Vec::new() };
+        assert!(starts(&m.update(restore.sent_by(Origin::System))));
+        let task = Subject::Task(id);
+        m.update(Action::AgentStarted { task, session: None, at: 2 }.sent_by(Origin::System));
+        (m, id)
+    }
+
+    /// Its turn over at the quit, a job taken up again stays as it was: its machine replays only what was not heard,
+    /// so nothing would end a turn begun here. One at work then is at work.
+    #[test]
+    fn a_job_taken_up_again_at_rest_stays_so_and_one_at_work_runs() {
+        use crate::tasks::State;
+        use crate::transcript::{Event, Outcome};
+        for (was, working) in [(State::NeedsYou, 0), (State::Parked, 0), (State::Running, 1)] {
+            let (mut m, id) = taken_up(was);
+            let counts = |m: &Model| (m.tasks.get(id).unwrap().state, m.agents().working, m.at_work_on(WorkerId(9)));
+            assert_eq!(counts(&m), (was, working, working));
+            // What its machine says next moves it on.
+            let mut said = |event| {
+                let task = Subject::Task(id);
+                m.update(Action::AgentEvents { task, events: vec![event], at: 3 }.sent_by(Origin::System));
+                counts(&m)
+            };
+            assert_eq!(said(Event::TurnStarted), (State::Running, 1, 1));
+            assert_eq!(said(Event::TurnFinished { outcome: Outcome::Completed }), (State::NeedsYou, 0, 0));
+        }
+    }
+
+    /// A card open at the quit comes again, its turn's start not: answered, its turn goes on, whatever a subtask
+    /// replayed before it does.
+    #[test]
+    fn a_card_open_at_the_quit_is_answered_into_its_turn() {
+        use crate::tasks::State;
+        use crate::transcript::{Event, Outcome, Status};
+        for subtask in [false, true] {
+            let (mut m, id) = taken_up(State::NeedsYou);
+            let mut said = |event| {
+                let task = Subject::Task(id);
+                m.update(Action::AgentEvents { task, events: vec![event], at: 3 }.sent_by(Origin::System));
+                (m.tasks.get(id).unwrap().state, m.at_work_on(WorkerId(9)))
+            };
+            if subtask {
+                said(Event::Subtask { id: Some("s".into()), description: Default::default() });
+            }
+            assert_eq!(said(crate::model::chat::tests::card(1, false)), (State::NeedsYou, 0));
+            assert_eq!(said(Event::PermissionClosed { ticket: 1 }), (State::Running, 1));
+            if subtask {
+                let (id, status) = (Some("s".into()), Status::Completed);
+                assert_eq!(said(Event::SubtaskEnded { id, status, summary: Default::default() }), (State::Running, 1));
+            }
+            assert_eq!(said(Event::TurnFinished { outcome: Outcome::Completed }), (State::NeedsYou, 0));
+        }
+    }
+
     /// The tasks folder may be shared: a job named in a task's file is never read, so it sends
     /// nothing to a worker. Only the shell's own record (`workers/jobs.json`) is taken up.
     #[test]
@@ -2682,6 +2748,125 @@ pub(super) mod tests {
         }
     }
 
+    /// A pairing whose worker allowed it, and the user in the list of `section`.
+    fn allowed_from(section: Section) -> Model {
+        let mut m = Model::default();
+        let repo = |n| crate::repos::Repo {
+            name: format!("r{n}"),
+            path: format!("/code/r{n}"),
+            branch: None,
+            worktrees: vec![],
+        };
+        m.update(Action::SetRepos { repos: (0..3).map(repo).collect() }.sent_by(Origin::System));
+        m.set_sidebar(Some(section));
+        m.update(Action::MachinesPair);
+        if m.list.is_none() {
+            m.update(Action::FocusList);
+        }
+        for step in [PairStep::Waiting { closes: 120_000 }, PairStep::Compare { peer: peer() }] {
+            m.update(Action::MachinesPairing { pair: step }.sent_by(Origin::System));
+        }
+        m.update(Action::MachinesPairing { pair: PairStep::Allowed }.sent_by(Origin::System));
+        assert_eq!((m.sidebar(), m.mode()), (Some(section), Mode::List));
+        assert!(matches!(m.pairing, Some(Pairing::Compare { allowed: true, .. })));
+        m
+    }
+
+    /// A client puts Machines, which has no rows, in place of the list the user is in, whether that one has rows or
+    /// none: ⌘↵ there pairs nothing, whatever they press first.
+    #[test]
+    fn a_machines_list_a_client_put_under_the_user_pairs_nothing() {
+        let mut pairs = Vec::new();
+        for (from, rows) in [(Section::Repos, true), (Section::Tasks, false)] {
+            for moves in [false, true] {
+                let mut m = allowed_from(from);
+                assert_eq!(!m.list_rows().is_empty(), rows);
+                m.update(Action::ToggleSection { section: Section::Machines }.sent_by(Origin::Socket));
+                assert_eq!((m.sidebar(), m.mode()), (Some(Section::Machines), Mode::List));
+                if moves {
+                    m.update(Action::ListMove { delta: 1 });
+                }
+                pairs.extend(pairs_at(&mut m, 0).then_some((from, moves)));
+            }
+        }
+        assert_eq!(pairs, []);
+    }
+
+    /// ⌘↵ pairs once Pair has been on show a moment from `now`, and not before.
+    fn pairs_at(m: &mut Model, now: u64) -> bool {
+        m.pair_seen(now);
+        let moment = crate::copy_ask::GUARD_MS;
+        assert!(!m.pair_key(now + moment - 1), "before its moment");
+        m.pair_key(now + moment)
+    }
+
+    /// The user's Machines, gone from under them and put back by a client: no more theirs, until they name it again.
+    #[test]
+    fn a_machines_list_a_client_takes_and_puts_back_pairs_nothing() {
+        let toggle = |section| Action::ToggleSection { section };
+        let mut m = allowed_from(Section::Machines);
+        assert!(pairs_at(&mut m, 0));
+        m.update(toggle(Section::Repos).sent_by(Origin::Socket));
+        m.update(toggle(Section::Machines).sent_by(Origin::Socket));
+        assert_eq!((m.sidebar(), m.mode()), (Some(Section::Machines), Mode::List));
+        assert!(!pairs_at(&mut m, 1_000));
+        m.update(toggle(Section::Repos));
+        m.update(toggle(Section::Machines));
+        assert!(pairs_at(&mut m, 2_000), "the user's own");
+    }
+
+    /// A row gone by nobody's step leaves the list the user's once they name a section. One a client opened stays its.
+    #[test]
+    fn machines_the_user_names_after_their_row_slid_pairs() {
+        for by in [Origin::User, Origin::Socket] {
+            let mut m = allowed_from(Section::Repos);
+            m.update(Action::LeaveList);
+            m.update(Action::FocusList.sent_by(by));
+            let row = m.list_row();
+            let left = m.repos.iter().skip(1).cloned().collect();
+            m.update(Action::SetRepos { repos: left }.sent_by(Origin::System));
+            assert!(row.is_some() && m.list_row() != row, "slid");
+            m.update(Action::ToggleSection { section: Section::Machines });
+            assert_eq!((m.sidebar(), m.mode()), (Some(Section::Machines), Mode::List));
+            assert_eq!(pairs_at(&mut m, 0), by == Origin::User, "{by:?}");
+        }
+    }
+
+    /// What the user opens over the digits takes ⌘↵, and their moment starts again as it closes.
+    #[test]
+    fn what_covers_the_digits_keeps_pair_from_the_keys() {
+        let mut m = allowed_from(Section::Machines);
+        assert!(pairs_at(&mut m, 0));
+        for (open, close) in [(Action::FocusEditOpen, Action::FocusEditClose), (Action::ToggleKeys, Action::ToggleKeys)]
+        {
+            m.update(open.clone());
+            assert!((m.focus_edit.is_some() || m.keys) && m.mode() == Mode::List, "{open:?}");
+            assert!(!pairs_at(&mut m, 1_000), "{open:?}");
+            m.update(close);
+            assert!(!m.pair_key(u64::MAX) && pairs_at(&mut m, 9_000), "{open:?}");
+        }
+    }
+
+    /// The moment before ⌘↵ pairs is one the digits were on show: another list had it until now.
+    #[test]
+    fn the_moment_before_pair_starts_as_machines_comes_on_show() {
+        let mut m = allowed_from(Section::Repos);
+        for at in [9_000, 20_000] {
+            m.pair_seen(at - 5_000);
+            m.update(Action::ToggleSection { section: Section::Machines });
+            assert_eq!((m.sidebar(), m.mode()), (Some(Section::Machines), Mode::List));
+            assert!(pairs_at(&mut m, at));
+            // Machines still beside a pane the user went to: no digits there, until they are back in the list.
+            m.update(Action::LeaveList);
+            m.set_sidebar(Some(Section::Machines));
+            m.pair_seen(at + 1_000);
+            assert_eq!((m.sidebar(), m.list), (Some(Section::Machines), None));
+            m.update(Action::FocusList);
+            assert!(pairs_at(&mut m, at + 5_000));
+            m.update(Action::ToggleSection { section: Section::Repos });
+        }
+    }
+
     /// Code, waiting, the digits, the worker's Allow, the user's Pair, both pins: in that order
     /// only, each control the user's, each step the shell's.
     #[test]
@@ -2700,20 +2885,18 @@ pub(super) mod tests {
         step(&mut m, PairStep::Waiting { closes: 120_000 });
         step(&mut m, PairStep::Compare { peer: peer() });
         assert!(m.update(Action::MachinesPairConfirm.sent_by(Origin::User)).is_empty(), "not yet allowed");
-        assert!(!m.pair_key(u64::MAX), "not yet allowed");
-        m.update(Action::Tick { now: 7_000 }.sent_by(Origin::System));
+        assert!(!pairs_at(&mut m, 0), "not yet allowed");
         step(&mut m, PairStep::Allowed);
         // ⌘↵ pairs once it has been on show a moment, in the list the user opened: not in one a client did.
-        let seen = 7_000 + crate::copy_ask::GUARD_MS;
-        assert_eq!((m.pair_key(seen - 1), m.pair_key(seen)), (false, true));
+        assert!(pairs_at(&mut m, 7_000));
         m.update(Action::FocusList);
-        assert!(!m.pair_key(seen), "the keyboard is in a pane");
+        assert!(!pairs_at(&mut m, 8_000), "the keyboard is in a pane");
         // The same list, opened by a client, then by the user.
         for by in [Origin::Socket, Origin::User] {
             m.set_sidebar(Some(Section::Machines));
             m.update(Action::FocusList.sent_by(by));
             assert_eq!((m.sidebar(), m.mode()), (Some(Section::Machines), Mode::List));
-            assert_eq!(m.pair_key(seen), by == Origin::User, "{by:?}");
+            assert_eq!(pairs_at(&mut m, 9_000), by == Origin::User, "{by:?}");
             m.update(Action::LeaveList);
         }
         assert!(m.update(Action::MachinesPairConfirm.sent_by(Origin::Socket)).is_empty());

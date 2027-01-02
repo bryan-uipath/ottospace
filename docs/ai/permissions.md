@@ -75,6 +75,7 @@ uses({
 
 The price of not asking again, to be said in the dialog:
 
+- **What is saved later** can leave by it too, and for a repository's app what any worktree saves: the apps' dialog says so, whether or not something is saved yet.
 - **New code may use an old yes for something else**: with `sentry.io` allowed, a later version can send it what it reads in the repository.
 - **`run` is as wide as the command.** `gh` can write as well as read. A script of the repository's own (`scripts/…`) is whatever the last pull made it, and runs outside
   the box: the line says "runs code from this repository, as it is then". It is never on by default.
