@@ -37,29 +37,35 @@ pub(crate) fn keep(home: &Home) {
     let Some(program) = program else { return };
     let file = home.path(FILE);
     std::thread::spawn(move || {
-        let mut held: Option<Child> = None;
+        let (mut held, mut told) = (None::<Child>, false);
         loop {
             // Ended by itself (killed, say): held again.
             if held.as_mut().is_some_and(|child| !matches!(child.try_wait(), Ok(None))) {
                 held = None;
             }
-            match (on(&file), &mut held) {
-                (true, None) => {
+            match on(&file) {
+                true if held.is_none() => {
                     // `-s`: no sleep, on the adapter alone. `-w`: over as the worker ends, however it does.
                     let mut caffeinate = Command::new(&program);
                     caffeinate.args(["-s", "-w", &std::process::id().to_string()]);
                     caffeinate.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
                     match caffeinate.spawn() {
                         Ok(child) => held = Some(child),
-                        Err(e) => return eprintln!("keep awake: {e}"),
+                        // Tried again each time, said once.
+                        Err(e) if !told => {
+                            told = true;
+                            eprintln!("keep awake: {e}");
+                        }
+                        Err(_) => {}
                     }
                 }
-                (false, Some(child)) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    held = None;
+                true => {}
+                false => {
+                    if let Some(mut child) = held.take() {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                    }
                 }
-                _ => {}
             }
             std::thread::sleep(EVERY);
         }

@@ -1587,8 +1587,7 @@ fn it_keeps_the_mac_awake_while_it_runs_unless_turned_off() {
     let pid: i32 = line.strip_prefix(&format!("-s -w {worker} ")).expect("for the worker's life").parse().unwrap();
     say(&w, &["keep-awake", "off"]);
     assert_eq!(say(&w, &["keep-awake"]), "off");
-    // SAFETY: signal 0 only asks whether the process is there.
-    wait("let go", &|| unsafe { libc::kill(pid, 0) } != 0);
+    wait("let go", &|| !alive(pid));
     say(&w, &["keep-awake", "on"]);
     wait("held again", &|| held().len() == 2);
     let last: i32 = held()[1].rsplit(' ').next().unwrap().parse().unwrap();
