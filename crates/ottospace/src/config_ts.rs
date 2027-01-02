@@ -3,7 +3,7 @@
 //! (`config-on/reload` is there), a save is run once and then is that text. It runs in bun, once, in a
 //! folder of its own that goes after; `ottospace config check` runs the file itself, asked by hand.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -37,9 +37,12 @@ use crate::live::{Live, Said as LiveSaid};
 use crate::{Workspace, applets, child, commands, config};
 use ottospace_core::live::OURS;
 
+mod boxed;
 mod checkout;
 
 const FILE: &str = "config.ts";
+/// `sh` moves a run's pipe, which comes as its stdin, to 3: what reads stdin still finds none.
+const PIPED: &str = "exec 3<&0 </dev/null && exec \"$@\"";
 /// Beside the text turned on: each save is reloaded; and what the last Undo took back.
 const RELOAD: &str = "reload";
 const UNDONE: &str = "undone.ts";
@@ -85,6 +88,12 @@ impl From<String> for Text {
     fn from(main: String) -> Self {
         let ours = (main == BUILT_INS).then(|| (PROJECTS.0.into(), PROJECTS.1.into()));
         Self { main, beside: ours.into_iter().collect() }
+    }
+}
+
+impl From<&String> for Text {
+    fn from(main: &String) -> Self {
+        main.clone().into()
     }
 }
 
@@ -758,11 +767,10 @@ fn said(
     quits: Option<&AtomicBool>,
 ) -> Result<Said, String> {
     let dir = RunDir::new(&text.into()).map_err(|err| format!("it could not be written to run: {err}"))?;
-    // Its end of the pipe comes as stdin and is moved to 3: what reads stdin still finds none. Not by `pre_exec`, which
-    // forks: that can crash with Chromium loaded.
+    // `PIPED`, not `pre_exec`, which forks: that can crash with Chromium loaded.
     let mut command = Command::new(if call.is_some() { Path::new("/bin/sh") } else { bun });
     if call.is_some() {
-        command.args(["-c", "exec 3<&0 </dev/null && exec \"$@\"", "sh"]).arg(bun);
+        command.args(["-c", PIPED, "sh"]).arg(bun);
     }
     // Its own folder: no `.env` or `bunfig.toml` of another is read. No package is fetched.
     let (of, title) = call.as_ref().map(|(of, title, _)| (*of, *title)).unzip();
@@ -806,10 +814,14 @@ fn said(
     if std::fs::metadata(&answer).is_ok_and(|answer| answer.len() > MAX_ANSWER) {
         return Err("what it gave is over 16 MB".into());
     }
-    let answer = std::fs::read_to_string(answer).unwrap_or_default();
-    let Some(answer) = serde_json::from_str(&answer).ok().filter(|_| said.ok) else {
+    answered(&std::fs::read_to_string(answer).unwrap_or_default(), &said, &dir)
+}
+
+/// What `host.ts` said as it ended, or why it did not.
+fn answered(answer: &str, ended: &child::Said, dir: &RunDir) -> Result<Said, String> {
+    let Some(answer) = serde_json::from_str(answer).ok().filter(|_| ended.ok) else {
         // It ended by itself (`process.exit`), or bun did not start it.
-        let why = said.err.lines().find(|line| !line.trim().is_empty()).unwrap_or("it ended before it was done");
+        let why = ended.err.lines().find(|line| !line.trim().is_empty()).unwrap_or("it ended before it was done");
         return Err(why.trim().to_string());
     };
     let (error, line) = match answer {
@@ -848,7 +860,9 @@ fn check_file(file: Option<&String>) -> Result<String, String> {
         None => config::settings_dir().ok_or("no Taloplex folder in this run")?.join(FILE),
     };
     let text = std::fs::read_to_string(&file).map_err(|err| format!("{}: {err}", file.display()))?;
-    let all = run(&bun()?, &text, None, None).map_err(|why| format!("{}: {why}", file.display()))?;
+    let boxed = boxed::is_for(&file, config::settings_dir().as_deref());
+    let all = if boxed { boxed::run(&bun()?, &text) } else { run(&bun()?, &text, None, None) };
+    let all = all.map_err(|why| format!("{}: {why}", file.display()))?;
     let taken = taken(&all.commands);
     let row = |Own { title, key }: &Own| {
         let Some(key) = key else { return format!("\n  {title}") };

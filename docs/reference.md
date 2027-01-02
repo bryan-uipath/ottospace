@@ -608,7 +608,7 @@ Commands that come with Taloplex, in its own `config.builtins.ts`, need no turni
 the same title is run in its place, and one with its key takes the key. Toggle Dock (⌘⌃⇧D) hides the Dock, then puts your own Dock settings back; so does the next start of Taloplex, unless
 `hide_dock` is on.
 
-Taloplex puts the types in `~/.ottospace/node_modules/taloplex`, so an editor completes and checks the file. `config.builtins.ts` is there too, to read and copy from. `ottospace config check [file]` runs the file by hand and prints its commands, or the line it fails at.
+Taloplex puts the types in `~/.ottospace/node_modules/taloplex`, so an editor completes and checks the file. `config.builtins.ts` is there too, to read and copy from. `ottospace config check [file]` runs the file by hand and prints its commands, or the line it fails at. A repository's own, `<repository>/.ottospace/config.ts`, is only checked for now: in macOS's sandbox, where it reads none of your files, writes and starts nothing and has no network; it may register city layers alone.
 See [config-ts/plan.md](ai/config-ts/plan.md).
 
 About Taloplex (App, also Taloplex ▸ About Taloplex) shows the version and build in the Mac's

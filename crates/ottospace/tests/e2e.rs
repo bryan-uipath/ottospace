@@ -42606,10 +42606,11 @@ fn config_ts_runs_the_built_ins_of_a_checkout_the_user_chose() {
     std::fs::write(folder.join("config.builtins.ts"), text).unwrap();
     save("\"Zebra one\"");
     let home = user_folder("checkout-built-ins", &json!({"repos": [&app], "restore_layout": false}).to_string());
+    let bun = app_bun();
     let env = [
         ("OTTOSPACE_HOME", home.to_str().unwrap()),
         ("OTTOSPACE_FEATURES", "config_ts"),
-        ("OTTOSPACE_BUN", &*app_bun().to_string_lossy()),
+        ("OTTOSPACE_BUN", bun.to_str().unwrap()),
     ];
     let otto = Otto::launch_with("checkout-built-ins", &env);
     otto.call(json!({"cmd": "open_repo", "path": app.to_string_lossy()}));
