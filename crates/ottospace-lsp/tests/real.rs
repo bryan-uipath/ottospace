@@ -7,10 +7,10 @@ use std::time::{Duration, Instant};
 
 use ottospace_lsp::client::{
     Event, additions, address, completion_item, completions, definition, diagnostics, highlights, hover_text,
-    references, renamed, renames, signature,
+    references, renamed, renames, renames_only, renames_too, signature,
 };
 use ottospace_lsp::known::{Known, RUST, TYPESCRIPT};
-use ottospace_lsp::position::position;
+use ottospace_lsp::position::{Position, position};
 use ottospace_lsp::server::Server;
 use serde_json::{Value, json};
 
@@ -170,7 +170,8 @@ fn typescript_renames_a_word_in_every_file_that_uses_it() {
         }
         let at = |line, column| json!({ "textDocument": { "uri": uri }, "position": { "line": line, "character": column }, "newName": "swell" });
         assert_eq!(renames(&ask("textDocument/prepareRename", at(3, 1))), None, "the library's");
-        let changed = renamed(&ask("textDocument/rename", at(0, 14))).unwrap();
+        let wide = ask("textDocument/rename", at(0, 14));
+        let changed = renamed(&wide).unwrap();
         let mut found: Vec<_> = (changed.iter())
             .flat_map(|(path, edits)| edits.iter().map(move |edit| (path, edit)))
             .map(|(path, ([from, _], text))| {
@@ -178,6 +179,15 @@ fn typescript_renames_a_word_in_every_file_that_uses_it() {
             })
             .collect();
         found.sort();
+        // Of the import, its own file alone: so the app asks again where it is defined, which has that place too.
+        let b = project.0.join("b.ts");
+        let import = json!({ "line": 0, "character": 9 });
+        let of = json!({ "textDocument": { "uri": address(&b) }, "position": import, "newName": "swell" });
+        let first = ask("textDocument/rename", of.clone());
+        assert!(renames_only(&first, &b), "{first}");
+        let (source, from) = definition(&ask("textDocument/definition", of)).unwrap();
+        assert!(source.ends_with("a.ts") && (from.line, from.character) == (0, 13), "{source:?} {from:?}");
+        assert!(renames_too(&wide, &first, &b, Position { line: 0, character: 9 }));
         let own = [("a.ts", 0, 13, "swell"), ("a.ts", 2, 0, "swell")];
         found == [&own[..], &[("b.ts", 0, 9, "swell"), ("b.ts", 1, 21, "tide: swell")]].concat()
     };

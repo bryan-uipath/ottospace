@@ -27,7 +27,7 @@ use ottospace_core::transcript::clean;
 use ottospace_core::{Action, Effect, PaneId, theme};
 use ottospace_lsp::client::{
     Completion, Diagnostic, Event, Signature, additions, address, completion_item, completions, definition,
-    diagnostics, highlights, hover_text, references, renamed, renames, signature,
+    diagnostics, highlights, hover_text, is_source, references, renamed, renames, renames_only, renames_too, signature,
 };
 use ottospace_lsp::known::TYPESCRIPT;
 use ottospace_lsp::position::{Encoding, Position, position};
@@ -79,6 +79,15 @@ enum About {
     Item(Value),
     /// It named this, everywhere.
     Rename(String),
+    /// Where the name of that rename is defined, `first` its answer if nowhere better.
+    Defined {
+        to: String,
+        first: Value,
+    },
+    /// The rename again, from there.
+    Wider {
+        first: Value,
+    },
 }
 
 /// Question `was` stays beside a new one of `want`: one asked by itself takes only its own's place, a file's problems
@@ -87,7 +96,7 @@ fn apart(was: &Question, want: Want, file: &str) -> bool {
     let own = |want: Want| matches!(want, Want::Uses | Want::Problems | Want::Call).then_some(want);
     match was.about {
         About::Word(of) => own(of) != own(want) || want == Want::Problems && was.file != file,
-        About::Item(_) | About::Rename(_) => true,
+        About::Item(_) | About::Rename(_) | About::Defined { .. } | About::Wider { .. } => true,
     }
 }
 
@@ -306,6 +315,8 @@ impl Running {
                 ("textDocument/diagnostic", json!({ "textDocument": params["textDocument"] }))
             }
             About::Item(item) => ("completionItem/resolve", item.clone()),
+            // Asked by `wider`, once the rename is answered: never held.
+            About::Defined { .. } | About::Wider { .. } => return None,
         };
         let Some(id) = self.server.ask(method, params) else { return Some(question) };
         if let About::Word(want) = question.about {
@@ -313,6 +324,41 @@ impl Running {
         }
         let revision = self.files.get(&question.file).copied();
         self.asked.push((id, question, at, revision));
+        None
+    }
+
+    /// A rename's answer `said`, or none yet: one of its own file alone is asked again where the name is defined, and that
+    /// taken if it changes the word too (`renames_too`).
+    fn wider(
+        &mut self,
+        mut question: Question,
+        at: Position,
+        said: Result<Value, String>,
+    ) -> Option<Result<Value, String>> {
+        let place = |file: &Path, at: Position| json!({ "textDocument": { "uri": address(file) }, "position": { "line": at.line, "character": at.character } });
+        let file = PathBuf::from(&question.file);
+        let (method, params, about, first) = match (question.about, said) {
+            (About::Rename(to), Ok(first)) if renames_only(&first, &file) => {
+                let about = About::Defined { to, first: first.clone() };
+                ("textDocument/definition", place(&file, at), about, first)
+            }
+            (About::Defined { to, first }, said) => {
+                let found = said.ok().and_then(|said| definition(&said));
+                let Some((source, from)) = found.filter(|(source, _)| is_source(source)) else {
+                    return Some(Ok(first));
+                };
+                let mut params = place(&source, from);
+                params["newName"] = json!(to);
+                ("textDocument/rename", params, About::Wider { first: first.clone() }, first)
+            }
+            (About::Wider { first }, said) => {
+                return Some(Ok(said.ok().filter(|said| renames_too(said, &first, &file, at)).unwrap_or(first)));
+            }
+            (_, said) => return Some(said),
+        };
+        let Some(id) = self.server.ask(method, params) else { return Some(Ok(first)) };
+        question.about = about;
+        self.asked.push((id, question, at, None));
         None
     }
 }
@@ -407,7 +453,8 @@ impl Workspace {
                         let utf16 = running.server.encoding() == Some(Encoding::Utf16);
                         let want = match question.about {
                             About::Word(want) => want,
-                            About::Rename(_) => {
+                            About::Rename(_) | About::Defined { .. } | About::Wider { .. } => {
+                                let Some(result) = running.wider(question, at, result) else { continue };
                                 let open = self.model.texts_open().map(str::to_string).collect();
                                 let tx = languages.placed.0.clone();
                                 std::thread::spawn(move || {

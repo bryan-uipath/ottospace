@@ -340,6 +340,30 @@ pub fn renamed(answer: &Value) -> Option<Vec<(PathBuf, Vec<([Position; 2], Strin
     files.map(|(uri, changes)| Some((path(uri)?, edits(changes)?))).collect()
 }
 
+/// A rename's `answer` that changes `file` alone. An import's name is so changed (`tide as swell`): one asked where it is
+/// defined changes it everywhere.
+pub fn renames_only(answer: &Value, file: &Path) -> bool {
+    renamed(answer).is_some_and(|files| matches!(&files[..], [(only, _)] if only == file))
+}
+
+/// Code a person writes: no library's, nor declarations a build made.
+pub fn is_source(file: &Path) -> bool {
+    let name = file.to_string_lossy();
+    !file.iter().any(|part| part == "node_modules")
+        && ![".d.ts", ".d.mts", ".d.cts"].iter().any(|end| name.ends_with(end))
+}
+
+/// A rename's answer `wider` changes the name `at` this place of `file` too, and no less of the file than `first` does.
+/// Not so where the file calls it something else (`tide as low`).
+pub fn renames_too(wider: &Value, first: &Value, file: &Path, at: Position) -> bool {
+    let of = |answer| {
+        let files = renamed(answer).unwrap_or_default().into_iter();
+        files.filter(|(path, _)| path == file).flat_map(|(_, edits)| edits).map(|(at, _)| at).collect::<Vec<_>>()
+    };
+    let (wide, order) = (of(wider), |at: Position| (at.line, at.character));
+    wide.len() >= of(first).len() && wide.iter().any(|[from, to]| (order(*from)..=order(*to)).contains(&order(at)))
+}
+
 fn text_edit(edit: &Value) -> Option<([Position; 2], String)> {
     let range = &edit["range"];
     Some(([place(&range["start"])?, place(&range["end"])?], edit["newText"].as_str()?.to_string()))
@@ -690,6 +714,25 @@ mod tests {
         assert_eq!(renamed(&Value::Null), Some(Vec::new()));
         assert_eq!(renames(&json!({ "range": at(0, 1, 5), "placeholder": "tide" })), Some("tide"));
         assert_eq!(renames(&Value::Null), None);
+    }
+
+    #[test]
+    fn a_rename_from_the_definition_is_taken_if_it_has_the_word_asked_of() {
+        let edit = |line: usize| {
+            let at = |character: usize| json!({ "line": line, "character": character });
+            json!({ "range": { "start": at(2), "end": at(6) }, "newText": "swell" })
+        };
+        let (b, at) = (Path::new("/b.ts"), |line, character| Position { line, character });
+        let first = json!({ "changes": { "file:///b.ts": [edit(0), edit(1)] } });
+        let wider = json!({ "changes": { "file:///a.ts": [edit(0)], "file:///b.ts": [edit(0), edit(1)] } });
+        assert!(renames_only(&first, b) && !renames_only(&wider, b) && !renames_only(&Value::Null, b));
+        assert!(renames_too(&wider, &first, b, at(1, 2)));
+        assert!(!renames_too(&wider, &first, b, at(2, 2)), "not the word asked of");
+        let less = json!({ "changes": { "file:///a.ts": [edit(0)], "file:///b.ts": [edit(0)] } });
+        assert!(!renames_too(&less, &first, b, at(0, 2)) && !renames_too(&Value::Null, &first, b, at(0, 2)));
+        let source = |file: &str| is_source(Path::new(file));
+        assert!(source("/app/src/a.ts") && source("/app/src/d.ts"));
+        assert!(!source("/app/node_modules/x/a.ts") && !source("/app/dist/a.d.ts"));
     }
 
     #[test]

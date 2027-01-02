@@ -608,7 +608,7 @@ Commands that come with Taloplex, in its own `config.builtins.ts`, need no turni
 the same title is run in its place, and one with its key takes the key. Toggle Dock (⌘⌃⇧D) hides the Dock, then puts your own Dock settings back; so does the next start of Taloplex, unless
 `hide_dock` is on.
 
-Taloplex puts the types in `~/.ottospace/node_modules/taloplex`, so an editor completes and checks the file. `config.builtins.ts` is there too, to read and copy from. `ottospace config check [file]` runs the file by hand and prints its commands, or the line it fails at.
+Taloplex puts the types in `~/.ottospace/node_modules/taloplex`, so an editor completes and checks the file. `config.builtins.ts` is there too, to read and copy from. `ottospace config check [file]` runs the file by hand and prints its commands, or the line it fails at. A repository's own, `<repository>/.ottospace/config.ts`, is only checked for now: in macOS's sandbox, where it reads none of your files, writes and starts nothing and has no network; it may register city layers alone.
 See [config-ts/plan.md](ai/config-ts/plan.md).
 
 About Taloplex (App, also Taloplex ▸ About Taloplex) shows the version and build in the Mac's
@@ -1619,7 +1619,7 @@ else the first pane there showing a file or page. An agent's several summaries s
   you are at lit, what its comment says of it under that, and how many other ways there are to call it. They follow the caret and go once it is in no call, or at Esc
   (vim: as you leave Insert). By themselves only of a server that is ready, and not with `editor.suggest_as_you_type` off.
 - **A word renamed everywhere** (the same flag and server): F2 on it, type its new name over the old, ↵. Every file of its checkout
-  that uses it changes at once, with no question asked; the card says how many places and files. A file open here
+  that uses it changes at once, with no question asked, from an import's name too; the card says how many places and files. Where a file calls it something else (`tide as low`), or has it through another's re-export, the name changes in that file alone. A file open here
   is saved if it had nothing unsaved; one that had stays unsaved, and the card names it. The others are written on disk. ⌘Z
   takes it back in one open file alone: to take it all back, F2 to the old name. Nothing changes if one place is outside the checkout, in `node_modules`, in a
   file with a second name on disk (a hard link), or no longer the name. TypeScript names the places, so uses in a package it has not loaded stay as they were. Not in a diff: F12 goes to the file.
