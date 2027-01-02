@@ -41980,6 +41980,116 @@ fn a_factorys_fix_is_reviewed_by_itself() {
     assert_eq!(log.last().unwrap()["decision"], "approve");
 }
 
+/// What its reviewer approved is labelled once the user says so, sent back when a check fails, and merged by whoever lands.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_factorys_approved_fix_lands() {
+    let home =
+        user_folder("factory-land", r#"{"restore_layout": false, "conversation_view": "native", "sessions": false}"#);
+    let (app, bin, record) = (home.join("app"), home.join("bin"), home.join("record"));
+    for dir in [&app, &bin, &record, &home.join("agents"), &home.join("factories")] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let app = app.canonicalize().unwrap();
+    std::fs::write(app.join("made_up.rs"), "fn made_up() {}\n").unwrap();
+    for args in [
+        &["init", "-q", "-b", "main"][..],
+        &["add", "-A"],
+        &["commit", "-qm", "made up"],
+        &["remote", "add", "origin", "https://github.com/o/app.git"],
+    ] {
+        let mut git = Command::new("git");
+        git.arg("-C").arg(&app).args(["-c", "user.name=a", "-c", "user.email=a@b.c"]).args(args);
+        assert!(git.status().unwrap().success(), "{args:?}");
+    }
+    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+    std::fs::copy(here.join("../ottospace-agents/tests/fakes/claude"), bin.join("claude")).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    let gh = home.join("gh");
+    let script = std::fs::read_to_string(here.join("tests/fixtures/factory-land/gh")).unwrap();
+    std::fs::write(&gh, script.replace("APP", &format!("'{}'", app.display()))).unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for name in ["fixer", "reviewer"] {
+        let file = home.join(format!("agents/made-up-{name}.md"));
+        std::fs::write(file, "---\nrunner: claude\n---\nMade up.\n").unwrap();
+    }
+    let file = home.join("factories/a.yml");
+    let text = format!(
+        "version: 1\nname: made-up\nrepo: {}\nstations:\n  todo:\n    queue: priority\n    release: auto\n    to: fix\n  \
+         fix:\n    agent: made-up-fixer\n    worktree: new\n    to: review\n  review:\n    agent: made-up-reviewer\n    \
+         access: read\n    worktree: fix\n    on: {{ approve: land, changes: fix }}\n    rounds: 3\n  land:\n    gate: \
+         ready-to-land\n",
+        app.display()
+    );
+    std::fs::write(&file, &text).unwrap();
+    for n in 1..=4 {
+        let own = if n % 2 == 1 { json!({"pr": "o/app#12"}) } else { json!({"decision": "approve"}) };
+        let mut said = json!({"cmd": "factory_result", "done": true, "summary": "Made up"});
+        said.as_object_mut().unwrap().extend(own.as_object().unwrap().clone());
+        std::fs::write(record.join(format!("say-{n}")), said.to_string()).unwrap();
+    }
+    let ottospace = support::app();
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "factories"),
+        ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
+        ("OTTOSPACE_GH", gh.to_str().unwrap()),
+        ("OTTOSPACE_LAND_LOOK", "300"),
+        ("FAKE_DIR", record.to_str().unwrap()),
+        ("FAKE_FIXTURES", record.to_str().unwrap()),
+        ("FAKE_CTL", "{}"),
+        ("FAKE_OTTOSPACE", ottospace.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("factory-land", &env);
+    otto.call(json!({"cmd": "repo_add", "path": app.to_str().unwrap()}));
+    otto.call(json!({"cmd": "split"}));
+    otto.call(json!({"cmd": "open_file", "path": file.to_str().unwrap()}));
+    let city = |what: &str, is: &dyn Fn(&Value) -> bool| {
+        otto.wait_for(what, |o| is(&o.call(json!({"cmd": "state"}))["viewers"]["2"]["factory"]).then_some(()))
+    };
+    let click = |control: &str| otto.user_click(at(otto.control(control), 0.5, 0.5));
+    let read = |name: &str| std::fs::read_to_string(record.join(name)).ok().filter(|text| text.ends_with('\n'));
+    let answers = |n: usize| {
+        otto.wait_for("its agent", |_| (read("starts")?.lines().count() == n).then_some(()));
+        std::fs::write(record.join(format!("ask-{n}")), "").unwrap();
+        let reply = otto.wait_for("its answer taken", |_| read(&format!("ctl-own-{n}")));
+        assert_eq!(serde_json::from_str::<Value>(reply.trim()).unwrap(), json!({"ok": true}), "{n}");
+    };
+    let labelled = || home.join("labelled").exists();
+
+    city("off", &|c| c["stations"] == 4 && c["power"] == "Off");
+    click("factory-power:2");
+    otto.wait_for("asked", |o| (o.call(json!({"cmd": "state"}))["state"]["confirm"]["factory"] == true).then_some(()));
+    otto.user_key("cmd-enter");
+    city("on", &|c| c["power"] == "On");
+    click("factory-station:2:todo");
+    click("factory-write:2");
+    otto.user_key("o n e enter");
+    otto.user_key("escape");
+    answers(1);
+    answers(2);
+    city("approved", &|c| c["held"] == json!([0, 0, 0, 1]));
+    click("factory-station:2:land");
+    otto.control("factory-return:2:1");
+    assert!(!labelled(), "it asks first");
+    click("factory-land:2:1");
+    otto.wait_for("labelled", |_| labelled().then_some(()));
+    otto.control("factory-unland:2:1");
+    assert!(home.join("ready").exists());
+
+    // A check fails: back to be fixed, its label off.
+    std::fs::write(home.join("checks"), "FAILURE").unwrap();
+    otto.wait_for("its label off", |_| (!labelled() && !home.join("ready").exists()).then_some(()));
+    std::fs::write(home.join("checks"), "SUCCESS").unwrap();
+    answers(3);
+    answers(4);
+    city("approved again", &|c| c["held"] == json!([0, 0, 0, 1]));
+    click("factory-land:2:1");
+    otto.wait_for("labelled again", |_| labelled().then_some(()));
+    std::fs::write(home.join("state"), "MERGED").unwrap();
+    city("merged", &|c| c["landed"] == 1 && c["held"] == json!([0, 0, 0, 0]));
+}
+
 /// What a routine's run finds goes to its factory's queue by itself: each finding a packet that rides there, none twice.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]

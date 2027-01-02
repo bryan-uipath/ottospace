@@ -2615,12 +2615,17 @@ takes it out. A packet the agent could not do is back in its queue, with why. A 
 its findings go to the agent that made it, `rounds` times at most, then to you. Its card says which commit it read, its hover what it found. **Turn off** starts no more; what runs goes on.
 With `release: auto` on its queue packets go by themselves, within `runs_at_once` and `runs_per_day`, and one not done goes again up to its agent's `attempts`. These
 wait for your ▶, in amber with why: what a `trust: external` routine found, one that was stopped, one out of attempts, and all after three failures in a row.
-Change the file or one of its agents, and nothing starts until you turn it on again. Reviewers and landing do not run yet.
+Change the file or one of its agents, and nothing starts until you turn it on again.
+
+What a reviewer approved waits at the gate (`gate: ready-to-land`): its card says whether its pull request is still at the commit that was read and its checks are green.
+**Land** has it made ready and labelled `ready-to-land`, once both and the base branch are green; whoever merges there does the rest: the factory never merges. **Send back** returns it
+with your note, **Take it back** takes the label off again. With `release: auto` the gate asks nobody. A later push is reviewed again; a failed check, a conflict or a label
+taken away goes back to be fixed, told why. Merged, it rides into your code. It reads and labels your own pull requests alone, through your `gh`, every minute while one is there.
 
 Where work waits, a station grows a layer for each item, and has none without (twelve at most; its name has the count): amber waits for you, cyan is
 being worked on, slate is in line. In 2D each is a mark at its pad's edge. A routine that runs now lights its own station. A
 packet that moves rides its belt: white onward, red back to its queue, not done or stopped; it counts where it goes once it is there.
-Under Reduce Motion it is there at once. **Play demo** plays about a minute of made-up work, green landing too: it never
+Under Reduce Motion it is there at once. **Play demo** plays about a minute of made-up work, green landed: it never
 changes a file or starts anything.
 
 A station is a saved agent (`agent:`), and may say more: `prompt:` what to do there, beside what the agent's own file
