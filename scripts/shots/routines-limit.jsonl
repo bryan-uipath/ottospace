@@ -1,0 +1,28 @@
+# Routines refused by the account's usage limit at once: three made-up runs. Each row says when it retries, one
+# dot on the rail; Tasks lists them under Sleeping, none under Needs you.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"section","section":"routines"}
+{"until":"routines_bar.rows","len":3}
+{"settle":300}
+{"click":"routine-run:0"}
+{"until":"state.tasks.list","len":1}
+{"sleep_ms":1500}
+{"section":"routines"}
+{"settle":500}
+{"click":"routine-run:1"}
+{"until":"state.tasks.list","len":2}
+{"sleep_ms":1500}
+{"section":"routines"}
+{"settle":500}
+{"click":"routine-run:2"}
+{"until":"state.tasks.list","len":3}
+{"sleep_ms":1500}
+{"section":"routines"}
+{"settle":500}
+{"click":"routine-arm:0","at":[5,0.5]}
+{"settle":800}
+{"shot":"rows"}
+{"section":"tasks"}
+{"settle":800}
+{"shot":"tasks"}

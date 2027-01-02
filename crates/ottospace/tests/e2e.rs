@@ -49349,6 +49349,64 @@ fn a_routines_run_done_out_of_sight_takes_a_message_in_its_pane_and_resumes() {
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
+fn a_routines_run_its_usage_limit_refused_waits_and_asks_nothing() {
+    // A made-up routine whose stand-in agent's turn is refused, the limit's reset known: its row says when it
+    // retries; it is under Sleeping, not Needs you.
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let root = support::temp(&format!("ottospace-e2e-routine-limit-{}", std::process::id()));
+    let (bin, record, fixtures) = (root.join("bin"), root.join("record"), root.join("fixtures"));
+    for dir in [&bin, &record, &fixtures] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests/fakes/claude");
+    std::fs::copy(&fake, bin.join("claude")).unwrap();
+    let init =
+        format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#);
+    let limit = format!(
+        r#"{{"type":"rate_limit_event","rate_limit_info":{{"status":"rejected","resetsAt":4102444800,"rateLimitType":"five_hour"}},{S}}}"#
+    );
+    let said = format!(
+        r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{{"type":"text","text":"Made-up limit."}}]}},"error":"rate_limit"}}"#
+    );
+    let over = r#"{"type":"result","subtype":"success","is_error":true,"result":"Made-up limit."}"#;
+    std::fs::write(fixtures.join("turn1.jsonl"), [&init, &limit, &said, over].join("\n") + "\n").unwrap();
+    let settings = json!({"repos": [], "restore_layout": false, "sessions": false, "conversation_view": "native"});
+    let home = user_folder("routine-limit", &settings.to_string());
+    std::fs::create_dir_all(home.join("routines")).unwrap();
+    let file = "---\nname: made-up-ci\ntrigger:\n  cron: \"0 7 * * *\"\n---\n\nMade-up instructions.\n";
+    std::fs::write(home.join("routines/made-up-ci.md"), file).unwrap();
+    let env = [
+        ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("FAKE_DIR", record.to_str().unwrap()),
+        ("FAKE_FIXTURES", fixtures.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("routine-limit", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "section", "section": "routines"}));
+    // The same rect twice: the sidebar sliding in moves what it holds.
+    let last = std::cell::Cell::new(None);
+    let play = otto.wait_for("▶ at rest", |o| {
+        let now = o.control_opt("routine-run:0")?;
+        (last.replace(Some(now)) == Some(now)).then(|| at(now, 0.5, 0.5))
+    });
+    otto.user_click(play);
+    let run = otto.wait_for("its run held by the limit", |o| {
+        let run = o.call(json!({"cmd": "state"}))["routines_bar"]["rows"][0]["run"].clone();
+        run["limited"].is_object().then_some(run)
+    });
+    assert_eq!(run["limited"]["again"], 4_102_444_860_000_u64, "a minute after the reset");
+    assert_eq!((&run["state"], &run["level"]), (&json!("running"), &Value::Null), "{run}");
+    let sections = otto.call(json!({"cmd": "state"}))["tasks_bar"]["sections"].clone();
+    let count = |heading: &str| {
+        let found = sections.as_array().and_then(|all| all.iter().find(|s| s["heading"] == heading));
+        found.map_or(0, |s| s["count"].as_u64().unwrap_or(0))
+    };
+    assert_eq!((count("sleeping"), count("needs_you")), (1, 0), "{sections}");
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
 fn a_routines_verdict_says_whether_its_run_needs_the_user() {
     // A made-up routine whose stand-in agent writes a made-up verdict to `$OTTO_VERDICT` and ends
     // its turn: `normal` is done, out of the inbox; `critical` needs the user, at P2. Its report's

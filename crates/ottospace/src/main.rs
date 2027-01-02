@@ -750,6 +750,7 @@ impl AssetSource for Assets {
             "icons/run-immediate.svg" => Some(include_bytes!("../assets/icons/run-immediate.svg")),
             "icons/run-critical.svg" => Some(include_bytes!("../assets/icons/run-critical.svg")),
             "icons/run-unassessed.svg" => Some(include_bytes!("../assets/icons/run-unassessed.svg")),
+            "icons/run-limited.svg" => Some(include_bytes!("../assets/icons/run-limited.svg")),
             "icons/run-done.svg" => Some(include_bytes!("../assets/icons/run-done.svg")),
             "icons/runner-claude.svg" => Some(include_bytes!("../assets/icons/runner-claude.svg")),
             "icons/runner-codex.svg" => Some(include_bytes!("../assets/icons/runner-codex.svg")),

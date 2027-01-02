@@ -236,16 +236,20 @@ pub enum Pending {
 pub fn fact(task: &Task, group: Group, now: u64) -> Option<String> {
     let since = match group {
         Group::NeedsYou => None,
-        Group::Sleeping => return task.asleep.map(|at| wakes(at, now)),
+        Group::Sleeping => {
+            return task.retries().map(|at| retries(at, now)).or_else(|| task.asleep.map(|at| wakes(at, now)));
+        }
         Group::Running => task.started_at,
         Group::Captured | Group::OnHold => task.created,
+        // Refused and put away: it did not finish its work.
+        Group::Done if let Some(limited) = task.limited => return Some(limited.said(now)),
         Group::Done => task.finished_at,
     };
     since.map(|at| age(at, now))
 }
 
 /// When a snoozed row is back: `until` its time (ms since 1970), `in 52m`.
-pub(crate) fn back(until: u64, now: u64) -> String {
+pub fn back(until: u64, now: u64) -> String {
     // As `age`, its minutes rounded up: a minute left says `in 1m`, never `in now`.
     format!("in {}", age(0, until.saturating_sub(now).max(1).saturating_add(59_999)))
 }
@@ -253,6 +257,11 @@ pub(crate) fn back(until: u64, now: u64) -> String {
 /// When an agent asleep until `at` wakes: `wakes in 12m`, then `waking`.
 pub fn wakes(at: u64, now: u64) -> String {
     if at <= now { "waking".into() } else { format!("wakes {}", back(at, now)) }
+}
+
+/// When a run its usage limit stopped goes on: `retries in 2h`, then `retry due` (also while routines are paused).
+pub(crate) fn retries(at: u64, now: u64) -> String {
+    if at <= now { "retry due".into() } else { format!("retries {}", back(at, now)) }
 }
 
 /// A snoozed row's fact under Later: `back in 52m`, or `when it needs you` (snoozed in
@@ -700,6 +709,9 @@ pub struct Task {
     /// Its run's verdict, read when its turn last ended (`Model::routine_verdict`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verdict: Option<crate::routines::Verdict>,
+    /// Its run stopped on its runner's usage limit, with no verdict (`Model::routine_verdict`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limited: Option<crate::routines::Limited>,
     /// The report its run wrote, as found when its turn last ended.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub report: Option<crate::routines::Report>,
@@ -979,7 +991,15 @@ impl Task {
     /// Its state as shown: its call's (`call`) while open, not on hold or snoozed for a time, else its own.
     pub fn shown(&self) -> State {
         let open = self.undone() && self.state != State::Parked && self.snoozed_until().is_none();
-        self.call.filter(|_| open).unwrap_or(self.state)
+        // One that goes on by itself needs nothing of the user.
+        let waits = self.retries().map(|_| State::Running);
+        self.call.filter(|_| open).or(waits).unwrap_or(self.state)
+    }
+
+    /// When its run, stopped by a usage limit, goes on by itself. None: it does not wait so.
+    pub fn retries(&self) -> Option<u64> {
+        let waits = self.state == State::NeedsYou && !self.dismissed && self.call.is_none();
+        self.limited.filter(|_| waits)?.again
     }
 
     /// The folder its captures are in, inside the materials folder. `None`: it has none.
@@ -991,7 +1011,7 @@ impl Task {
     /// The inbox heading for this task. `None`: not listed (cleaned, snoozed or dismissed).
     pub fn group(&self) -> Option<Group> {
         let group = self.shown().group().filter(|_| !self.dismissed && self.snoozed_until().is_none())?;
-        let asleep = group == Group::Running && self.asleep.is_some() && self.call.is_none();
+        let asleep = group == Group::Running && self.wakes_at().is_some() && self.call.is_none();
         Some(match group {
             _ if self.asks && self.undone() => Group::NeedsYou,
             _ if asleep => Group::Sleeping,
@@ -1001,7 +1021,12 @@ impl Task {
 
     /// Under Sleeping, when it wakes: soonest first there. None under any other group.
     pub(crate) fn wakes_in(&self, group: Group) -> Option<u64> {
-        self.asleep.filter(|_| group == Group::Sleeping)
+        self.wakes_at().filter(|_| group == Group::Sleeping)
+    }
+
+    /// When it goes on by itself: its run's retry, else its agent's own wake.
+    pub(crate) fn wakes_at(&self) -> Option<u64> {
+        self.retries().or(self.asleep)
     }
 
     /// Hidden from the inbox until this time (milliseconds since 1970): its Later comes back then.
@@ -1401,6 +1426,7 @@ impl Tasks {
             fresh: None,
             dispatched: false,
             verdict: None,
+            limited: None,
             report: None,
             handoff: None,
             prs: Vec::new(),
@@ -2199,6 +2225,7 @@ mod tests {
             fresh: None,
             dispatched: false,
             verdict: None,
+            limited: None,
             report: None,
             handoff: None,
             prs: Vec::new(),

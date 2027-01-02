@@ -539,7 +539,7 @@ function routineRow(r) {
       h('span', { class: 'sub' }, armed, r.missed ? h('span', { class: 't-warn' }, ' · missed a fire') : null,
         r.armed === 'on' && next ? ` · next ${next}` : null, r.bypass ? h('span', { class: 't-warn' }, ' · bypasses permissions') : null),
       h('span', { class: 'sub mono' }, r.schedule || r.kind,
-        run ? [' · last run ', h('span', { class: RUN_LEVELS.get(run.level) || null }, run.level || run.state.replace('_', ' '))] : null))];
+        run ? [' · last run ', h('span', { class: run.limited ? 't-warn' : RUN_LEVELS.get(run.level) || null }, run.limited ? 'usage limit' : run.level || run.state.replace('_', ' '))] : null))];
   return run ? h('button', { class: 'row', onclick: () => go(`#/t/${run.task}/chat`) }, inside, icon('chev', 14, 'chev'))
     : h('div', { class: 'row' }, inside);
 }
