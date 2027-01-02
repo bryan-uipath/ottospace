@@ -174,7 +174,11 @@ fn codex_asks_is_allowed_is_interrupted_and_exits() {
     let mut driver = spawn(&codex::argv(), &dir, codex);
     let (first, second) = two_turns(&mut driver);
 
-    let started = Event::Started { session: Some(CODEX_THREAD.into()), model: Some("gpt-6-astra".into()), mode: None };
+    let started = Event::Started {
+        session: Some(CODEX_THREAD.into()),
+        model: Some("gpt-6-astra".into()),
+        mode: Some("acceptEdits".into()),
+    };
     assert_eq!(first[0], started, "{first:#?}");
     assert_eq!(first.iter().find_map(tool_start).as_deref(), Some("exec cargo test"));
     assert_eq!(

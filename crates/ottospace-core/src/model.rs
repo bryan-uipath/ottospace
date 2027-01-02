@@ -15302,9 +15302,6 @@ impl Model {
                             &self.saved_agents,
                             task.title.clone(),
                         );
-                        if self.lost_mode(task).is_some() {
-                            return None;
-                        }
                         // Its `$skill` tags, asked for in its first message; a routine's draft names them
                         // for the routine instead (`routines::authoring`), in its instructions.
                         let (skills, body) = (task.skills.clone(), task.body.clone());
@@ -15473,9 +15470,6 @@ impl Model {
                     return Some(format!(
                         "{named} names no runner: its file in ~/.ottospace/agents needs `runner: claude` or `runner: codex`, and no key wrong (`model_pick: best`)"
                     ));
-                }
-                if let Some(mode) = self.lost_mode(task) {
-                    return Some(format!("{name}'s runner has no {} mode now: pick another agent", mode.label()));
                 }
                 task.session.as_ref().is_some_and(|link| {
                     let held = found(&link.runner, &link.id).is_some_and(|s| self.in_use(s));
@@ -20791,8 +20785,18 @@ mod tests {
     /// Neither a permission card's label typed by anyone, nor one it should not have, answers it.
     #[test]
     fn no_letters_answer_a_permission_card() {
-        let ids =
-            ["applet-allow:1", "applet-block:1", "applet-later:1", "local-allow:1", "local-block:1", "local-later:1"];
+        let ids = [
+            "applet-allow:1",
+            "applet-block:1",
+            "applet-later:1",
+            "local-allow:1",
+            "local-block:1",
+            "local-later:1",
+            "talk:chat-allow",
+            "talk:chat-deny",
+            "talk:chat-deny-send",
+            "language:on",
+        ];
         let drawn = || ids.iter().chain(&["tab:1"]).enumerate().map(|(n, id)| control(id, n as f64 * 30.)).collect();
         for origin in [Origin::User, Origin::Socket] {
             for start in [Action::Sneak { targets: drawn() }, Action::SneakEnter { targets: drawn() }] {
@@ -29728,7 +29732,7 @@ mod tests {
         assert_eq!(m.compose_choices(), None);
     }
 
-    /// The box's permission mode: the user's pick starts the task in it; Codex has none, a client picks none.
+    /// The box's permission mode: the user's pick starts the task in it, on Codex too; a client picks none.
     #[test]
     fn the_boxs_permission_mode_starts_the_task_in_it() {
         let mut m = composing();
@@ -29757,12 +29761,12 @@ mod tests {
         m.update(Action::FieldEdit { edit: Edit::Insert("theirs".into()) }.sent_by(Origin::Socket));
         m.update(Action::ComposeEnter.sent_by(Origin::Socket));
         assert_eq!(m.tasks.list.last().map(|t| (t.title.as_str(), t.permission)), Some(("theirs", None)));
-        // Picked, then Codex tagged: no picker, and no mode kept for it.
+        // Picked, then Codex tagged: kept.
         let mut m = composing();
         m.update(pick("plan"));
         keys(&mut m, "fix zoom @codex");
-        assert!(!m.compose_pickers().contains(&'?'));
-        assert_eq!(started(m.update(Action::ComposeEnter)).permission, None);
+        assert!(m.compose_pickers().contains(&'?'));
+        assert_eq!(started(m.update(Action::ComposeEnter)).permission, Some(agents::Permission::Plan));
     }
 
     /// The owner: `@claude-opus-5-6@high`, as ottobot's `runner/model@effort`; or the effort's picker

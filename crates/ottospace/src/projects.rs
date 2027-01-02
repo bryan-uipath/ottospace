@@ -528,12 +528,6 @@ impl Workspace {
         })
     }
 
-    /// A right click on `row`: its menu at the pointer.
-    fn note_menu(&mut self, row: &ListRow, e: &gpui::MouseDownEvent, window: &Window, cx: &mut Context<Self>) {
-        cx.stop_propagation();
-        self.open_row_menu_at(MenuOf::Row(row.clone()), e.position, window, cx);
-    }
-
     /// The row drawn for `row`, for a menu whose ⋯ is hidden: a file's by its place in the list, else
     /// a project's by its place under the headings.
     pub(crate) fn note_control(&self, row: &ListRow) -> Option<String> {
@@ -901,10 +895,7 @@ impl Workspace {
                 .children(near.map(|near| near.group_hover("project-row", |s| s.invisible())))
                 .children(meta.map(|meta| meta.group_hover("project-row", |s| s.invisible())))
                 .child(hovered)
-                .on_mouse_down(
-                    gpui::MouseButton::Right,
-                    cx.listener(move |this, e, window, cx| this.note_menu(&row, e, window, cx)),
-                )
+                .on_mouse_down(gpui::MouseButton::Right, Self::right_click_menu(row, cx))
                 .child(this.controls.mark(format!("projects-row:{at}")))
                 .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
                 .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
@@ -943,10 +934,7 @@ impl Workspace {
                 })
                 .child(cut_text(name).flex_1())
                 .child(hovered)
-                .on_mouse_down(
-                    gpui::MouseButton::Right,
-                    cx.listener(move |this, e, window, cx| this.note_menu(&row, e, window, cx)),
-                )
+                .on_mouse_down(gpui::MouseButton::Right, Self::right_click_menu(row, cx))
                 .child(this.controls.mark(format!("project-file:{listed}")))
                 .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
                 .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
