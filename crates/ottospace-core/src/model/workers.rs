@@ -1775,6 +1775,15 @@ pub(super) mod tests {
         assert_eq!(m.list_rows(), rows);
         let groups = m.machine_groups(0);
         assert_eq!((groups[1].bar.later, groups[1].done, groups[1].rows[0].machine.clone()), (1, 1, None));
+        // `config.ts` is told the same place.
+        let told = |m: &Model, id| {
+            let all = m.own_list(&crate::model::config_ts::Ask::Tasks, 0, &Default::default()).unwrap();
+            all.as_array().unwrap().iter().find(|task| task["id"] == id).unwrap()["machine"].clone()
+        };
+        assert_eq!(
+            ids.map(|id| told(&m, id)),
+            ["a removed machine", "studio", "atlas", "this Mac", "this Mac", "atlas"]
+        );
         // ↵ on atlas's Done line opens it; on atlas itself folds it, and no project of that name.
         m.list = m.list_rows().iter().position(|row| *row == done);
         m.update(Action::ListChoose { axis: crate::layout::Axis::Right });
@@ -1786,6 +1795,7 @@ pub(super) mod tests {
         let off = Features::all().with(Feature::Workers, false);
         m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
         assert_eq!((m.tasks_shown(), m.tasks_view), (TasksView::State, TasksView::Machine));
+        assert_eq!(told(&m, ids[2]), "this Mac");
         assert!(matches!(m.list_rows()[0], ListRow::Heading(_)));
     }
 

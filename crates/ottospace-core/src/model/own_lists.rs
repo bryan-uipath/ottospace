@@ -5,20 +5,23 @@ use serde_json::{Value, json};
 
 use super::Model;
 use super::config_ts::Ask;
-use super::remote::Card;
+use super::pickers::HERE;
+use super::remote::{Card, TaskRow};
 use super::remote_agents::AgentRow;
 use super::remote_prs::PrRow;
 use crate::applets::Refused;
 use crate::features::Feature;
 use crate::routines::{Entry, Routine, Trigger};
 use crate::status_bar::Usage;
+use crate::talk::Subject;
+use crate::tasks::Group;
 use crate::workers::Listed;
 
 impl Model {
     /// The answer to `ask`, as it is `now` (ms), this Mac's load `here` as last read.
     pub fn own_list(&self, ask: &Ask, now: u64, here: &Usage) -> Result<Value, Refused> {
         Ok(match ask {
-            Ask::Tasks => json!(self.remote_tasks()),
+            Ask::Tasks => self.own_tasks(),
             Ask::Repos => self.repos.iter().map(repo).collect(),
             Ask::Agents => self.remote_agents().iter().map(agent).collect(),
             Ask::Cards => self.remote_cards().iter().map(card).collect(),
@@ -39,6 +42,24 @@ impl Model {
             Ask::Conversation(task) => self.own_conversation(*task).ok_or(Refused::NotFound)?,
             _ => return Err(Refused::Unavailable),
         })
+    }
+
+    /// What a device is told of each, its machine and its times: no clock in them, so a row changes only as its task does.
+    fn own_tasks(&self) -> Value {
+        let row = |row: TaskRow| {
+            let task = self.tasks.get(row.id)?;
+            // Too short a sleep for Sleeping says when it ends too, as its row does.
+            let nap = self.chat(&Subject::Task(row.id)).filter(|_| row.group == Group::Running);
+            let nap = nap.and_then(|chat| chat.transcript.sleeping()).map(|wake| wake.at);
+            let mut said = json!(row);
+            said["machine"] = json!(self.machine_of(task).unwrap_or(HERE));
+            said["filed"] = json!(task.created);
+            said["started"] = json!(task.started_at);
+            said["finished"] = json!(task.finished_at);
+            said["wakes"] = json!(task.wakes_in(row.group).or(nap));
+            Some(said)
+        };
+        self.remote_tasks().into_iter().filter_map(row).collect()
     }
 
     /// In the Routines section's order; a file that is no routine is none.
@@ -113,7 +134,7 @@ mod tests {
     use crate::model::remote::tests::asking;
     use crate::model::{Action, Origin};
     use crate::repos::{Repo, Worktree};
-    use crate::tasks::{Group, State};
+    use crate::tasks::State;
 
     /// The lines of `api.ts`'s type `name`.
     fn typed(name: &str) -> &'static str {
@@ -173,6 +194,10 @@ mod tests {
         assert_eq!((&task["card"], &card["card"], &card["task"]), (&json!(7), &json!(7), &task["id"]));
         assert_eq!(keys(&card["questions"][0]), fields("Question"));
         assert_eq!(keys(&card["questions"][0]["options"][0]), ["description", "label"].map(String::from).into());
+        let of = m.tasks.get_mut(1).unwrap();
+        (of.created, of.started_at, of.finished_at) = (Some(1), Some(2), Some(3));
+        let task = m.own_list(&Ask::Tasks, 20, &here).unwrap()[0].clone();
+        assert_eq!(["filed", "started", "finished"].map(|time| task[time].as_u64()), [Some(1), Some(2), Some(3)]);
         let agent = m.own_list(&Ask::Agents, 20, &here).unwrap()[0].clone();
         assert_eq!((&agent["state"], &agent["waitsFor"]), (&json!("waiting"), &json!("question")));
 
