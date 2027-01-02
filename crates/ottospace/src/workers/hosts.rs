@@ -516,7 +516,7 @@ fn run_with(
     heard: Option<Heard>,
 ) -> Result<String, String> {
     let hold = heard.is_some();
-    // Before `child`, so dropped after it: out of time, it is killed with its stdin still open.
+    // Before `child`, so dropped after it: out of time, it is killed with a held stdin still open.
     let (ended, held) = channel::<()>();
     let mut child = Group::spawn(command)?;
     if let Some(mut stdin) = child.0.stdin.take() {
