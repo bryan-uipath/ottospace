@@ -262,8 +262,28 @@ pub struct Run {
     pub state: crate::tasks::State,
     /// Its verdict's level, once its turn ended (`Task::verdict`).
     pub level: Option<Level>,
+    /// Its usage limit stopped it: when it retries, if known.
+    pub limited: Option<Limited>,
     /// The report its agent wrote, once its turn ended (`Task::report`).
     pub report: Option<Report>,
+}
+
+/// A run its runner's usage limit stopped before it wrote a verdict (`Model::routine_verdict`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Limited {
+    /// When it goes on by itself (ms since 1970). None: the reset is not known, or the user took over.
+    #[serde(default)]
+    pub again: Option<u64>,
+}
+
+impl Limited {
+    /// `limit · retries in 2h`, or `usage limit`: its run's hover and row.
+    pub fn said(self, now: u64) -> String {
+        match self.again {
+            Some(at) => format!("limit · {}", crate::tasks::retries(at, now)),
+            None => "usage limit".into(),
+        }
+    }
 }
 
 /// The report a run's agent wrote in its folder: `$OTTO_REPORT` (HTML) or `$OTTO_REPORT_MD`.
@@ -1155,7 +1175,7 @@ pub(crate) mod tests {
         assert!(!routine.bypasses());
         routine.permission = Some(BYPASS.into());
         let routines = Routines { dir: Some("/r".into()), listed: vec![routine], ..Routines::default() };
-        let run = Some(Run { task: 4, state: crate::tasks::State::Running, level: None, report: None });
+        let run = Some(Run { task: 4, state: crate::tasks::State::Running, level: None, limited: None, report: None });
         let (armed, missed) = (Armed::Off, false);
         let row = Row {
             kind: "cron",
@@ -1536,7 +1556,10 @@ pub(crate) mod tests {
         let subject = Subject::Task(task.id);
         m.update(Action::AgentStarted { task: subject.clone(), session: None, at: 5 }.sent_by(Origin::System));
         let rows = m.routines.rows(|name| m.routine_run_of(name));
-        assert_eq!(rows[0].run, Some(Run { task: task.id, state: State::Running, level: None, report: None }));
+        assert_eq!(
+            rows[0].run,
+            Some(Run { task: task.id, state: State::Running, level: None, limited: None, report: None })
+        );
         m.update(run.clone());
         assert_eq!(m.tasks.list.len(), 1);
         // Its agent ended (it waits on the user to look): Run now files a new run.
@@ -1816,6 +1839,137 @@ pub(crate) mod tests {
         for bad in [r#"{"headline":"x"}"#, r#"{"level":"later"}"#, r#"{"level":"unassessed"}"#, "[]", "not json"] {
             assert_eq!(read(bad), None, "{bad}");
         }
+    }
+
+    /// A model with routines `names` armed, each run's turn refused by its usage limit, its reset at `resets`.
+    fn limited_runs(names: &[&str], resets: Option<u64>) -> (crate::model::Model, Vec<crate::tasks::TaskId>) {
+        use crate::model::{Action, Model, Origin};
+        let mut m = Model::default();
+        let listed = names.iter().map(|name| Routine {
+            name: name.to_string(),
+            file: format!("/r/{name}.md"),
+            last_due: Some(60_000),
+            model: name.starts_with("codex").then(|| "codex/gpt-6-astra".into()),
+            ..cron("ci", Some(60_000))
+        });
+        let (listed, broken) = (listed.collect(), Vec::new());
+        m.update(Action::SetRoutines { dir: Some("/r".into()), listed, broken }.sent_by(Origin::System));
+        for name in names {
+            m.update(Action::RoutineArm { name: name.to_string(), on: true });
+        }
+        m.update(Action::Tick { now: 60_000 }.sent_by(Origin::System));
+        let ids: Vec<_> = names.iter().map(|name| m.routine_last(name).expect("fired").id).collect();
+        for id in &ids {
+            refuse(&mut m, *id, resets);
+        }
+        (m, ids)
+    }
+
+    /// Run `id`'s agent starts, and its usage limit refuses its turn: no verdict written.
+    fn refuse(m: &mut crate::model::Model, id: crate::tasks::TaskId, resets: Option<u64>) {
+        use crate::model::{Action, Origin};
+        use crate::transcript::{Event, Outcome};
+        let task = crate::talk::Subject::Task(id);
+        if !m.agent_runs(&task) || m.chat(&task).is_none_or(|chat| !chat.transcript.live) {
+            m.update(Action::AgentStarted { task: task.clone(), session: None, at: 1 }.sent_by(Origin::System));
+        }
+        let link = crate::sessions::Link {
+            runner: m.runner_of(&task).expect("a runner").name().into(),
+            id: format!("8f14e45f-ceea-467f-a8d3-0242ac13{id:04}"),
+            state: None,
+        };
+        m.tasks.link(id, link);
+        let kind = m.runner_of(&task).expect("a runner").spec().structured.limited[0].to_string();
+        let over = Event::TurnFinished { outcome: Outcome::Failed { kind } };
+        let events = vec![Event::TurnStarted, Event::Limit { resets }, over];
+        let effects = m.update(Action::AgentEvents { task, events, at: 2 }.sent_by(Origin::System));
+        assert!(effects.contains(&crate::model::Effect::RoutineVerdictRead { task: id }), "{effects:?}");
+        m.update(Action::RoutineVerdict { task: id, text: None, report: None }.sent_by(Origin::System));
+    }
+
+    fn continues(effects: &[crate::model::Effect]) -> usize {
+        use crate::model::Effect;
+        effects.iter().filter(|e| matches!(e, Effect::AgentSend { text, .. } if text == "continue")).count()
+    }
+
+    /// Its reset known, a limited run asks nothing: it sleeps, says so on its row, and goes on a
+    /// minute after the reset, once. Paused, it waits for Resume.
+    #[test]
+    fn a_run_its_usage_limit_stopped_waits_for_the_reset_then_goes_on() {
+        use crate::model::{Action, Origin};
+        use crate::tasks::{Group, State};
+        let (mut m, ids) = limited_runs(&["ci", "ops"], Some(1_000_000));
+        let again = Some(1_060_000);
+        for id in &ids {
+            let task = m.tasks.get(*id).expect("its run");
+            assert_eq!((task.group(), task.retries(), task.verdict.as_ref()), (Some(Group::Sleeping), again, None));
+            assert!(!m.agent_works(*id), "it takes no other task's room");
+        }
+        assert_eq!((m.needs_you(), m.section_marked(crate::Section::Routines)), (0, true), "flagged once, not asked");
+        let run = m.routine_run_of("ci").expect("its row's run");
+        assert_eq!((run.state, run.limited), (State::Running, Some(Limited { again })));
+        assert_eq!(Limited { again }.said(1_000_000), "limit · retries in 1m");
+        let tick = |m: &mut crate::model::Model, now, origin| m.update(Action::Tick { now }.sent_by(origin));
+        assert_eq!(continues(&tick(&mut m, 1_059_999, Origin::System)), 0, "not yet");
+        assert!(m.due(1_060_000) && m.next_due().is_some_and(|at| at <= 1_060_000), "the shell's clock wakes for it");
+        m.update(Action::RoutinesPause { on: true, now: 1_059_999 });
+        assert!(!m.due(1_060_000), "paused: no spin");
+        assert_eq!(continues(&tick(&mut m, 1_060_000, Origin::System)), 0, "paused");
+        m.update(Action::RoutinesPause { on: false, now: 1_060_000 });
+        assert_eq!(continues(&tick(&mut m, 1_060_000, Origin::Socket)), 0, "a client's tick sends nothing");
+        assert_eq!(continues(&tick(&mut m, 1_060_000, Origin::System)), 2);
+        assert_eq!(continues(&tick(&mut m, 1_060_001, Origin::System)), 0, "once");
+        assert!(ids.iter().all(|id| m.tasks.get(*id).is_some_and(|t| t.limited.is_none())), "at work again");
+        // Refused again, on the next window: it waits for that one.
+        refuse(&mut m, ids[0], Some(9_000_000));
+        assert_eq!(m.tasks.get(ids[0]).and_then(|t| t.retries()), Some(9_060_000));
+        // Stopped by the user: theirs, no retry.
+        m.update(Action::RoutineStop { name: "ci".into() });
+        assert_eq!(m.tasks.get(ids[0]).and_then(|t| t.retries()), None);
+    }
+
+    /// No reset known, for either runner: one run a runner asks, however many were refused; each
+    /// row still says its limit. A reset already past is none.
+    #[test]
+    fn runs_refused_with_no_reset_ask_once_a_runner() {
+        use crate::tasks::State;
+        for resets in [None, Some(0)] {
+            let (m, ids) = limited_runs(&["ci", "ops", "docs", "codex-ci"], resets);
+            let states: Vec<State> = ids.iter().filter_map(|id| Some(m.tasks.get(*id)?.state)).collect();
+            // Another runner's limit is its own.
+            assert_eq!(states, [State::NeedsYou, State::Done, State::Done, State::NeedsYou]);
+            assert_eq!(m.needs_you(), 2);
+            for name in ["ci", "ops", "docs", "codex-ci"] {
+                let run = m.routine_run_of(name).expect("its run");
+                assert_eq!((run.level, run.limited), (None, Some(Limited { again: None })), "never as passed");
+            }
+        }
+    }
+
+    /// The next time replaces a limited run, never beside it; after a restart (its agent gone) its
+    /// armed routine starts a new one at the reset.
+    #[test]
+    fn a_limited_run_gives_way_to_the_next_one() {
+        use crate::model::{Action, Effect, Origin};
+        let (mut m, ids) = limited_runs(&["ci"], Some(1_000_000));
+        let listed = vec![Routine { last_due: Some(120_000), file: "/r/ci.md".into(), ..cron("ci", Some(120_000)) }];
+        let set = Action::SetRoutines { dir: Some("/r".into()), listed, broken: Vec::new() };
+        m.update(set.sent_by(Origin::System));
+        m.update(Action::Tick { now: 120_000 }.sent_by(Origin::System));
+        let next = m.routine_last("ci").expect("fired again").id;
+        assert_ne!(next, ids[0]);
+        assert!(m.tasks.get(ids[0]).is_some_and(|t| t.dismissed), "off the lists");
+        refuse(&mut m, next, Some(1_000_000));
+        let waiting = m.tasks.list.iter().filter(|t| t.undone()).count();
+        assert_eq!(waiting, 1, "one, however many times passed");
+        // Its agent gone: still waits, then a new run.
+        let gone = Action::AgentExited { task: crate::talk::Subject::Task(next) };
+        m.update(gone.sent_by(Origin::System));
+        assert_eq!((m.needs_you(), m.tasks.get(next).and_then(|t| t.retries())), (0, Some(1_060_000)));
+        let effects = m.update(Action::Tick { now: 1_060_000 }.sent_by(Origin::System));
+        assert!(effects.iter().any(|e| matches!(e, Effect::StartAgent { .. })), "{effects:?}");
+        assert!(m.routine_last("ci").is_some_and(|t| t.id > next));
+        assert_eq!(m.tasks.list.iter().filter(|t| t.undone()).count(), 1);
     }
 
     #[test]

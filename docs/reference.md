@@ -2479,6 +2479,13 @@ name) and when it fires next: `in 3h` for a cron, in local time; `event every 30
 read (a bad cron, frontmatter that is not YAML, two files of one name) comes first, in red, its
 reason on hover.
 
+**Usage limits.** A run its runner's usage limit refuses (Claude Code's or Codex's) is not one that passed: its row
+shows ⧗ and when it retries (`in 2h`) in amber, the words on hover, and the rail's cell has one dot however many wait. It asks nothing of you (under
+Sleeping in Tasks) and goes on by itself a minute after the limit resets; if ottospace was restarted since, its
+armed routine starts a new run then. Its conversation has Cancel and another account; ■ stops it. Pause holds the retries. The routine's
+next time replaces a run that waits, so there is never more than one. With no reset known (credits used
+up), one run a runner is under Needs you; the other rows still show ⧗. Only for runs in Chat view on this Mac.
+
 **Runs and file.** A click or ↵ on a routine folds its last five runs under it (a chevron beside
 its arm says it has some), newest first: each its state's icon in the tasks' colours, how long ago and its verdict's headline (the runner's
 one line), its state and verdict on hover. A run's click: not done, its conversation; done, its report if it wrote one, else its

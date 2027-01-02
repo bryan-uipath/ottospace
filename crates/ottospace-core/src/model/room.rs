@@ -258,13 +258,13 @@ impl Model {
     }
 
     /// By the agent, not the task's state alone: one put on hold in a turn works on.
-    pub(super) fn agent_works(&self, id: TaskId) -> bool {
+    pub(crate) fn agent_works(&self, id: TaskId) -> bool {
         let Some(task) = self.tasks.get(id) else { return false };
         let transcript = self.chat(&Subject::Task(id)).map(|chat| &chat.transcript);
         let asks = task.asks || transcript.is_some_and(|t| !t.cards.is_empty());
         let turn = transcript.is_some_and(|t| t.turn.is_some());
         let waits = transcript.is_some_and(|t| t.waits_on_commands());
-        !asks && !waits && task.asleep.is_none() && (turn || task.shown() == State::Running)
+        !asks && !waits && task.wakes_at().is_none() && (turn || task.shown() == State::Running)
     }
 
     /// The most that run at once on this Mac now. 0: no limit.

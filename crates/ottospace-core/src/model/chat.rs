@@ -1086,13 +1086,26 @@ impl Model {
     /// "Resume at …" under a turn its account's limit refused (`limit_stopped`): when the refusing
     /// window resets, by the last reading. Not while a resume waits.
     pub fn resume_offered(&self, subject: &Subject) -> Option<u64> {
-        let chat = self.chat(subject).filter(|chat| chat.resume_at.is_none())?;
+        let chat = self.chat(subject).filter(|_| self.resume_time(subject).is_none())?;
         chat.transcript.limit_resets.filter(|_| self.limit_stopped(subject))
     }
 
-    /// The time a resume the user chose sends `continue`, while it still waits.
+    /// The time a resume the user chose, or a routine run's own retry, sends `continue`, while it still waits.
     pub fn resuming(&self, subject: &Subject) -> Option<u64> {
-        self.chat(subject)?.resume_at.filter(|_| self.limit_stopped(subject))
+        self.resume_time(subject).filter(|_| self.limit_stopped(subject))
+    }
+
+    fn resume_time(&self, subject: &Subject) -> Option<u64> {
+        let run = subject.task().and_then(|id| self.tasks.get(id)?.retries());
+        self.chat(subject)?.resume_at.or(run)
+    }
+
+    /// Its agent is sent `continue`: its limit's window has reset.
+    pub(super) fn limit_continue(&mut self, subject: &Subject, now: u64, effects: &mut Vec<Effect>) {
+        let Some(chat) = self.chat_mut(subject) else { return };
+        chat.transcript.send_with(RESUME, Vec::new(), now);
+        effects.push(sent(subject, RESUME.into(), Vec::new()));
+        self.chat_state(subject);
     }
 
     /// When the first resume the user chose is due (`resume_tick`).
@@ -1115,9 +1128,7 @@ impl Model {
             let Some(chat) = self.chat_mut(&subject) else { continue };
             chat.resume_at = None;
             if stopped {
-                chat.transcript.send_with(RESUME, Vec::new(), now);
-                effects.push(sent(&subject, RESUME.into(), Vec::new()));
-                self.chat_state(&subject);
+                self.limit_continue(&subject, now, effects);
             }
         }
     }
@@ -1146,6 +1157,10 @@ impl Model {
         for task in self.tasks.all_mut() {
             let chat = self.chats.iter().find(|chat| chat.subject.task() == Some(task.id));
             task.asleep = chat.and_then(|chat| chat.transcript.sleeps_long());
+            // At work again (its retry, the user's message): its limit is over.
+            if chat.is_some_and(|chat| chat.transcript.turn.is_some()) {
+                task.limited = None;
+            }
         }
     }
 
@@ -2747,6 +2762,9 @@ impl Model {
                 if let Some(chat) = self.chat_mut(&subject).filter(|_| !on || at.is_some()) {
                     chat.resume_at = at;
                 }
+                if !on {
+                    self.limit_held(&subject);
+                }
             }
             Action::TalkWake => {
                 let now = self.now;
@@ -2773,6 +2791,7 @@ impl Model {
                     // Another account now: no resume on this one's reset.
                     chat.resume_at = None;
                 }
+                self.limit_held(&subject);
                 self.ending.push(subject.clone());
                 self.switching.push(subject.clone());
                 effects.push(Effect::StopAgent { task: subject });

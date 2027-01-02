@@ -1375,6 +1375,10 @@ impl Gen<'_> {
                 },
                 ..crate::routines::Verdict::unassessed()
             }),
+            limited: self
+                .rng
+                .one_in(8)
+                .then(|| crate::routines::Limited { again: self.rng.coin().then(|| self.time()) }),
             report: self.rng.one_in(4).then(|| self.rng.pick(&[Report::Html, Report::Markdown])),
             extra: if self.rng.one_in(4) {
                 [("tabs".to_string(), serde_json::json!([1]))].into()
@@ -5401,7 +5405,9 @@ fn selects_tab(action: &Action) -> bool {
 fn check_asleep(m: &Model) -> Result<(), String> {
     for task in m.tasks.all().filter(|t| t.group() == Some(tasks::Group::Sleeping)) {
         let t = m.chat(&Subject::Task(task.id)).map(|chat| &chat.transcript);
-        let rests = t.is_some_and(|t| t.live && !t.busy() && !t.waits_on_subtasks() && t.sleeps_long() == task.asleep);
+        // Or a limited run that retries by itself, its agent here or gone.
+        let rests = task.retries().is_some()
+            || t.is_some_and(|t| t.live && !t.busy() && !t.waits_on_subtasks() && t.sleeps_long() == task.asleep);
         ensure!(rests, "task {} is under Sleeping and does not sleep", task.id);
     }
     Ok(())
@@ -6009,7 +6015,9 @@ fn check_members(m: &Model) -> Result<(), String> {
     // A task shows what its call says; the user's Done, hold or dismissal stays.
     for task in &m.tasks.list {
         let open = task.undone() && task.state != State::Parked && task.snoozed_until().is_none();
-        let said = m.call_state(task).filter(|_| open);
+        // Or that its run goes on by itself, once its usage limit resets.
+        let waits = task.retries().map(|_| State::Running);
+        let said = m.call_state(task).filter(|_| open).or(waits);
         ensure!(task.shown() == said.unwrap_or(task.state), "task {} shows {:?}, not {said:?}", task.id, task.shown());
         // The same said from its members alone.
         let of = |id: TaskId| m.tasks.members.iter().filter(move |t| t.member_of == Some(id) && !t.dismissed);

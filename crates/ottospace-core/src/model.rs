@@ -11837,6 +11837,7 @@ impl Model {
         if tick && origin == Origin::System {
             self.usage_ask(&mut effects);
             self.routine_fires(&mut effects);
+            self.limit_retries(&mut effects);
             self.later_fires(&mut effects);
             self.resume_tick(self.now, &mut effects);
             self.wake_tick(self.now);
@@ -16030,6 +16031,7 @@ impl Model {
     /// Its agent's end asked for, with all that waits to start it.
     pub(crate) fn task_stop(&mut self, id: Subject, effects: &mut Vec<Effect>) {
         self.reply_off(&id);
+        self.limit_held(&id);
         if let Some(task) = id.task() {
             self.move_drop(task);
             self.back_drop(task, effects);
@@ -17376,6 +17378,7 @@ impl Model {
             self.routine_refile(id, &routine);
             return self.talk_to(Subject::Task(id), true, effects);
         }
+        self.limited_replaced(name, effects);
         let id = self.routine_file(&routine, dir, crate::routines::FILED_BY[0]);
         self.talk_to(Subject::Task(id), true, effects);
     }
@@ -17423,7 +17426,11 @@ impl Model {
         if text.is_none() && self.tasks.get(id).is_some_and(|t| t.verdict.is_some()) {
             return;
         }
-        let mut verdict = text.and_then(Verdict::read).unwrap_or_else(Verdict::unassessed);
+        let read = text.and_then(Verdict::read);
+        if read.is_none() && self.limit_stopped(&Subject::Task(id)) {
+            return self.routine_limited(id, effects);
+        }
+        let mut verdict = read.unwrap_or_else(Verdict::unassessed);
         let (level, normal) = (verdict.level, verdict.level == Level::Normal);
         let earlier = self.open_incident(id, &verdict.incident_key);
         self.tasks.set_verdict(id, verdict.clone());
@@ -17445,6 +17452,70 @@ impl Model {
             }
             self.tasks.set_verdict(prev, verdict);
             self.verdict_done(id, effects);
+        }
+    }
+
+    /// Run `id` stopped on its runner's usage limit: it retries once the window resets, asking nothing. The
+    /// reset not known, it needs the user: one such run a runner, the others done (their rows still say it).
+    fn routine_limited(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
+        let run = Subject::Task(id);
+        let resets = self.chat(&run).and_then(|chat| chat.transcript.limit_resets);
+        // A reset already past brought nothing back: no retry on it.
+        let again = resets.map(|at| at.saturating_add(chat::RESUME_MARGIN_MS)).filter(|at| *at > self.now);
+        self.tasks.set_limited(id, Some(crate::routines::Limited { again }));
+        let runner = self.runner_of(&run);
+        let asks = |t: &Task| t.id != id && t.undone() && t.limited.is_some_and(|l| l.again.is_none());
+        let told = self.tasks.list.iter().any(|t| asks(t) && self.runner_of(&Subject::Task(t.id)) == runner);
+        if again.is_none() && told {
+            self.verdict_done(id, effects);
+        }
+    }
+
+    /// The user took over `subject`, a limited run (stopped, cancelled, another account): no retry of its own.
+    fn limit_held(&mut self, subject: &Subject) {
+        if let Some(limited) = subject.task().and_then(|id| self.tasks.get_mut(id)?.limited.as_mut()) {
+            limited.again = None;
+        }
+    }
+
+    /// The routine `name`'s limited run gives way to a new one: never two of them. It is off the
+    /// lists, unless it wrote a report.
+    fn limited_replaced(&mut self, name: &str, effects: &mut Vec<Effect>) {
+        let last = self.routine_last(name).filter(|t| t.limited.is_some() && t.undone()).map(|t| t.id);
+        let Some(id) = last else { return };
+        self.verdict_done(id, effects);
+        if let Some(task) = self.tasks.get_mut(id).filter(|t| t.report.is_none()) {
+            task.dismissed = true;
+        }
+    }
+
+    /// When the first limited run retries: none while routines are paused.
+    fn limit_next(&self) -> Option<u64> {
+        let on = self.routines.on() && !self.routines.paused;
+        self.tasks.list.iter().filter(|_| on).filter_map(Task::retries).min()
+    }
+
+    /// Each limited run whose window has reset goes on: its agent is told to, or, gone since (a
+    /// restart), its armed routine starts a new run. Else it waits for the user.
+    fn limit_retries(&mut self, effects: &mut Vec<Effect>) {
+        let now = self.now;
+        if self.limit_next().is_none_or(|at| at > now) {
+            return;
+        }
+        let due = |t: &&Task| t.retries().is_some_and(|at| at <= now);
+        let runs: Vec<TaskId> = self.tasks.list.iter().filter(due).map(|t| t.id).collect();
+        for id in runs {
+            let run = Subject::Task(id);
+            if self.limit_stopped(&run) {
+                self.limit_continue(&run, now, effects);
+                continue;
+            }
+            self.limit_held(&run);
+            let routine = self.routine_of_run(id).filter(|r| self.routines.armed(r) == crate::routines::Armed::On);
+            let name = routine.map(|r| r.name.clone()).filter(|_| !self.agent_runs(&run));
+            if let Some(name) = name.filter(|name| self.routine_last(name).is_some_and(|last| last.id == id)) {
+                self.routine_fire(&name, effects);
+            }
         }
     }
 
@@ -17631,26 +17702,32 @@ impl Model {
             effects.push(self.save_routines());
         }
         for (name, _, _) in due.into_iter().filter(|(_, _, missed)| !missed) {
-            if self.routine_at_work(&name) {
-                continue;
+            self.routine_fire(&name, effects);
+        }
+    }
+
+    /// The routine `name`'s run filed and started where it is, unless one is at work.
+    fn routine_fire(&mut self, name: &str, effects: &mut Vec<Effect>) {
+        if self.routine_at_work(name) {
+            return;
+        }
+        // A run whose start failed is started again, never filed twice.
+        let Some(routine) = self.routines.listed.iter().find(|r| r.name == name).cloned() else { return };
+        let id = match self.routine_last(name).filter(|task| unstarted(task)).map(|task| task.id) {
+            Some(id) => {
+                self.routine_refile(id, &routine);
+                id
             }
-            // A run whose start failed is started again, never filed twice.
-            let Some(routine) = self.routines.listed.iter().find(|r| r.name == name).cloned() else { continue };
-            let id = match self.routine_last(&name).filter(|task| unstarted(task)).map(|task| task.id) {
-                Some(id) => {
-                    self.routine_refile(id, &routine);
-                    id
-                }
-                None => {
-                    let Some(dir) = self.routines.run_dir(&routine) else { continue };
-                    self.routine_file(&routine, dir, crate::routines::FILED_BY[1])
-                }
-            };
-            let subject = Subject::Task(id);
-            if let Some(start) = self.agent_start(&subject) {
-                let brief = self.tasks.get(id).and_then(|task| task.materials_dir().map(str::to_string));
-                self.launch(subject, start, brief, effects);
+            None => {
+                let Some(dir) = self.routines.run_dir(&routine) else { return };
+                self.limited_replaced(name, effects);
+                self.routine_file(&routine, dir, crate::routines::FILED_BY[1])
             }
+        };
+        let subject = Subject::Task(id);
+        if let Some(start) = self.agent_start(&subject) {
+            let brief = self.tasks.get(id).and_then(|task| task.materials_dir().map(str::to_string));
+            self.launch(subject, start, brief, effects);
         }
     }
 
@@ -17896,7 +17973,8 @@ impl Model {
     pub fn routine_run_of(&self, name: &str) -> Option<crate::routines::Run> {
         let run = |task: &Task| {
             let level = task.verdict.as_ref().map(|verdict| verdict.level);
-            crate::routines::Run { task: task.id, state: task.shown(), level, report: task.report }
+            let (state, limited) = (task.shown(), task.limited);
+            crate::routines::Run { task: task.id, state, level, limited, report: task.report }
         };
         self.routine_last(name).map(run)
     }
@@ -17932,11 +18010,14 @@ impl Model {
 
     /// A left rail cell's needs-you dot: Tasks while a task needs the user, whichever section is
     /// open, or the sidebar collapsed. The drawer's rail dots its tasks the same way. Routines
-    /// while one changed since armed: it fires nothing until the user arms it again.
+    /// while one changed since armed (it fires nothing until the user arms it again), or a usage limit
+    /// holds a run: one dot, however many.
     pub fn section_marked(&self, section: Section) -> bool {
         match section {
             Section::Tasks => self.needs_you() > 0,
-            Section::Routines => self.routines.any_changed(),
+            Section::Routines => {
+                self.routines.any_changed() || self.tasks.list.iter().any(|t| t.limited.is_some() && t.undone())
+            }
             _ => false,
         }
     }
@@ -17971,6 +18052,7 @@ impl Model {
             || self.curtain_ends().is_some_and(|at| at <= now)
             || self.ask_bar_due().is_some_and(|at| at <= now)
             || self.resume_next().is_some_and(|at| at <= now)
+            || self.limit_next().is_some_and(|at| at <= now)
             || self.wake_due().is_some_and(|at| at <= now)
             || self.record_ends().is_some_and(|at| at <= now)
             || self.local_ends().is_some_and(|at| at <= now)
@@ -18033,6 +18115,7 @@ impl Model {
             local,
             page_use,
             self.resume_next(),
+            self.limit_next(),
             self.wake_due(),
             self.call_ends(),
             self.ideas_due(),

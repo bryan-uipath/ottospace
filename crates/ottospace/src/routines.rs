@@ -259,8 +259,17 @@ impl Workspace {
                         when.style().flex_shrink = Some(1_000_000.);
                         when
                     };
+                    // ⧗ and a time: a usage limit holds or ended its last run; the words are on hover.
+                    let held = |text: String| {
+                        let icon = last.map(|run| self.run_icon(run));
+                        div().min_w_0().flex().items_center().gap_1().children(icon).child(when(text, theme::WARNING))
+                    };
                     // Its latest run at work or needing you: its icon (the word on hover), after `state_words`.
                     let meta = match state {
+                        // Its usage limit stopped it: when it retries.
+                        Some(State::Running) if let Some(at) = last.and_then(|run| run.retries()) => {
+                            held(ottospace_core::tasks::back(at, now))
+                        }
                         Some(State::Running | State::NeedsYou) => {
                             div().min_w_0().flex().items_center().children(last.map(|run| self.run_icon(run)))
                         }
@@ -270,6 +279,8 @@ impl Workspace {
                         _ if self.model.routines.missed(routine) => {
                             when(format!("missed · {}", routine.when(now)), theme::WARNING)
                         }
+                        // Refused, and done since: never as if it passed.
+                        _ if last.is_some_and(|run| run.limited.is_some()) => held(routine.when(now)),
                         _ => when(routine.when(now), theme::MUTED),
                     };
                     // Before that icon: `paused`, then `running` (not in review, asleep or put away). In the row
@@ -480,7 +491,8 @@ impl Workspace {
                         .on_mouse_down(gpui::MouseButton::Right, Self::right_click_menu(row_of, cx));
                     let runs = if shown { self.routine_run_rows(&runs, &mut listed, now, cx) } else { Vec::new() };
                     let left = board_said(asked, queued);
-                    (row, tip(routine, left, &self.model.routine_runner(routine), armed, paused, last, &home), runs)
+                    let runner = self.model.routine_runner(routine);
+                    (row, tip(routine, left, &runner, armed, paused, last, &home, now), runs)
                 }
             };
             // No tooltip while its menu is open: it would cover the menu.
@@ -515,9 +527,10 @@ impl Workspace {
                 let icon = self.run_icon(run);
                 let when = run.created.map(|then| ottospace_core::tasks::age(then, now)).unwrap_or_default();
                 // Its state and verdict in words, on hover: the agent's headline as plain text.
-                let tip = run_said(run);
+                let tip = run_said(run, now);
                 // Its verdict's headline beside its age, the run in one line: `1d  CI green, 2 flaky`.
-                let headline = run.verdict.as_ref().map(|v| v.headline.clone()).unwrap_or_default();
+                let headline = run.verdict.as_ref().map(|v| v.headline.clone());
+                let headline = run.limited.map(|limited| limited.said(now)).or(headline).unwrap_or_default();
                 let control = format!("routine-runrow:{id}");
                 // ⋯ on hover (always while sneak labels, or its menu open): Discuss.
                 let row_of = ListRow::RoutineRun(id);
@@ -591,6 +604,9 @@ impl Workspace {
         // Put away (dismissed, snoozed, held): muted, as Tasks shows it, never loud again.
         if run.group().is_none() {
             return crate::home::dot(theme::MUTED).size(px(6.)).into_any_element();
+        }
+        if run.limited.is_some() {
+            return icon("icons/run-limited.svg", theme::WARNING);
         }
         match (run.shown(), run.verdict.as_ref().map(|v| v.level)) {
             (State::Running, _) => {
@@ -862,6 +878,7 @@ fn tip(
     paused: bool,
     last: Option<&ottospace_core::tasks::Task>,
     home: &str,
+    now: u64,
 ) -> String {
     let trigger = match &routine.trigger {
         Trigger::Cron { pattern } => format!("cron {pattern}"),
@@ -881,7 +898,7 @@ fn tip(
     });
     let armed = armed.map(String::from);
     // Its last run's state at work, else its verdict, the agent's words as plain text.
-    let last = last.map(|run| format!("last run: {}", run_said(run)));
+    let last = last.map(|run| format!("last run: {}", run_said(run, now)));
     [left, last, armed, Some(trigger), model, Some(runs.to_string()), Some(mode), Some(short(&routine.file, home))]
         .into_iter()
         .flatten()
@@ -898,7 +915,10 @@ fn board_said(asked: usize, queued: usize) -> Option<String> {
 
 /// A run in words, its hover's: at work or needing you said first, then its verdict, if it has one
 /// (a reply to a run with a verdict runs again, its verdict kept). e.g. `running · critical · CI red`.
-fn run_said(run: &ottospace_core::tasks::Task) -> String {
+fn run_said(run: &ottospace_core::tasks::Task, now: u64) -> String {
+    if let Some(limited) = run.limited {
+        return limited.said(now);
+    }
     let state = match run.shown() {
         State::Running => Some("running"),
         State::NeedsYou if run.verdict.is_none() => Some("needs you"),

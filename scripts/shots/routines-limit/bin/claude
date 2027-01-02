@@ -1,0 +1,4 @@
+#!/bin/sh
+# The agents crate's stand-in; its usage limit resets 2 hours from now.
+sed "s/RESETS/$(($(date +%s) + 7200))/g" "$FAKE_FIXTURES/refused.txt" >"$FAKE_FIXTURES/turn1.jsonl"
+exec "{REPO}/crates/ottospace-agents/tests/fakes/claude" "$@"

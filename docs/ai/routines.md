@@ -212,6 +212,7 @@ Known gaps, none blocking:
 | Higher | A level above the open run's (`Level::rank`: normal, unassessed, critical, immediate) brings it back (`Model::bring_back`): no longer snoozed, dismissed, held or Later; an undo of the user's put-away goes. A dip and back is not higher: the level kept is the highest |
 | Cleared | `normal` on the key: every open run on it done too, but one the user is at work in (its agent runs, or a start or resume is on its way) |
 | Later turns | A turn that wrote no verdict file (a reply to the user) keeps the run's verdict and key; only a run with none yet is `unassessed` |
+| Usage limit | A turn `Structured::limited` refused, no verdict written: `Task::limited`, never `unassessed` nor shown as passed (`Model::routine_limited`). Its reset known, it retries a minute after (`limit_retries`: `continue` to its agent, or a new run of its armed routine if the agent is gone), shown as running under Sleeping. Not known: one open run a runner asks, the others done. The next fire replaces it (`limited_replaced`) |
 
 **Slice 4b-3a: five open runs listed.**
 
