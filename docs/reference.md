@@ -2484,7 +2484,7 @@ shows ⧗ and when it retries (`in 2h`) in amber, the words on hover, and the ra
 Sleeping in Tasks) and goes on by itself a minute after the limit resets; after a restart with no
 agent brought back, its armed routine starts a new run then. Its conversation has Cancel and another account; ■ stops it. Pause holds the retries. The routine's
 next time replaces a run that waits, so there is never more than one. With no reset known (credits used
-up), one run a runner is under Needs you; the other rows still show ⧗, their next time muted. Only for runs in Chat view on this Mac.
+up), one run a runner is under Needs you; the others are put away, their rows still ⧗, `usage limit` under Done. Only for runs in Chat view on this Mac.
 
 **Runs and file.** A click or ↵ on a routine folds its last five runs under it (a chevron beside
 its arm says it has some), newest first: each its state's icon in the tasks' colours, how long ago and its verdict's headline (the runner's

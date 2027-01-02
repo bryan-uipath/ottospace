@@ -1939,6 +1939,8 @@ pub(crate) mod tests {
             // Another runner's limit is its own.
             assert_eq!(states, [State::NeedsYou, State::Done, State::Done, State::NeedsYou]);
             assert_eq!(m.needs_you(), 2);
+            let done = m.tasks.get(ids[1]).expect("its run");
+            assert_eq!(crate::tasks::fact(done, crate::tasks::Group::Done, 60_000).as_deref(), Some("usage limit"));
             for name in ["ci", "ops", "docs", "codex-ci"] {
                 let run = m.routine_run_of(name).expect("its run");
                 assert_eq!((run.level, run.limited), (None, Some(Limited { again: None })), "never as passed");

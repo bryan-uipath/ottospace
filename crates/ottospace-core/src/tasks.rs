@@ -241,6 +241,8 @@ pub fn fact(task: &Task, group: Group, now: u64) -> Option<String> {
         }
         Group::Running => task.started_at,
         Group::Captured | Group::OnHold => task.created,
+        // Refused and put away: it did not finish its work.
+        Group::Done if let Some(limited) = task.limited => return Some(limited.said(now)),
         Group::Done => task.finished_at,
     };
     since.map(|at| age(at, now))
