@@ -1654,6 +1654,19 @@ fn a_terminal_programs_copy_waits_in_its_header_and_only_the_users_click_or_key_
     let lines = |o: &Otto| state(o)["terminals"]["1"]["lines"].clone();
     otto.wait_for("no answer", |o| lines(o).as_array()?.iter().any(|l| l == "read:[]").then_some(()));
     assert_eq!(state(&otto)["state"]["copy_asks"], json!({}));
+    // In a pane too narrow to show Copy, its key copies nothing.
+    otto.user_key("cmd-d");
+    otto.user_key("cmd-d");
+    otto.user_key("cmd-d");
+    let pane = state(&otto)["state"]["focused"].as_u64().unwrap().to_string();
+    otto.call(json!({"cmd": "type", "text": "printf '\\033]52;c;YQpiCg==\\a'\r"}));
+    let asks = |o: &Otto| state(o)["state"]["copy_asks"][&pane].clone();
+    let ask = otto.wait_for("the narrow pane's", |o| Some(asks(o)).filter(Value::is_object));
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    let buttons = otto.drawn()["permission_buttons"].clone();
+    assert!(buttons[format!("copy-always:{pane}.{}", ask["id"])].is_null(), "cut off: {buttons}");
+    otto.user_key("cmd-alt-shift-c");
+    assert!(asks(&otto).is_object());
 }
 
 #[test]
