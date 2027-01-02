@@ -373,6 +373,8 @@ mod tests {
                 if covered {
                     let (word, size, panes) =
                         ("7c1e9d2f4a6b".into(), [1000., 500.], vec![(1, [300., 40., 350., 400.])]);
+                    let facts = crate::bug::RepoFacts { path: "/repo".into(), exists: true, git: true };
+                    m.update(Action::BugRepo { facts: Some(facts) }.sent_by(Origin::System));
                     let (controls, motion) = (vec![], vec![]);
                     m.update(Action::BugStart {
                         word,
