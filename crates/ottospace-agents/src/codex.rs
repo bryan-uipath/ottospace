@@ -1530,7 +1530,7 @@ mod tests {
     #[test]
     fn a_pinned_codex_attaches_a_file() {
         let pinned = |start: &Start, evidence| {
-            let tools = attach::Tools { evidence, queries: false };
+            let tools = attach::Tools { evidence, ..Default::default() };
             Codex::pinned(Path::new(WORK), None, start, Access::Ask, true, tools).unwrap()
         };
         let new = Start::New { id: String::new() };
@@ -1577,7 +1577,7 @@ mod tests {
         let machines = json!({"id": 1, "method": "item/tool/call", "params": {"threadId": UUID, "tool": "machines", "arguments": {}}});
         let out = codex.read(&machines.to_string());
         assert!(out.events.is_empty() && sent(&out.replies[0])["result"]["success"] == false, "{out:?}");
-        let tools = attach::Tools { evidence: false, queries: true };
+        let tools = attach::Tools { queries: true, ..Default::default() };
         let mut codex = Codex::pinned(Path::new(WORK), None, &new, Access::Ask, true, tools).unwrap();
         codex.thread = Some(UUID.into());
         assert_eq!(given(&codex).as_array().map(Vec::len), Some(2));

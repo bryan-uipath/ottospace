@@ -196,10 +196,14 @@ pub fn notes_dir() -> Option<(PathBuf, bool)> {
     Some((std::path::absolute(dir).ok()?, named.is_none()))
 }
 
+/// `todo_note` as the settings have it.
+pub fn todo_pattern() -> Option<String> {
+    live().todo_note.clone().filter(|note| !note.trim().is_empty())
+}
+
 /// The to-do note on `day` (days since 1970), from the notes folder: `todo_note`, else `todo.md`.
 pub fn todo_note(day: i64) -> Result<String, &'static str> {
-    let named = live().todo_note.clone().filter(|note| !note.trim().is_empty());
-    ottospace_core::todo::note_on(named.as_deref().unwrap_or(ottospace_core::todo::DEFAULT), day)
+    ottospace_core::todo::note_on(todo_pattern().as_deref().unwrap_or(ottospace_core::todo::DEFAULT), day)
 }
 
 /// Agents may read the user's to-dos and suggest one (`agents_todos`).
@@ -671,6 +675,11 @@ pub fn save_desktop_grant(app: &str, level: ottospace_core::agent_mode::Level) -
     save_settings(|text| ottospace_core::settings::with_desktop_grant(text, app, level))
 }
 
+/// Sets `max_running_tasks.working` in `settings.json` as the file is now.
+pub fn save_here_limit(most: usize) -> Result<(), String> {
+    save_settings(|text| ottospace_core::settings::with_here_limit(text, most))
+}
+
 /// Adds `repo` to `language_repos` in `settings.json` as the file is now.
 pub fn save_language_repo(repo: &str) -> Result<(), String> {
     save_settings(|text| ottospace_core::settings::with_language_repo(text, repo))
@@ -814,11 +823,17 @@ const LATER_MOST: u64 = 16 * 1024 * 1024;
 /// in an instance without `routines.lock`.
 pub fn save_later_arms(arms: &[ottospace_core::later::Arm]) -> io::Result<()> {
     let Some(home) = get().home.as_ref().filter(|home| routines_locked(home)) else { return Ok(()) };
-    let text = serde_json::to_string_pretty(arms).map_err(io::Error::other)? + "\n";
-    if text.len() as u64 > LATER_MOST {
-        return Err(io::Error::other("too large"));
-    }
-    write_mode(home, "later.json", text.as_bytes(), Some(0o600))
+    let write = || {
+        let text = serde_json::to_string_pretty(arms).map_err(io::Error::other)? + "\n";
+        if text.len() as u64 > LATER_MOST {
+            return Err(io::Error::other("too large"));
+        }
+        write_mode(home, "later.json", text.as_bytes(), Some(0o600))
+    };
+    // Not written (a full disk): none is kept, so what was spent never goes again after a restart.
+    write().inspect_err(|_| {
+        let _ = std::fs::remove_file(home.join("later.json"));
+    })
 }
 
 /// Writes `keys.json`, as `save_task` writes a task. Nothing in a test run that named no folder.

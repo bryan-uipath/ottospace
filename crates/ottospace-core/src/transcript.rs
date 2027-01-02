@@ -580,6 +580,76 @@ pub fn move_text(to: &str, stage: &MoveStage) -> String {
     }
 }
 
+/// How an agent ended, when its program said: `exit 1`, `signal 9`.
+pub fn how(code: Option<i32>, signal: Option<i32>) -> Option<String> {
+    match (code, signal) {
+        (_, Some(signal)) => Some(format!("signal {signal}")),
+        (Some(code), None) => Some(format!("exit {code}")),
+        (None, None) => None,
+    }
+}
+
+/// The fixed words a notice says.
+pub fn notice_text(notice: &Notice) -> String {
+    match notice {
+        Notice::Interrupted => "Stopped. The session goes on.".into(),
+        Notice::Failed { kind } => format!("The agent reported: {kind}. The turn failed."),
+        Notice::Error { kind, retrying: true } => format!("{kind}: trying again."),
+        Notice::Error { kind, .. } => format!("The agent reported: {kind}."),
+        Notice::Compacted => "The context was compacted.".into(),
+        Notice::NoWake { ended: false } => "The agent did not wake at its time. Tell it to go on.".into(),
+        Notice::NoWake { ended: true } => "The agent's wake-up was lost: its process ended.".into(),
+        Notice::Allowed { tool, label, .. } => {
+            format!("You allowed {}.", crate::chat_page::tool_line(tool, label))
+        }
+        Notice::Denied { tool, label, .. } => {
+            format!("You denied {}.", crate::chat_page::tool_line(tool, label))
+        }
+        Notice::Withdrawn { question: true, .. } => "The agent went on without your answer.".into(),
+        Notice::Withdrawn { tool, label, .. } => {
+            format!("Withdrawn: {}. The agent stopped waiting.", crate::chat_page::tool_line(tool, label))
+        }
+        Notice::Declined => "You declined to answer.".into(),
+        Notice::DeniedBy { tool, by } => {
+            let by = match by {
+                By::Settings => " by your settings",
+                By::Mode => " by the permission mode",
+                By::AutoMode => " by auto mode",
+                By::Hook => " by a hook",
+                By::Folder => ": outside the folders it may use",
+                By::Safety => " by a safety check",
+                By::Sandbox => " by the sandbox",
+                By::Nobody => ": nobody could be asked",
+                By::Other => "",
+            };
+            format!("Denied: {tool}{by}.")
+        }
+        Notice::ModelFallback { from: Some(from), to } => format!("The model changed: {from} → {to}."),
+        Notice::ModelFallback { from: None, to } => format!("The model changed to {to}."),
+        Notice::Resumed { here: true, .. } => "Resumed.".into(),
+        Notice::Resumed { here: false, .. } => {
+            "Session resumed. Earlier turns are in its file: Terminal shows them.".into()
+        }
+        Notice::Paused => "Paused.".into(),
+        Notice::Move { to, stage } => move_text(to, stage),
+        Notice::MessageElsewhere => "A message, in the other terminal.".into(),
+        Notice::MessageBefore => "A message. Its words are in the session's file: Terminal shows them.".into(),
+        // Drawn as a row of its own (`uses_row`), never by these words.
+        Notice::AppUsed { what, app, refused: Some(why), .. } => {
+            format!("The task {} {app}: refused. {why}", what.verb())
+        }
+        Notice::AppUsed { what, app, .. } => format!("The task {} {app}.", what.verb()),
+        Notice::Ended { by_user: true, .. } => "Stopped.".into(),
+        Notice::Ended { code, signal, replied, .. } => {
+            let how = how(*code, *signal).map_or(String::new(), |how| format!(" ({how})"));
+            match replied {
+                true => format!("The agent ended{how}."),
+                false => format!("The agent ended before replying{how}. Terminal view may show why."),
+            }
+        }
+    }
+}
+
 /// How a subtask ended (`task_notification`'s `status`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -645,10 +715,12 @@ pub enum Entry {
         images: Vec<Pasted>,
     },
     /// Another session's message by the runner's own tool (`Event::Peer`): never the user's words.
+    /// `ours`: Taloplex's own (`told`), said here alone: a session may go by any name.
     Peer {
         name: Text,
         text: Text,
         msg: Option<String>,
+        ours: bool,
     },
     /// `streaming`: deltas still arrive; the whole block replaces them.
     Assistant {
@@ -749,6 +821,8 @@ pub struct Item {
     pub born: u64,
     /// `Transcript::there` as it was added.
     pub there: Option<u32>,
+    /// A reply that stopped before its whole text came: its end may be half a word.
+    pub part: bool,
     pub entry: Entry,
 }
 
@@ -1308,6 +1382,10 @@ pub enum Work {
 /// The most running shell calls whose lines are kept.
 const MOST_SHELLS: usize = 8;
 
+fn told(words: &str) -> Entry {
+    Entry::Peer { name: Text::new(crate::call::TALOPLEX), text: Text::new(words), msg: None, ours: true }
+}
+
 impl Transcript {
     /// A task not started: its first message as it will be sent (`text`, `images`), then Paused.
     /// `after`: the revision of the one it replaces, so its rows never pass for the old ones.
@@ -1351,7 +1429,7 @@ impl Transcript {
     fn push(&mut self, entry: Entry) {
         self.bytes += entry.bytes();
         let rev = self.stamp();
-        self.items.push_back(Item { id: self.next, rev, born: rev, there: self.there, entry });
+        self.items.push_back(Item { id: self.next, rev, born: rev, there: self.there, part: false, entry });
         self.next += 1;
         self.trim();
     }
@@ -1404,10 +1482,10 @@ impl Transcript {
 
     fn settle(&mut self) {
         let rev = self.revision + 1;
-        if let Some(Item { rev: at, entry: Entry::Assistant { streaming: streaming @ true, .. }, .. }) =
+        if let Some(Item { rev: at, part, entry: Entry::Assistant { streaming: streaming @ true, .. }, .. }) =
             self.items.back_mut()
         {
-            (*streaming, *at, self.revision) = (false, rev, rev);
+            (*streaming, *part, *at, self.revision) = (false, true, rev, rev);
         }
     }
 
@@ -1418,7 +1496,15 @@ impl Transcript {
 
     /// The same, with the images pasted for it: drawn under its words.
     pub fn send_with(&mut self, text: &str, images: Vec<Pasted>, at: u64) {
-        let entry = Entry::User { text: Text::new(text), images };
+        self.sends(Entry::User { text: Text::new(text), images }, at);
+    }
+
+    /// Taloplex's own words to its agent, no one's message (`call::told`): a turn as any.
+    pub(crate) fn send_told(&mut self, words: &str, at: u64) {
+        self.sends(told(words), at);
+    }
+
+    fn sends(&mut self, entry: Entry, at: u64) {
         if self.turn.is_some() {
             // Into the running turn: its reply streams on (`Hel`, the message, `Hello` is one) and its call stays.
             self.aside(entry);
@@ -1723,8 +1809,18 @@ impl Transcript {
     }
 
     /// A session's file followed for a code city, read-only (`Model::follows`).
-    pub(crate) fn followed() -> Self {
-        Transcript { watched: true, ..Transcript::default() }
+    pub(crate) fn followed(n: u64) -> Self {
+        Transcript { watched: true, ..Transcript::numbered(n) }
+    }
+
+    /// One with nothing in it, its revisions after this one's.
+    pub(crate) fn anew(&self) -> Self {
+        Transcript { revision: self.revision, ..Transcript::default() }
+    }
+
+    /// The `n`th made: its revisions are no other's, so an entry's `born` and `rev` name it among all there ever were.
+    pub(crate) fn numbered(n: u64) -> Self {
+        Transcript { revision: n << 32, ..Transcript::default() }
     }
 
     /// A followed session at work or not (`Found::works`): its turn runs while it does, as a
@@ -2159,7 +2255,7 @@ impl Transcript {
                 first.map(|n| self.wakes.remove(n));
             }
             // It may come mid-reply: the turn goes on.
-            Event::Peer { name, text, msg } => self.aside(Entry::Peer { name, text, msg }),
+            Event::Peer { name, text, msg } => self.aside(Entry::Peer { name, text, msg, ours: false }),
             Event::Note { text } => self.aside(Entry::Note { note: NoteKind::Notification, text }),
             Event::DeniedBy { tool, by } => self.aside(Entry::Notice(Notice::DeniedBy { tool, by })),
             Event::ModelFallback { from, to } => {
@@ -2228,9 +2324,9 @@ impl Transcript {
             Event::Error { kind, retrying } => {
                 if !retrying {
                     self.activity.failed(&kind);
-                    // Nothing more comes for the reply: whole as it stands (a held table row shows).
-                    self.settle();
                 }
+                // Nothing more comes for the reply: whole as it stands (a held table row shows). Tried again, it is another.
+                self.settle();
                 self.push(Entry::Notice(Notice::Error { kind, retrying }))
             }
             Event::Exited { code, signal, details } => {
@@ -2279,8 +2375,7 @@ impl Transcript {
             }
             // Only a watched transcript is rebuilt; a live one is the stream's.
             Event::WatchFromStart if !self.live => {
-                let (watched, past, revision) = (!self.past, self.past, self.revision);
-                *self = Transcript { watched, past, revision, ..Transcript::default() }
+                *self = Transcript { watched: !self.past, past: self.past, ..self.anew() }
             }
             Event::WatchFromStart => {}
             // Its history played nothing: glances and holds start from here.
@@ -2305,6 +2400,12 @@ impl Transcript {
             }
             Event::UserText { text, images } => {
                 self.message_there(at);
+                // A round's (`call::told`): as it was drawn when sent.
+                let text = match crate::call::heard(text.text()) {
+                    Some(("", words)) => return self.push(told(words)),
+                    Some((message, _)) => Text::new(message),
+                    None => text,
+                };
                 // A comment's notes went to the agent after the words: never shown as the user's. An
                 // agent's message has none: a heading in it is its own words.
                 let whole = crate::drafts::from_agent(text.text());
@@ -2565,7 +2666,7 @@ mod tests {
         };
         of.chars()
             .enumerate()
-            .map(|(n, c)| Item { id: n as u64, rev: 0, born: 0, there: None, entry: entry((n, c)) })
+            .map(|(n, c)| Item { id: n as u64, rev: 0, born: 0, there: None, part: false, entry: entry((n, c)) })
             .collect()
     }
 
@@ -2605,7 +2706,7 @@ mod tests {
         let items: Vec<Item> = entries
             .into_iter()
             .enumerate()
-            .map(|(n, entry)| Item { id: n as u64, rev: 0, born: 0, there: None, entry })
+            .map(|(n, entry)| Item { id: n as u64, rev: 0, born: 0, there: None, part: false, entry })
             .collect();
         let runs = uses(&items.iter().collect::<Vec<_>>());
         let drawn: Vec<_> = runs

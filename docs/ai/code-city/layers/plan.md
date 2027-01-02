@@ -1,6 +1,6 @@
 # Code city layers from `config.ts`
 
-2026-12-30. `pins` is built (slice 1); the rest is proposed. [Mockup](mockup.html), [the three examples](examples.ts).
+2026-12-30. `pins`, `heat`, `actions` and `forRepo` are built (slices 1 to 3, and 4's first half); the rest is proposed. [Mockup](mockup.html), [the three examples](examples.ts).
 
 Bryan: "it'd be useful for there to be a contribution model for the code city to add layers … ideally, these wouldn't need to be baked in,
 but could be contributed via config.ts (which could later evolve into a more robust extension model)".
@@ -18,7 +18,7 @@ cityLayer(title: string, how: (                        // exactly one of the thr
   | { heat: (repo: Repo) => Promise<Heat[]> }
   | { road: (repo: Repo) => Promise<Spot[]> }          // in order
 ) & {
-  actions?: Record<string, (repo: Repo) => unknown>;   // buttons of its own, by title: 4 at most
+  actions?: Record<string, (repo: Repo) => unknown>;   // buttons of its own, by title: 2 at most
 });
 
 type Spot = {
@@ -32,7 +32,7 @@ type Pin = Spot & {
   value?: number;          // the larger, the bigger its dot, and named first
   url?: string;            // https alone: a click opens it, not the file
 };
-type Heat = Spot & { value: number };    // 0 or more; of one path: added up
+type Heat = Omit<Spot, "hover"> & { value: number };    // 0 or more; of one path: added up; its title is what the hover says
 ```
 
 - **A `pin`, not `beam` or `dot`**: the city picks by the room there is, a dot for each and a name on a beam for the largest, as for a diff. A
@@ -82,10 +82,10 @@ All can be written with these alone. [examples.ts](examples.ts) ran in the bundl
 ## Its line in the city
 
 Short at rest: a name and a count, `Sentry 8`. Its hover says the rest: "8 pins · 2 not in this city · read at 10:42". Pointed at, its buttons
-show: its own `actions`, two at most then ⋯ (as a sidebar row's), then Refresh and ×, which are Taloplex's and on every layer. A failed read turns the count to
+show: its own `actions`, two at most, then Refresh and ×, which are Taloplex's and on every layer. A failed read turns the count to
 `failed`, why on hover.
 
-An action runs as a command does (your press alone, 60 s, the same calls), then its layer is read again. So Trace's Choose trace… is on its own line, not in the
+An action runs as a command does (your press alone, 60 s, the same calls but `open.file`), then its layer is read again in the same run. So Trace's Choose trace… is on its own line, not in the
 palette. A client is refused it, as it is a pick.
 
 ## A project's own layers
@@ -96,13 +96,28 @@ A repository may have `.ottospace/config.ts`, beside its `.ottospace/routines` a
 layers are in the menu of that repository's cities alone, under the repository's name. So no `PROJECTS` table: a team's Sentry layer is
 committed with its code. Taloplex's own could be heat by `scripts/e2e-for.areas`, or a pin at each test that failed on main.
 
-- **Trust is the hard part**: the file runs as you, and a clone or a pull may have brought it. Each repository's is off until you turn it on, by its
-  SHA-256, as yours is. Changed since, by a pull too, it is let go and asks again, with a diff as a routine has. **Never reload on save**: a pull would run
-  someone else's code.
+- **It runs in a box** ([permissions.md](../../permissions.md)): with no yes it reads its own repository and draws from that. What is beyond, as Sentry, is asked line by line and
+  kept as the file changes (Bryan, 2027-01-01); a new line asks.
 - What runs is the file of the repository's own folder, for its worktrees too: an agent's edit in a worktree runs nothing.
 - Its `store` is its own. A title of yours or of Taloplex's is not replaced: each is listed under where it comes from.
 - `cityLayer` alone at first; `command` and `section` there are refused, with why, until wanted.
 - The kinds stay the same closed set: a project gives data, not drawing code. A look they cannot give is a new kind, for all.
+
+### A part of your own file for one repository
+
+Bryan, 2027-01-01: "i guess we could have a section in our config that is scoped to a particular project". The repository's own file is what its team shares; this is what is yours alone, e.g. for
+one you are working on, and it is not committed there.
+
+```ts
+forRepo("~/code/web", () => {
+  cityLayer("Slow tests", { pins: async ({ folder }) => { /* any command: it is your file */ } });
+});
+```
+
+- What it registers is there in that repository and its worktrees alone: a layer is in the menu of its cities, and of no other's.
+- By the repository's folder on this Mac, not its name, which two can share. A layer for one that is not listed in Repos is in no menu; `config check` names the folder each is for.
+- `cityLayer` alone at first. A command or a section in it, later, would show only while that repository's workspace is in front.
+- It needs no box and no new yes: it is your `config.ts`, so it comes before the repository's own file.
 
 ## Drawing and speed
 
@@ -112,6 +127,7 @@ committed with its code. Taloplex's own could be heat by `scripts/e2e-for.areas`
 | `road` | the arcs' `bow`, `beam` and `arrows` (`city/arcs.rs`) in a loop of its own, roof to roof, and the tour's number. It grows once on `motion::Clock`; at once under Reduce Motion |
 | `heat` | the buildings' own colours, where Hot spots puts its two (`Atlas::highlight`), but for files with no commits too. A new ramp, the one `meta-ui.md` has to do: slate, violet, coral, by the square root of the share of the hottest; all slate if that is 0 |
 
+- Over a checkout's change, the files it leaves alone are solid and undimmed under heat: glass, as they are else, would hide it. The changed ones keep their light.
 - Heat covers the ground of that checkout's city alone, and is not saved: `city_layer` stays, for the other cities and once heat is off. Picking another ground there
   turns the heat off.
 - Layers on together place their names in one pass (`city_labels`), a road's stops first, so none covers another. The mockup does not.
@@ -138,7 +154,7 @@ Each works alone.
    makers, one e2e test with a made-up layer: off at first, picked, drawn, a miss counted, a failure keeps the marks, a client refused. Sentry in the docs.
 2. **`heat`**: a ground, so it takes Hot spots' place. → the bench's heat run. Trace in the docs.
 3. **`actions`**, with Trace's Choose trace….
-4. **A repository's `.ottospace/config.ts`**, as above: the turning on, the diff, the menu's heading.
+4. **`forRepo`** in your own `config.ts`, as above (built); then **a repository's `.ottospace/config.ts`**, as above: the box, and the menu's heading.
 5. **`road`, `review.tour`**, read again as the tour changes, and Tour in `config.builtins.ts`. → `scripts/shot` beside `review-tour-city`.
 6. **Streets**, later: the road along the ground, in the GPU picture so that buildings hide it, its route round nested folders. The data stays the same.
 
@@ -149,5 +165,4 @@ Each works alone.
 3. A line in the city, shorter than the first mockup's, and worth its place by what it lets you do.
 4. The Tour follows its tour by itself, and so will others.
 
-Open: Tour ships and Sentry and Trace are examples in the docs (recommended); `actions` as above; a project's file never
-reloaded on save.
+Open: Tour ships and Sentry and Trace are examples in the docs (recommended); `actions` as above.

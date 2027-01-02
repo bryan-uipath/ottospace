@@ -319,6 +319,8 @@ impl Workspace {
             "read": self.model.rail_done(),
             "uncommitted": self.model.city_change(At::Rail).map(|change| change.local_files().len()),
             "commits": self.model.rail_commits().len(),
+            "history": self.model.rail_history_listed().then(|| self.model.rail_stands()).flatten(),
+            "past": self.model.rail_past().is_some(),
             "commit": self.model.rail_commit().map(|commit| &commit.subject),
             "commit_prs": self.model.rail_commit_lines().iter().filter_map(|line| match line {
                 CommitLine::Pr { number, commits, shut, .. } => {
@@ -471,21 +473,30 @@ impl Workspace {
         // Opened by the checkout's name, the others are in the files' place.
         let places = self.rail_places_view(theme::RAISED, cx);
         let links = if places.is_none() { self.rail_links_view(cx) } else { None };
-        let counts = (places.is_none() && links.is_none()).then(|| self.rail_counts(dir, &files, cx));
+        let own = places.is_none() && links.is_none();
+        // With no change to read, the branch's history.
+        let listed = own && self.model.rail_history_listed();
+        let stands = listed.then(|| self.rail_stands_view()).flatten();
+        let past = own.then(|| self.rail_past_view(cx)).flatten();
+        let counts = (own && !listed && past.is_none()).then(|| self.rail_counts(dir, &files, cx));
         let progress = counts.is_some().then(|| self.rail_progress(cx)).flatten();
         // Its branch's here: none of a machine's.
         let strip = (counts.is_some() && self.model.code_away().is_none())
             .then(|| self.stack_strip(dir, At::Rail, cx))
             .flatten();
-        let list = places.or(links).unwrap_or_else(|| self.rail_files(dir, files.clone(), lines, moves, cx));
+        let history = listed.then(|| self.rail_history_view(cx));
+        let list =
+            places.or(links).or(history).unwrap_or_else(|| self.rail_files(dir, files.clone(), lines, moves, cx));
         let list = div().flex_1().min_h_0().child(list);
-        let commits = counts.is_some().then(|| self.rail_commits_view(cx)).flatten();
+        let commits = (own && !listed).then(|| self.rail_commits_view(cx)).flatten();
         // The map's room stays open: a live layer shows through it.
         let below = div().flex_1().min_h_0().flex().flex_col().bg(rgb(theme::RAISED));
         let below = below
             .children(self.rail_function_view(cx))
             .child(self.rail_head(dir, page, cx))
             .children(strip)
+            .children(stands)
+            .children(past)
             .children(counts)
             .children(progress)
             .child(list)
@@ -540,7 +551,7 @@ impl Workspace {
             .child(div().flex_1().min_w_0().flex().items_center().gap_1().child(name).children(last).children(keep))
             .children(city)
             // No files there while the others are listed.
-            .children((!open).then(|| dialog::segments(shapes, false)))
+            .children((!open && !self.model.rail_history_listed()).then(|| dialog::segments(shapes, false)))
     }
 
     fn rail_counts(&self, dir: &str, files: &[File], cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -702,6 +713,11 @@ impl Workspace {
         div().size_full().flex().flex_col().child(list).into_any_element()
     }
 
+    /// What is read there has boxes: not the history, which is not reviewed.
+    fn rail_ticks(&self) -> bool {
+        self.model.rail_past().is_none()
+    }
+
     /// The pull request's title: a click opens its description.
     fn rail_brief_row(&self, at: usize, done: bool, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let tick = crate::review_pane::done_box(("side-rail-done", at), done)
@@ -716,12 +732,15 @@ impl Workspace {
             .hover(|s| s.bg(rgb(theme::BORDER)))
             .child(self.rail_mark(format!("file-{at}")))
             .child(cut_text(self.rail_brief_title()).flex_1().when(done, |d| d.opacity(0.55)))
-            .child(tick)
+            .children(self.rail_ticks().then_some(tick))
             .on_click(cx.listener(|this, _, window, cx| this.rail_brief(window, cx)))
     }
 
-    /// `#684 store: next is pub`.
+    /// `#684 store: next is pub`; a commit of the history's own.
     fn rail_brief_title(&self) -> String {
+        if let Some(commit) = self.model.rail_past() {
+            return commit.told().title.to_string();
+        }
         let pr = self.model.empty_folder(At::Rail).and_then(|root| self.model.shown_pr(root));
         pr.map_or_else(|| ottospace_core::review::BRIEF_NAME.into(), |pr| pr.card().title)
     }
@@ -743,7 +762,7 @@ impl Workspace {
                 (files.get(*at).map(|file| file.path.clone()).unwrap_or_default(), *depth, *done, *local)
             }
         };
-        let folder = matches!(line, Line::Folder { .. });
+        let (folder, ticks) = (matches!(line, Line::Folder { .. }), self.rail_ticks());
         let tick = {
             let path = path.clone();
             crate::review_pane::done_box(("side-rail-done", at), done)
@@ -769,9 +788,12 @@ impl Workspace {
                     .text_color(rgb(theme::MUTED))
                     .child(ui::fold_mark(!shut).text_color(rgb(theme::MUTED)))
                     .child(cut_text(name.clone()).flex_1());
-                row.child(says).children(shut.then(|| counts(*added, *removed))).child(tick).on_click(cx.listener(
-                    move |this, _, window, cx| this.rail_step(Step::Folder { path: path.clone(), local }, window, cx),
-                ))
+                row.child(says)
+                    .children(shut.then(|| counts(*added, *removed)))
+                    .children(ticks.then_some(tick))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.rail_step(Step::Folder { path: path.clone(), local }, window, cx)
+                    }))
             }
             Line::File { at, dir: said, .. } => {
                 let area = if local { Area::Uncommitted } else { Area::Branch };
@@ -789,7 +811,7 @@ impl Workspace {
                 row.child(says)
                     .children(file.binary.then(|| count("binary".into(), theme::MUTED)))
                     .child(counts(file.added, file.removed))
-                    .child(tick)
+                    .children(ticks.then_some(tick))
                     .on_hover(cx.listener({
                         let path = path.clone();
                         move |this, over: &bool, _, _| {
@@ -816,7 +838,11 @@ impl Workspace {
             if self.model.rail_page() == Some(Page::City) {
                 return pane.into_any_element();
             }
-            let says = if files.is_empty() { "Nothing to read here yet" } else { "Choose a file to read its change" };
+            let says = match files.is_empty() {
+                _ if self.model.rail_history_listed() => "Choose a commit to read what it changed",
+                true => "Nothing to read here yet",
+                false => "Choose a file to read its change",
+            };
             return pane.child(said(None, says)).into_any_element();
         };
         let (path, view) = (path.to_string(), view.clone());
@@ -846,7 +872,7 @@ impl Workspace {
             .child(self.rail_mark("diff-done".into()))
             .on_click(cx.listener(move |this, _, window, cx| this.rail_step(Step::DoneShown, window, cx)));
         let seen = self.model.rail_seen_changes();
-        let marks = if seen.is_empty() { None } else { self.change_marks(RAIL, &seen, cx) };
+        let marks = if seen.is_empty() || !self.rail_ticks() { None } else { self.change_marks(RAIL, &seen, cx) };
         let marks = marks.map(|marks| marks.text_xs());
         // Clear of the rail, out over it.
         let over = self.model.side_rail().is_some_and(|rail| !rail.pinned);
@@ -863,7 +889,7 @@ impl Workspace {
             .children(self.model.rail_commit().map(|commit| count(commit.id[..7].to_string(), theme::MUTED)))
             .children(lines)
             .children(marks)
-            .child(tick);
+            .children(self.rail_ticks().then_some(tick));
         // Its rows, threads' buttons and foot too; the file before's the same, so nothing shifts.
         let inset =
             |body: gpui::Div| body.when(over, |body| if side == Side::Left { body.ml(clear) } else { body.mr(clear) });

@@ -1,0 +1,27 @@
+#!/bin/sh
+# Made up, as the e2e test's: `state`, `checks` and `main` beside it say the rest.
+[ "$1" = auth ] && exit 0
+cd "$(dirname "$0")" || exit 1
+ask=$(cat)
+done='{"data":{"ok":{}}}'
+case "$ask" in
+*markPull*) touch ready; echo "$done"; exit ;;
+*convertPull*) rm -f ready; echo "$done"; exit ;;
+*addLabels*) touch labelled; echo "$done"; exit ;;
+*removeLabels*) rm -f labelled; echo "$done"; exit ;;
+*viewerDidAuthor*) ;;
+*) echo "$done"; exit ;;
+esac
+[ -f ready ] && draft=false || draft=true
+[ -f labelled ] && labels='{"id":"L"}' || labels=''
+state=$(cat state 2>/dev/null || echo OPEN)
+checks=$(cat checks 2>/dev/null || echo SUCCESS)
+main=$(cat main 2>/dev/null || echo SUCCESS)
+head=$(git -C repos/app rev-parse HEAD)
+cat <<END
+{"data":{"repository":{"label":{"id":"L"},"defaultBranchRef":{"name":"main"},"pullRequest":{"id":"P","state":"$state","isDraft":$draft,"headRefOid":"$head",
+"mergeable":"MERGEABLE","viewerDidAuthor":true,"baseRefName":"main","labels":{"nodes":[$labels]},
+"baseRef":{"target":{"statusCheckRollup":{"state":"$main"}}},
+"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"$checks","contexts":{"nodes":[
+{"name":"the_menu_opens","status":"COMPLETED","conclusion":"$checks"}]}}}}]}}}}}
+END

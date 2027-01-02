@@ -7,6 +7,9 @@ use serde::Serialize;
 use super::own_layers::{self, OwnLayer, Pin};
 use super::own_sections::{self, OwnSection, Row};
 use super::own_status::{self, Allowed, Item, OwnStatus};
+use super::own_tags::{self, OwnTags, Tag};
+use super::tag_context::Context;
+use super::what_runs::{Last, Placed, What};
 use super::{Action, Confirm, Effect, Model, Origin};
 use crate::PaneId;
 use crate::applets::{Call, Refused, stored};
@@ -39,7 +42,12 @@ pub struct Registered {
     #[serde(default)]
     pub statuses: Vec<OwnStatus>,
     #[serde(default)]
+    pub tags: Vec<OwnTags>,
+    #[serde(default)]
     pub layers: Vec<OwnLayer>,
+    /// Where each is registered.
+    #[serde(default)]
+    pub lines: Vec<Placed>,
 }
 
 #[cfg(test)]
@@ -82,17 +90,40 @@ pub enum Step {
     /// A section is due (`Model::own_due`): its rows are read.
     SectionRead,
     /// What the read `ask` said, `now` (ms).
-    SectionRows { ask: u64, now: u64, said: Result<Vec<Row>, String> },
+    /// `named`: it asked for the `#` names (`Ask::Projects`).
+    SectionRows { ask: u64, now: u64, named: bool, said: Result<Vec<Row>, String> },
     /// The status item `id` is due (`Model::item_next`): it is read.
     ItemRead { id: String },
     /// What that read said, `now` (ms).
     ItemSaid { now: u64, said: Result<Option<Item>, String> },
-    /// The user clicked the item `id`: what it opens, on `axis`; for one that waits, the question.
+    /// What the live item `id` of the text of `hash` said, `now` (ms).
+    ItemLive { hash: Option<String>, id: String, now: u64, said: Result<Option<Item>, String> },
+    /// It froze too often: it is not called any more.
+    ItemOff { hash: Option<String>, id: String },
+    /// The user clicked the item `id`: what it opens, on `axis`; for one that waits, the question; one that is off is called again.
     ItemClick { id: String, axis: Axis },
+    /// The user's click, or ↵, on the open section's row `key`: its file, folder or page, as Projects opens one, or what it
+    /// runs (`Effect::ConfigTsPress`), its box ticked at once. Its path is theirs: no
+    /// client opens it to read the path from the state.
+    RowOpen { key: String, axis: Axis },
+    /// What a press ran (`Effect::ConfigTsPress`) ended.
+    Pressed { said: Result<(), String> },
+    /// A run of one ended, whatever came of it.
+    Ended { what: What, last: Last },
+    /// What the lists of tags of the text of `hash` last gave, by title, as Taloplex starts.
+    TagsKept { hash: String, lists: Vec<own_tags::Kept> },
+    /// The list of tags `title` is due (`Model::tags_next`): it is read.
+    TagsRead { title: String },
+    /// What that read said, `now` (ms).
+    TagsSaid { now: u64, said: Result<Vec<Tag>, String> },
+    /// What the contexts asked as the start `ask` waits said, one a tag (`Effect::ConfigTsContext`).
+    ContextSaid { ask: u64, said: Result<Vec<Context>, String> },
     /// The user turns the layer `layer` of `config.ts` on or off in the city of the checkout at `folder`.
     Layer { folder: String, layer: u16 },
     /// The user has it read again.
     LayerRefresh { folder: String, layer: u16 },
+    /// The user presses its button `action` (its place), then it is read again.
+    LayerAct { folder: String, layer: u16, action: u8 },
     /// What the read `ask` of a layer said, `now` (ms).
     LayerPins { ask: u64, now: u64, said: Result<Vec<Pin>, String> },
     /// The user's click on the pin at `pin` of the read `read`: its page (`browser`: there), else its file, in
@@ -112,11 +143,45 @@ pub enum Ask {
     Runners,
     /// The skills they can load (`skills::Listed`).
     Skills,
+    /// The `#` names and their open tasks (`projects::Listed`).
+    Projects,
+    /// A setting, by its name in `settings.json`.
+    Setting(Setting),
     /// The workspace it was run in: its repository's name and its folder.
     Workspace,
+    /// The tasks, as they are now (`Model::remote_tasks`).
+    Tasks,
+    /// The listed repositories and their worktrees, the agents at work, the questions that wait (`Model::own_list`).
+    Repos,
+    Agents,
+    Cards,
+    /// This Mac and the workers, each listed repository's pull requests (`Model::own_list`).
+    Machines,
+    Prs,
+    /// A task's conversation (`Model::own_conversation`).
+    Conversation(crate::tasks::TaskId),
+    /// The routines: what their files say, which the shell reads as it is asked.
+    Routines(Vec<crate::routines::Routine>),
     /// A file in the viewer.
     Open(String),
+    /// A file's text, where it still is `was` (none: no file): `file` is in the folder `within`.
+    Write {
+        file: String,
+        within: String,
+        text: String,
+        was: Option<String>,
+    },
 }
+
+/// The settings a file may read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Setting {
+    NotesDir,
+    TodoNote,
+}
+
+/// The longest text `files.write` takes.
+const MAX_WRITTEN: usize = 1 << 20;
 
 /// A line of its pipe.
 pub fn ask(line: &str) -> Result<Ask, Refused> {
@@ -125,10 +190,40 @@ pub fn ask(line: &str) -> Result<Ask, Refused> {
         Some("windows") => Ok(Ask::Windows),
         Some("runners") => Ok(Ask::Runners),
         Some("skills") => Ok(Ask::Skills),
+        Some("projects") => Ok(Ask::Projects),
+        Some("setting") => match line["key"].as_str() {
+            Some("notes_dir") => Ok(Ask::Setting(Setting::NotesDir)),
+            Some("todo_note") => Ok(Ask::Setting(Setting::TodoNote)),
+            _ => Err(Refused::BadInput),
+        },
         Some("workspace") => Ok(Ask::Workspace),
+        Some("tasks") => Ok(Ask::Tasks),
+        Some("repos") => Ok(Ask::Repos),
+        Some("agents") => Ok(Ask::Agents),
+        Some("cards") => Ok(Ask::Cards),
+        Some("machines") => Ok(Ask::Machines),
+        Some("routines") => Ok(Ask::Routines(Vec::new())),
+        Some("prs") => Ok(Ask::Prs),
+        Some("conversation") => {
+            let id = line["id"].as_u64().and_then(|id| id.try_into().ok());
+            id.map(Ask::Conversation).ok_or(Refused::BadInput)
+        }
         Some("open") => {
             let path = line["path"].as_str().filter(|path| crate::viewer::sound(path));
             path.map(|path| Ask::Open(path.into())).ok_or(Refused::BadInput)
+        }
+        Some("write") => {
+            let path = |key: &str| line[key].as_str().filter(|path| crate::viewer::sound(path)).map(String::from);
+            let was = match &line["was"] {
+                serde_json::Value::Null => None,
+                was => Some(was.as_str().ok_or(Refused::BadInput)?.to_string()),
+            };
+            let text = line["text"].as_str().ok_or(Refused::BadInput)?.to_string();
+            if text.len() > MAX_WRITTEN {
+                return Err(Refused::TooBig);
+            }
+            let (file, within) = path("path").zip(path("in")).ok_or(Refused::BadInput)?;
+            Ok(Ask::Write { file, within, text, was })
         }
         _ => stored(&line).map(Ask::Store),
     }
@@ -161,7 +256,7 @@ pub(crate) struct ConfigTs {
     told: bool,
     /// They chose reload on save.
     pub(super) reloads: bool,
-    /// The status items they let run by themselves.
+    /// The status items and lists of tags they let run by themselves.
     pub(crate) items: Allowed,
     /// The text saved since that was given to run: once.
     tried: Option<String>,
@@ -181,12 +276,15 @@ pub(super) struct Before {
 impl Model {
     pub(super) fn config_ts_refusal(step: &Step, origin: Origin) -> Option<&'static str> {
         match step {
-            Step::Layer { .. } | Step::LayerRefresh { .. } | Step::PinOpen { .. } => {
+            Step::Layer { .. } | Step::LayerRefresh { .. } | Step::LayerAct { .. } | Step::PinOpen { .. } => {
                 (origin != Origin::User).then_some(crate::city_layers::USERS_ALONE)
             }
-            Step::Toggle | Step::ThisVersion | Step::Undo | Step::Key { .. } | Step::ItemClick { .. } => {
-                (origin != Origin::User).then_some(USERS_ALONE)
-            }
+            Step::Toggle
+            | Step::ThisVersion
+            | Step::Undo
+            | Step::Key { .. }
+            | Step::ItemClick { .. }
+            | Step::RowOpen { .. } => (origin != Origin::User).then_some(USERS_ALONE),
             Step::Read { .. }
             | Step::Ran { .. }
             | Step::Tried { .. }
@@ -194,8 +292,16 @@ impl Model {
             | Step::Called { .. }
             | Step::SectionRead
             | Step::SectionRows { .. }
+            | Step::Pressed { .. }
             | Step::ItemRead { .. }
             | Step::ItemSaid { .. }
+            | Step::ItemLive { .. }
+            | Step::ItemOff { .. }
+            | Step::Ended { .. }
+            | Step::TagsKept { .. }
+            | Step::TagsRead { .. }
+            | Step::TagsSaid { .. }
+            | Step::ContextSaid { .. }
             | Step::LayerPins { .. }
             | Step::Open { .. } => (origin != Origin::System).then_some(SHELLS_ALONE),
         }
@@ -226,12 +332,18 @@ impl Model {
             1 => "; 1 status bar item waits for your click there".into(),
             n => format!("; {n} status bar items wait for your click there"),
         };
-        let text = format!("config.ts reloaded: {}{waits}", changes(&before.registered, self.config_ts_registered()?));
+        // They have no place to click: said first, as a card cuts its end.
+        let tags = match self.tag_lists_waiting() {
+            0 => "",
+            _ => "turn it off and on for its new tags; ",
+        };
+        let text =
+            format!("config.ts reloaded: {tags}{}{waits}", changes(&before.registered, self.config_ts_registered()?));
         Some((Notice { kind: Kind::ConfigTsReloaded, text }, self.config_ts.reloaded))
     }
 
     /// What it registered; none unless it is on.
-    fn config_ts_registered(&self) -> Option<&Registered> {
+    pub(super) fn config_ts_registered(&self) -> Option<&Registered> {
         match &self.config_ts.ran {
             Some(Ok(all)) if self.config_ts_status() == Status::On => Some(all),
             _ => None,
@@ -256,6 +368,13 @@ impl Model {
         self.config_ts_registered().map_or(&[], |all| &all.statuses)
     }
 
+    pub(super) fn config_ts_tags(&self) -> &[OwnTags] {
+        if self.config_ts_pending() {
+            return &self.config_ts.ran_before.tags;
+        }
+        self.config_ts_registered().map_or(&[], |all| &all.tags)
+    }
+
     pub(super) fn config_ts_layers(&self) -> &[OwnLayer] {
         if self.config_ts_pending() {
             return &self.config_ts.ran_before.layers;
@@ -266,6 +385,12 @@ impl Model {
     pub(super) fn config_ts_layers_built_in(&self) -> &[OwnLayer] {
         let on = self.features.on(crate::features::Feature::ConfigTs);
         if on { &self.config_ts_built_in.layers } else { &[] }
+    }
+
+    /// Ours run with no yes, so a live one alone: it can run no program.
+    pub(super) fn config_ts_statuses_built_in(&self) -> &[OwnStatus] {
+        let on = self.features.on(crate::features::Feature::ConfigTs);
+        if on { &self.config_ts_built_in.statuses } else { &[] }
     }
 
     /// A text is on that has not said yet what it registers.
@@ -303,6 +428,8 @@ impl Model {
         self.config_ts_stepped(step, effects);
         self.own_settle();
         self.items_settle();
+        self.tags_settle();
+        self.what_settle();
         self.own_layers_settle(effects);
     }
 
@@ -416,16 +543,31 @@ impl Model {
                     effects.push(Effect::ConfigTsUndo);
                 }
             }
-            // Ours have no status item yet.
-            Step::BuiltIn { said: Ok(Registered { commands, sections, layers, .. }) } => {
+            // Ours have no tags yet.
+            Step::BuiltIn { said: Ok(Registered { commands, sections, mut statuses, layers, lines, .. }) } => {
+                statuses.retain(|own| own.live);
+                statuses.truncate(own_status::PLACES - own_status::MOST);
+                let statuses = own_status::registered(statuses);
                 let (sections, layers) = (own_sections::registered(sections), own_layers::registered(layers));
-                self.config_ts_built_in = Registered { commands, sections, layers, ..Registered::default() }
+                self.config_ts_built_in =
+                    Registered { commands, sections, statuses, layers, lines, ..Registered::default() }
             }
-            Step::SectionRead | Step::SectionRows { .. } => self.own_step(step, effects),
-            Step::ItemRead { .. } | Step::ItemSaid { .. } | Step::ItemClick { .. } => self.item_step(step, effects),
-            Step::Layer { .. } | Step::LayerRefresh { .. } | Step::LayerPins { .. } | Step::PinOpen { .. } => {
-                self.own_layer_step(step, effects)
+            Step::SectionRead | Step::SectionRows { .. } | Step::RowOpen { .. } | Step::Pressed { .. } => {
+                self.own_step(step, effects)
             }
+            Step::ItemRead { .. }
+            | Step::ItemSaid { .. }
+            | Step::ItemLive { .. }
+            | Step::ItemOff { .. }
+            | Step::ItemClick { .. } => self.item_step(step, effects),
+            Step::Ended { what, last } => self.what_ended(what, last),
+            Step::Layer { .. }
+            | Step::LayerRefresh { .. }
+            | Step::LayerAct { .. }
+            | Step::LayerPins { .. }
+            | Step::PinOpen { .. } => self.own_layer_step(step, effects),
+            Step::TagsKept { .. } | Step::TagsRead { .. } | Step::TagsSaid { .. } => self.tags_step(step, effects),
+            Step::ContextSaid { ask, said } => self.context_said(ask, said, effects),
             // One that ended opens nothing over what the user does by then.
             Step::Open { title, path } if self.config_ts_calls.contains(&title) => {
                 let axis = crate::layout::Axis::Right;
@@ -531,6 +673,8 @@ fn registered(
         commands: all.commands.into_iter().take(MOST).map(own).collect(),
         sections: own_sections::registered(all.sections),
         statuses: own_status::registered(all.statuses),
+        lines: all.lines.into_iter().take(4 * MOST).collect(),
+        tags: own_tags::registered(all.tags),
         layers: own_layers::registered(all.layers),
     })
     .map_err(|why| truncate(&one_line(&why), ERROR))
@@ -545,7 +689,8 @@ fn changes(before: &Registered, now: &Registered) -> String {
         let sections = of.sections.iter().map(|own| titled(1, &own.title));
         let layers = of.layers.iter().map(|own| titled(2, &own.title));
         let items = of.statuses.iter().map(|own| titled(3, &own.title));
-        of.commands.iter().map(|own| (0, own.clone())).chain(sections).chain(layers).chain(items).collect()
+        let tags = of.tags.iter().map(|own| titled(4, &own.title));
+        of.commands.iter().map(|own| (0, own.clone())).chain(sections).chain(layers).chain(items).chain(tags).collect()
     };
     let (before, now) = (&all(before)[..], &all(now)[..]);
     let same = |a: &(u8, Own), b: &(u8, Own)| a.0 == b.0 && a.1.title == b.1.title;
@@ -567,10 +712,14 @@ fn changes(before: &Registered, now: &Registered) -> String {
 
 /// e.g. "1 command", or "2 commands, 1 section, 1 status bar item".
 pub fn counted(all: &Registered) -> String {
-    let some = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
+    let some = |n: usize, what: &str| match what {
+        "list of tags" if n != 1 => format!("{n} lists of tags"),
+        _ => format!("{n} {what}{}", if n == 1 { "" } else { "s" }),
+    };
     let commands = some(all.commands.len(), "command");
-    let (items, layers) = (all.statuses.len(), all.layers.len());
-    let more = [(all.sections.len(), "section"), (items, "status bar item"), (layers, "city layer")];
+    let (items, tags, layers) = (all.statuses.len(), all.tags.len(), all.layers.len());
+    let more =
+        [(all.sections.len(), "section"), (items, "status bar item"), (tags, "list of tags"), (layers, "city layer")];
     let more = more.into_iter().filter(|(n, _)| *n > 0).map(|(n, what)| format!(", {}", some(n, what)));
     commands + &more.collect::<String>()
 }
@@ -1018,12 +1167,30 @@ mod tests {
         let of = |op: &str| format!(r#"{{"op":"{op}","key":"k","value":"1","token":"0123456789abcdef","id":1}}"#);
         assert_eq!(ask(&of("windows")), Ok(Ask::Windows));
         assert_eq!((ask(&of("runners")), ask(&of("skills"))), (Ok(Ask::Runners), Ok(Ask::Skills)));
+        assert_eq!(ask(&of("tasks")), Ok(Ask::Tasks));
+        assert_eq!(
+            ["repos", "agents", "cards"].map(|op| ask(&of(op))),
+            [Ok(Ask::Repos), Ok(Ask::Agents), Ok(Ask::Cards)]
+        );
+        assert_eq!(
+            ["machines", "routines", "prs"].map(|op| ask(&of(op))),
+            [Ok(Ask::Machines), Ok(Ask::Routines(Vec::new())), Ok(Ask::Prs)]
+        );
         assert_eq!(ask(&of("get")), Ok(Ask::Store(Call::Get { key: "k".into() })));
         assert_eq!(ask(&of("set")), Ok(Ask::Store(Call::Set { key: "k".into(), value: "1".into() })));
-        for not in [of("ready"), of("broke"), "no".into(), r#"{"op":"get","key":""}"#.into()] {
+        assert_eq!(ask(&of("projects")), Ok(Ask::Projects));
+        let notes = ask(r#"{"op":"setting","key":"notes_dir"}"#);
+        assert_eq!(notes, Ok(Ask::Setting(Setting::NotesDir)));
+        assert_eq!(ask(&of("conversation")), Ok(Ask::Conversation(1)));
+        for not in [r#"{"op":"conversation","id":"1"}"#, r#"{"op":"conversation","id":-1}"#] {
+            assert_eq!(ask(not), Err(Refused::BadInput), "{not}");
+        }
+        for not in [of("setting"), of("ready"), of("broke"), "no".into(), r#"{"op":"get","key":""}"#.into()] {
             assert_eq!(ask(&not), Err(Refused::BadInput), "{not}");
         }
-        assert_eq!(crate::applets::ask(&of("windows")).unwrap().call, Err(Refused::BadInput));
+        for not in ["windows", "tasks", "repos", "agents", "cards", "machines", "routines", "prs", "conversation"] {
+            assert_eq!(crate::applets::ask(&of(not)).unwrap().call, Err(Refused::BadInput), "{not}");
+        }
     }
 
     #[test]

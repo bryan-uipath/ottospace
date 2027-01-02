@@ -102,7 +102,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Under the files: the whole change, then its commits, the newest first, the whole stack's by pull request.
+    /// Under the files: of a commit of the history, the others; else the whole change, then its commits, the newest first, the whole stack's by pull request.
     /// None while there is none.
     pub(super) fn rail_commits_view(&mut self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let count = self.model.rail_commits().len();
@@ -111,7 +111,11 @@ impl Workspace {
         }
         let picked = self.model.rail_commit().map(|commit| commit.id.clone());
         let open = self.model.rail_commits_open();
-        let cut = self.model.city_change(ottospace_core::model::city::At::Rail)?.commits.as_ref()?.1;
+        let past = self.model.rail_past().is_some();
+        let cut = match past {
+            true => self.model.rail_history_has_more(),
+            false => self.model.city_change(ottospace_core::model::city::At::Rail)?.commits.as_ref()?.1,
+        };
         let step = |id: &'static str, icon, tip: &'static str, forward: bool| {
             let to = self.model.rail_commit_next(forward).map(String::from);
             let there = to.is_some();
@@ -136,7 +140,7 @@ impl Workspace {
             .text_color(rgb(theme::MUTED))
             .cursor_pointer()
             .child(ui::fold_mark(open).text_color(rgb(theme::MUTED)))
-            .child("Commits")
+            .child(if past { "History" } else { "Commits" })
             .child(div().flex_1().child(says))
             .child(self.rail_mark("commits".into()))
             .child(step("commit-before", "icons/go-back.svg", "The commit before ([k)", false))
@@ -155,6 +159,9 @@ impl Workspace {
             }
             let handle = mine.list.clone();
             let row = cx.processor(move |this: &mut Self, range: std::ops::Range<usize>, _, cx| {
+                if past {
+                    this.rail_history_seen(range.end, rows);
+                }
                 range.map(|at| this.rail_commit_line(&lines[at], cx)).collect()
             });
             let list = uniform_list("side-rail-commits-list", rows, row).track_scroll(handle.clone()).size_full();
@@ -211,7 +218,12 @@ impl Workspace {
             Some(commit) => {
                 let sum = |of: fn(&review::File) -> u32| commit.files.iter().map(of).fold(0, u32::saturating_add);
                 let age = ottospace_core::tasks::age(commit.at, crate::now_ms());
-                row.child(cut_text(commit.subject.clone()).flex_1())
+                // One of the history as it is listed there.
+                let title = match self.model.rail_past() {
+                    Some(_) => commit.told().title.to_string(),
+                    None => commit.subject.clone(),
+                };
+                row.child(cut_text(title).flex_1())
                     .child(counts(sum(|file| file.added), sum(|file| file.removed)))
                     .child(div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(age))
             }

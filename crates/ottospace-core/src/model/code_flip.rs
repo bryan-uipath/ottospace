@@ -346,9 +346,13 @@ mod tests {
         m.update(Action::SideRail(Act::Review(Step::Keys { on })).sent_by(Origin::System));
     }
 
-    /// F12 in the code view's diff of `src/a.ts`, on one display or two, with `main` done in ottospace's window first;
-    /// and the server's answer to come: in `src/b.ts`.
     fn asked(second: bool, main: impl FnOnce(&mut Model)) -> (Model, Action) {
+        asked_by("f12", second, main)
+    }
+
+    /// `key` (F12, ⇧F12) in the code view's diff of `src/a.ts`, on one display or two, with `main` done in ottospace's window first;
+    /// and the server's answer to come: in `src/b.ts`.
+    fn asked_by(key: &str, second: bool, main: impl FnOnce(&mut Model)) -> (Model, Action) {
         use crate::model::language::{Place, Spot, Step as Asks};
         use crate::viewer::Read;
         let (mut m, _) = laptop();
@@ -375,7 +379,7 @@ mod tests {
         let place = Some(Place { repo: APP.into(), checkout: APP.into() });
         system(&mut m, Action::Language(Asks::Placed { file: path.clone(), place }));
         assert_eq!(m.keyboard_viewer(), Some(RAIL));
-        let effects = user(&mut m, Action::ViewerKey { key: "f12".into() });
+        let effects = user(&mut m, Action::ViewerKey { key: key.into() });
         let read = effects.iter().find_map(|e| match e {
             Effect::LanguageRead { read, row: Some(_), .. } => Some(*read),
             _ => None,
@@ -672,5 +676,50 @@ mod tests {
         user(&mut m, Action::SelectTab { index: home });
         let said = user(&mut m, Action::ReviewOpen { root: None });
         assert!(matches!(said[..], [Effect::Notice { .. }]), "{said:?}");
+    }
+
+    #[test]
+    fn a_names_uses_asked_in_its_diff_are_listed_by_the_panes_and_closed_it_has_the_keyboard_again() {
+        use crate::model::language::Step as Asks;
+        type Main = fn(&mut Model);
+        let answered = |second, main: Main, then: Main| {
+            let (mut m, found) = asked_by("shift-f12", second, main);
+            then(&mut m);
+            let Action::Language(Asks::Found { ask, said: Ok(Some(at)) }) = found else { panic!() };
+            let one = crate::model::references::Reference { at: at.clone(), ends: 5, line: "let b".into() };
+            let effects =
+                m.update(Action::Language(Asks::Referred { ask, said: Ok(vec![one]) }).sent_by(Origin::System));
+            (m, at, effects)
+        };
+        let compose: Main = |m| drop(user(m, Action::ComposeEnter));
+        let (m, ..) = answered(true, compose, |_| ());
+        assert_eq!((m.mode(), m.compose.is_none()), (Mode::Palette, true), "put aside");
+        // What has the panes' window keeps it.
+        let keys: Main = |m| m.keys = true;
+        let picker: Main = |m| {
+            drop(user(
+                m,
+                Action::OpenPicker { axis: Axis::Right, new_tab: false, items: vec![crate::model::PickItem::Terminal] },
+            ))
+        };
+        for main in [keys, picker] {
+            let (m, _, effects) = answered(true, |_| (), main);
+            assert!(m.palette.is_none() && !effects.contains(&Effect::PanesKeys));
+            assert!(matches!(m.language_hover().unwrap().shows, crate::model::language::Shows::Past(_)));
+        }
+        for (second, chosen) in [(false, false), (true, false), (false, true), (true, true)] {
+            let (mut m, at, effects) = answered(second, |_| (), |_| ());
+            assert_eq!((m.mode(), m.code_open()), (Mode::Palette, true));
+            assert_eq!((effects.contains(&Effect::PanesKeys), m.keyboard_viewer()), (second, None));
+            if !chosen {
+                let effects = user(&mut m, Action::ClosePalette);
+                assert_eq!((effects.contains(&Effect::CodeKeys), m.code_open()), (second, true));
+                continue;
+            }
+            user(&mut m, Action::PaletteChoose { index: None });
+            let to = m.focused.unwrap();
+            assert_eq!((m.code_here(), m.keyboard_viewer()), (false, Some(to)));
+            assert_eq!(m.pane(to).unwrap().kind, Kind::File { path: at.file.clone() });
+        }
     }
 }
