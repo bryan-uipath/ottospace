@@ -6925,7 +6925,7 @@ pub enum Effect {
         repo: String,
     },
     /// Ask `repo`'s server, once it is ready, `want` of `byte` of `file` (`language::Step::Answer`, `Found`, `Offered`,
-    /// `Used`).
+    /// `Used`, `Called`).
     LanguageAsk {
         ask: u64,
         want: language::Want,
@@ -7976,6 +7976,7 @@ pub mod drafts;
 mod evidence;
 pub mod focus;
 pub mod follow;
+pub mod hint;
 pub mod inspector_pane;
 pub mod language;
 mod machine_room;

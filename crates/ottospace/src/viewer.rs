@@ -1411,11 +1411,13 @@ fn wrap_key(event: &KeyDownEvent, types: bool) -> Option<String> {
     (name == "alt-z" && !letter && !event.is_held).then_some(name)
 }
 
-/// ⌘Y, F2, F12, ⇧F12, F8, ⇧F8, ⇧⇥ in a snippet, and ⌥Esc for ⌃Space, where macOS keeps that for its input sources.
+/// ⌘Y, ⇧⌘Space, F2, F12, ⇧F12, F8, ⇧F8, ⇧⇥ in a snippet, and ⌥Esc for ⌃Space, where macOS keeps that for its input sources.
 fn language_key(event: &KeyDownEvent) -> Option<String> {
     let name = with_mods(&event.keystroke);
-    (matches!(name.as_str(), "cmd-y" | "f2" | "f12" | "shift-f12" | "f8" | "shift-f8" | "alt-escape" | "shift-tab")
-        && !event.is_held)
+    (matches!(
+        name.as_str(),
+        "cmd-y" | "cmd-shift-space" | "f2" | "f12" | "shift-f12" | "f8" | "shift-f8" | "alt-escape" | "shift-tab"
+    ) && !event.is_held)
         .then_some(name)
 }
 
@@ -2889,6 +2891,7 @@ impl Workspace {
         let pane = pane.children(ime).child(body).children(motion).children(front).children(mode).children(foot);
         pane.children(self.dictate_ring(crate::dictate::Spot::Pane(id)))
             .children(chip)
+            .children(self.language_hint(id, cx))
             .children(self.language_card(id, cx))
             .into_any_element()
     }

@@ -9,6 +9,7 @@ use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::completion::{Offer, Word, name_start, names};
+use super::hint::{Call, Hint};
 use super::problems::{Fault, Problems};
 use super::rail_review::RAIL;
 use super::references::Reference;
@@ -46,6 +47,13 @@ pub enum Step {
     References,
     /// F2: the name at the caret, to change everywhere (`rename`).
     Rename,
+    /// ⇧⌘Space: the parameters of the call the caret is in (`hint`).
+    Call,
+    /// As `Answer`, to a `Want::Call`. None: it is in no call.
+    Called {
+        ask: u64,
+        said: Result<Option<Call>, String>,
+    },
     /// ⌃-, vim's ⌃O: back to where the last `Definition` was asked, or a reference gone to.
     Back,
     /// ⌃Space, ⌥Esc: what may finish the word at the caret.
@@ -202,6 +210,8 @@ pub enum Want {
     /// Whether it may be renamed, and what from.
     Rename,
     Completion,
+    /// The call the caret is in.
+    Call,
     /// Where else its file uses it: asked by itself, once the caret rests there.
     Uses,
     /// Of its whole file: what is wrong in it, asked by itself too.
@@ -265,7 +275,7 @@ impl Step {
     pub(super) fn users(&self) -> bool {
         matches!(self, Step::Hover | Step::Definition | Step::Back | Step::Start | Step::TurnOn | Step::Close)
             || matches!(self, Step::Complete | Step::Move { .. } | Step::Take { .. } | Step::Stop { .. })
-            || matches!(self, Step::Problem { .. } | Step::References | Step::Rename)
+            || matches!(self, Step::Problem { .. } | Step::References | Step::Rename | Step::Call)
     }
 }
 
@@ -487,6 +497,7 @@ pub(crate) struct Language {
     pub(super) problems: Problems,
     adds: Vec<Adds>,
     pub(super) renaming: Vec<Renaming>,
+    pub(super) hint: Option<Hint>,
     /// The saves of files no viewer has open, a rename's.
     pub(super) writes: BTreeSet<u64>,
     /// Those of the snippet taken last.
@@ -505,6 +516,8 @@ impl Language {
         self.typescript = settings.editor.language_servers.typescript.clone().filter(|path| !path.is_empty());
         self.suggests = settings.editor.suggest_as_you_type.unwrap_or(true);
         self.hover.take_if(|hover| hover.quiet && !self.suggests);
+        // Its server may be another now.
+        self.hint = None;
         self.repos = settings.language_repos.iter().cloned().collect();
         if self.typescript != was {
             self.ended.clear();
@@ -583,7 +596,7 @@ impl Model {
         }
         // A search typed, or `r` waiting for its character: ↵ and Esc are vim's.
         let vim = self.viewer(pane)?.vim.as_ref();
-        if !matches!(key, "cmd-y" | "f2" | "f12" | "shift-f12" | "f8" | "shift-f8")
+        if !matches!(key, "cmd-y" | "cmd-shift-space" | "f2" | "f12" | "shift-f12" | "f8" | "shift-f8")
             && vim.is_some_and(|vim| vim.search().is_some() || vim.pending().is_some())
         {
             return None;
@@ -594,6 +607,7 @@ impl Model {
         let stops = self.stops_in(pane);
         match (key, &self.language.hover) {
             ("ctrl-space" | "alt-escape", _) if self.completes(pane) => Some(Step::Complete),
+            ("cmd-shift-space", _) if self.completes(pane) => Some(Step::Call),
             ("cmd-y", _) => Some(Step::Hover),
             ("f2", _) => Some(Step::Rename),
             ("f12", _) => Some(Step::Definition),
@@ -601,7 +615,10 @@ impl Model {
             ("f8" | "shift-f8", _) => Some(Step::Problem { delta: if key == "f8" { 1 } else { -1 } }),
             // One that came by itself goes as Esc leaves Insert; hidden with nothing to offer, Esc is the editor's.
             ("escape", Some(hover)) if !hover.quiet => Some(Step::Close),
-            ("escape", _) => (vim.is_none() && (stops || self.hover_comes())).then_some(Step::Close),
+            ("escape", _) => {
+                let call = self.language.hint.is_some();
+                (vim.is_none() && (stops || call || self.hover_comes())).then_some(Step::Close)
+            }
             ("tab", _) if stops => Some(Step::Stop { back: false }),
             ("shift-tab", _) if stops => Some(Step::Stop { back: true }),
             ("enter", Some(Hover { shows: Shows::Trust { .. }, .. })) => Some(Step::TurnOn),
@@ -626,6 +643,8 @@ impl Model {
             Step::Definition => self.hover_ask(Want::Definition, effects),
             Step::References => self.hover_ask(Want::References, effects),
             Step::Rename => self.hover_ask(Want::Rename, effects),
+            Step::Call => self.hint_ask(effects),
+            Step::Called { ask, said } => self.hint_told(ask, said),
             Step::Renames { ask, said } => self.rename_starts(ask, said),
             Step::Renamed { ask, said } => self.renamed(ask, said, effects),
             Step::Referred { ask, said } => self.references_found(ask, said, effects),
@@ -647,7 +666,8 @@ impl Model {
             }
             Step::Close => {
                 let shows = self.hover_comes();
-                self.language.stops.take_if(|_| !shows);
+                let hint = self.language.hint.take_if(|hint| !shows || !hint.shown());
+                self.language.stops.take_if(|_| !shows && hint.is_none());
                 self.hover_close();
             }
             Step::Placed { file, place } => {
@@ -1248,6 +1268,7 @@ impl Model {
             self.language.stops = None;
             self.language.came.clear();
             self.language.landing = None;
+            self.language.hint = None;
             self.settle_rename();
             return;
         }
@@ -1306,6 +1327,7 @@ impl Model {
         }
         self.settle_servers(&open, keyboard);
         self.settle_hover(effects);
+        self.settle_hint(keys, effects);
         // They stay lit under the labels.
         let lit = || self.language.uses.as_ref().map(|uses| uses.of.pane).filter(|_| sneaks);
         self.settle_uses(keyboard.or_else(lit));
@@ -2351,6 +2373,95 @@ mod tests {
         assert_eq!(shows(&m), Some(&Shows::Past(DIFF)));
     }
 
+    fn call_asked(effects: &[Effect]) -> Option<(u64, usize)> {
+        ask_in(effects, Want::Call)
+    }
+
+    fn called(m: &mut Model, ask: u64, part: Option<&str>) -> Vec<Effect> {
+        let call = part.map(|part| Call { part: part.into(), ..Call::default() });
+        step(m, Step::Called { ask, said: Ok(call) }, Origin::System)
+    }
+
+    fn part(m: &Model) -> Option<&str> {
+        m.language_call(m.focused.unwrap()).map(|(call, _)| call.part.as_str())
+    }
+
+    fn says(m: &mut Model, text: &str) -> Option<(u64, usize)> {
+        let input = crate::caret::Input::Type { text: text.into(), over: None, mark: false };
+        call_asked(&m.update(Action::ViewerInput { input, at: 0 }.sent_by(Origin::User)))
+    }
+
+    /// `A`, a file of `sail`, its server ready and the caret at its end.
+    fn sailing() -> Model {
+        let mut m = with(&[APP]);
+        let (pane, _) = open(&mut m, A);
+        read_text(&mut m, pane, A, "sail", 2);
+        placed(&mut m, A, APP, APP);
+        step(&mut m, Step::At { repo: APP.into(), at: Doing::Ready }, Origin::System);
+        key(&mut m, "cmd-down", Origin::User);
+        m
+    }
+
+    #[test]
+    fn a_calls_parameters_come_as_it_is_typed_and_go_once_it_is_done() {
+        let mut m = sailing();
+        let (ask, at) = says(&mut m, "(").unwrap();
+        assert_eq!((at, part(&m)), (5, None));
+        // Typed on before the answer: one question at a time, then of where the caret is now.
+        assert_eq!(says(&mut m, "a"), None);
+        let (next, at) = call_asked(&called(&mut m, ask, Some("from"))).unwrap();
+        assert_eq!((at, part(&m)), (6, Some("from")));
+        assert!(called(&mut m, ask, None).is_empty() && part(&m).is_some(), "an old one's");
+        assert_eq!(call_asked(&called(&mut m, next, Some("from"))), None);
+        let (ask, _) = says(&mut m, ",").unwrap();
+        called(&mut m, ask, Some("to"));
+        assert_eq!((part(&m), m.language_call(m.focused.unwrap()).unwrap().1), (Some("to"), 5), "where it came");
+        let (ask, _) = says(&mut m, ")").unwrap();
+        called(&mut m, ask, None);
+        assert!(part(&m).is_none());
+        assert_eq!(says(&mut m, ";"), None, "in no call");
+        // Esc.
+        let (ask, _) = says(&mut m, "(").unwrap();
+        called(&mut m, ask, Some("from"));
+        key(&mut m, "escape", Origin::User);
+        assert!(part(&m).is_none() && says(&mut m, "b").is_none());
+        // Before it came, too.
+        let (ask, _) = says(&mut m, "(").unwrap();
+        key(&mut m, "escape", Origin::User);
+        assert!(called(&mut m, ask, Some("from")).is_empty() && part(&m).is_none());
+        // The key while it is on its way: one question, and it follows the caret after.
+        says(&mut m, "(").unwrap();
+        let (ask, _) = call_asked(&key(&mut m, "cmd-shift-space", Origin::User)).unwrap();
+        called(&mut m, ask, Some("from"));
+        assert_eq!(call_asked(&key(&mut m, "cmd-shift-space", Origin::User)), None, "on show");
+        assert!(says(&mut m, ",").is_some());
+        key(&mut m, "escape", Origin::User);
+        // A client's typing, and the setting off: none.
+        let input = crate::caret::Input::Type { text: "(".into(), over: None, mark: false };
+        let typed = Action::ViewerInput { input, at: 0 };
+        assert_eq!(call_asked(&m.update(typed.sent_by(Origin::Socket))), None);
+        m.language.suggests = false;
+        assert_eq!(says(&mut m, "("), None);
+    }
+
+    #[test]
+    fn a_calls_parameters_are_asked_for_by_a_key_and_end_with_their_server() {
+        let mut m = sailing();
+        let ask = call_asked(&key(&mut m, "cmd-shift-space", Origin::User)).unwrap().0;
+        called(&mut m, ask, None);
+        assert_eq!(shows(&m), Some(&Shows::Nothing), "in no call");
+        let ask = call_asked(&key(&mut m, "cmd-shift-space", Origin::User)).unwrap().0;
+        assert_eq!(call_asked(&called(&mut m, ask, Some("from"))), None);
+        assert!(m.language_hover().is_none() && part(&m) == Some("from"));
+        step(&mut m, Step::Ended { repo: APP.into(), why: "gone".into() }, Origin::System);
+        assert!(part(&m).is_none());
+        // In vim's Normal nothing is typed.
+        let mut m = vim(APP);
+        open(&mut m, A);
+        placed(&mut m, A, APP, APP);
+        assert_eq!(call_asked(&key(&mut m, "cmd-shift-space", Origin::User)), None);
+    }
+
     #[test]
     fn a_word_with_no_use_says_so_and_one_answered_too_late_opens_nothing() {
         let mut m = with(&[APP]);
@@ -2741,8 +2852,12 @@ mod tests {
 
     /// The model's next question of a word's uses: its number and byte.
     fn uses_asked(effects: &[Effect]) -> Option<(u64, usize)> {
+        ask_in(effects, Want::Uses)
+    }
+
+    fn ask_in(effects: &[Effect], of: Want) -> Option<(u64, usize)> {
         effects.iter().find_map(|effect| match effect {
-            Effect::LanguageAsk { ask, want: Want::Uses, byte, .. } => Some((*ask, *byte)),
+            Effect::LanguageAsk { ask, want, byte, .. } if *want == of => Some((*ask, *byte)),
             _ => None,
         })
     }

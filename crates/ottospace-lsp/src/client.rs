@@ -161,6 +161,44 @@ pub fn highlights(answer: &Value) -> Vec<[Position; 2]> {
     ranges.filter(|[from, to]| from.line == to.line).collect()
 }
 
+/// The call a `textDocument/signatureHelp` answer is of.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Signature {
+    /// Its words before the parameter the place is at, that one, and those after: none there, all are before.
+    pub words: [String; 3],
+    /// What is said of that parameter, or of the whole.
+    pub about: String,
+    /// How many others the name has.
+    pub others: usize,
+}
+
+pub fn signature(answer: &Value) -> Option<Signature> {
+    let all = answer["signatures"].as_array()?;
+    let chosen = answer["activeSignature"].as_u64().and_then(|n| all.get(n as usize)).or(all.first())?;
+    let label = chosen["label"].as_str()?;
+    let at = chosen["activeParameter"].as_u64().or(answer["activeParameter"].as_u64()).map(|n| n as usize);
+    let parameters = chosen["parameters"].as_array().map_or(&[][..], Vec::as_slice);
+    // All of them together first, before what it returns: a type's own call may say the same. Then each after the one
+    // before it: `a: A` is in `aa: A` too.
+    let names: Vec<&str> = parameters.iter().filter_map(|parameter| parameter["label"].as_str()).collect();
+    let mut from = label.find(&format!("({}):", names.join(", "))).unwrap_or(0);
+    let mut ranges = parameters.iter().map(|parameter| {
+        let name = parameter["label"].as_str()?;
+        let start = from + label[from..].find(name)?;
+        from = start + name.len();
+        Some(start..from)
+    });
+    let part = at.and_then(|at| ranges.nth(at)).flatten();
+    let said = |of: &Value| {
+        let text = of["documentation"].as_str().or(of["documentation"]["value"].as_str());
+        text.map(str::trim).filter(|text| !text.is_empty()).map(str::to_string)
+    };
+    let about = at.and_then(|at| parameters.get(at)).and_then(said).or_else(|| said(chosen)).unwrap_or_default();
+    let part = part.unwrap_or(label.len()..label.len());
+    let words = [&label[..part.start], &label[part.clone()], &label[part.end..]].map(str::to_string);
+    Some(Signature { words, about, others: all.len() - 1 })
+}
+
 /// What a server finds wrong in a file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Diagnostic {
@@ -384,6 +422,10 @@ impl Client {
                     "references": {},
                     "rename": { "prepareSupport": true },
                     "documentHighlight": {},
+                    "signatureHelp": { "signatureInformation": {
+                        "documentationFormat": ["plaintext"],
+                        "activeParameterSupport": true,
+                    } },
                     "diagnostic": {},
                     // Without it TypeScript names no range for `aria-label`, whose word is `label` to us.
                     "completion": { "completionItem": {
@@ -627,6 +669,31 @@ mod tests {
 
     fn methods(sent: &[Value]) -> Vec<&str> {
         sent.iter().filter_map(|message| message["method"].as_str()).collect()
+    }
+
+    #[test]
+    fn a_calls_parameter_is_found_in_its_words() {
+        let parameters = json!([{ "label": "aa: A" }, { "label": "a: A", "documentation": { "value": " The one. " } }]);
+        let call = json!({ "label": "f(aa: A, a: A): A", "documentation": "All.", "parameters": parameters });
+        let of = |at: Value| {
+            let all = json!([{ "label": "f()" }, call.clone()]);
+            signature(&json!({ "signatures": all, "activeSignature": 1, "activeParameter": at })).unwrap()
+        };
+        let second = of(json!(1));
+        assert_eq!(second.words, ["f(aa: A, ", "a: A", "): A"]);
+        assert_eq!((second.about.as_str(), second.others), ("The one.", 1));
+        for none in [json!(2), Value::Null] {
+            let whole = of(none);
+            assert_eq!(
+                (whole.words, whole.about.as_str()),
+                (["f(aa: A, a: A): A".into(), "".into(), "".into()], "All.")
+            );
+        }
+        let own = json!({ "label": "f<T extends (x: A) => B>(x: A): B", "parameters": [{ "label": "x: A" }], "activeParameter": 0 });
+        let own = signature(&json!({ "signatures": [own] })).unwrap();
+        assert_eq!(own.words, ["f<T extends (x: A) => B>(", "x: A", "): B"]);
+        assert_eq!(signature(&Value::Null), None);
+        assert_eq!(signature(&json!({ "signatures": [] })), None);
     }
 
     #[test]

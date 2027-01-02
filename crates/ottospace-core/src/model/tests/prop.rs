@@ -4202,7 +4202,12 @@ const MAKERS: &[Make] = &[
         let repo: String = g.name(&["/code/app", "/code/other"]).into();
         let place = g.rng.coin().then(|| Place { repo: repo.clone(), checkout: repo.clone() });
         let ask = g.rng.below(4) as u64;
-        Action::Language(match g.rng.below(30) {
+        Action::Language(match g.rng.below(32) {
+            30 => Step::Call,
+            31 => {
+                let call = crate::model::hint::Call { part: g.name(&["tide"]), ..Default::default() };
+                Step::Called { ask, said: Ok(g.rng.coin().then_some(call)) }
+            }
             25 => Step::References,
             27 => Step::Rename,
             28 => Step::Renames { ask, said: Ok(g.name(&["tide", "'a b'"]).into()) },

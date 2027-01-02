@@ -1,7 +1,7 @@
 #!/usr/bin/perl
 # A made-up TypeScript server, for the picture and `a_word_is_explained_by_the_users_language_server`:
 # it says what `hover.json` beside it holds for the word asked about, else only its name, where one is defined and used, and that name changed, in its file and those beside it,
-# finds a `string` given a number wrong, and offers what the file declares, its fields, a `switch`'s cases as a snippet, and what the files beside it export, which an `import` line is added for.
+# says the parameters of the call typed on a line, finds a `string` given a number wrong, and offers what the file declares, its fields, a `switch`'s cases as a snippet, and what the files beside it export, which an `import` line is added for.
 use strict;
 use warnings;
 use JSON::PP;
@@ -46,7 +46,7 @@ while (defined(my $header = <STDIN>)) {
     my ($method, $id, $params) = @$message{qw(method id params)};
     my $file = $params->{textDocument}{uri};
     if ($method eq 'initialize') {
-        answer($id, {capabilities => {textDocumentSync => 1, hoverProvider => JSON::PP::true, definitionProvider => JSON::PP::true, referencesProvider => JSON::PP::true, renameProvider => {prepareProvider => JSON::PP::true}, documentHighlightProvider => JSON::PP::true, completionProvider => {}}});
+        answer($id, {capabilities => {textDocumentSync => 1, hoverProvider => JSON::PP::true, definitionProvider => JSON::PP::true, referencesProvider => JSON::PP::true, renameProvider => {prepareProvider => JSON::PP::true}, documentHighlightProvider => JSON::PP::true, signatureHelpProvider => {triggerCharacters => ['(', ',']}, completionProvider => {}}});
     } elsif ($method eq 'textDocument/didOpen') {
         $texts{$file} = $params->{textDocument}{text};
     } elsif ($method eq 'textDocument/didChange') {
@@ -67,6 +67,16 @@ while (defined(my $header = <STDIN>)) {
             $n++;
         }
         answer($id, {kind => 'full', items => \@items});
+    } elsif ($method eq 'textDocument/signatureHelp') {
+        # The last call open on its line, of a `function` in the file.
+        my $line = substr((split /\n/, $texts{$file}, -1)[$params->{position}{line}], 0, $params->{position}{character});
+        my ($name, $given) = $line =~ /(\w+)\(([^()]*)$/;
+        if (defined $name && $texts{$file} =~ /\bfunction $name\((.*?)\)/) {
+            my @parameters = map { {label => $_} } split /, /, $1;
+            answer($id, {signatures => [{label => "$name($1): void", parameters => \@parameters}], activeSignature => 0, activeParameter => ($given =~ tr/,//)});
+        } else {
+            answer($id, undef);
+        }
     } elsif ($method eq 'textDocument/completion') {
         my (@items, %seen);
         while ($texts{$file} =~ /\b(?:(const|function|type) (\w+)|(\w+)(?=\??: ))/g) {

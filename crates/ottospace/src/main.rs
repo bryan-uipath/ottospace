@@ -1040,6 +1040,7 @@ enum Mark {
     ViewerMarked(PaneId),
     /// The language server's hover: a test run's `language.rect`.
     LanguageHover,
+    LanguageHint,
     /// A viewer's caret: a test run's `caret_rect`.
     ViewerCaret(PaneId),
     /// Where it is drawn this frame, and its trail's span: a test run's

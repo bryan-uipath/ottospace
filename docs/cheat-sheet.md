@@ -40,6 +40,7 @@ ottospace            # opens on the Repos list
 | Select in a code viewer | Click, drag, ⇧-click, double-click a word; arrows move (⌥ words, ⌘ ends, ⇧ extends); ⌘A all, ⌘C copies, Esc clears |
 | Edit a file in its viewer | Type; ⌫ (⌥ or ⌃W word, ⌘ line), ⌘X ⌘V, ⌘Z / ⇧⌘Z; ⌘S saves (● unsaved); ⌥-click or ⌥⇧↓ ⌥⇧↑: one more cursor, ⌥-drag (vim: ⌃V) a column, ⌃N the word's next place too (⌃X skips one), every key at each (Esc: one); changed on disk meanwhile: Keep mine, Take theirs or Show diff; the gutter's speech bubble comments |
 | What may finish the word you type (as below) | Listed as you type, or ⌃Space or ⌥Esc; ↑ ↓, ↵ or ⇥ takes one, Esc closes. In a snippet ⇥ ⇧⇥ go between its places |
+| The parameters of the call you type (as below) | Shown as you type `(` or `,`, or ⇧⌘Space; Esc closes |
 | Where else its file uses a word (as below) | Rest the caret on it: the others are tinted |
 | What is wrong in the file (as below) | Underlined; F8 / ⇧F8, or vim's `]d` / `[d`, go to the next / the one before and say it |
 | Where its repository uses a word (as below) | ⇧F12, or vim's `gr`: a list, type to narrow it, ↵ goes to one; ⌃- comes back |

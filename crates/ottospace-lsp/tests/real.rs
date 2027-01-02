@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use ottospace_lsp::client::{
     Event, additions, address, completion_item, completions, definition, diagnostics, highlights, hover_text,
-    references, renamed, renames, renames_only, renames_too,
+    references, renamed, renames, renames_only, renames_too, signature,
 };
 use ottospace_lsp::known::{Known, RUST, TYPESCRIPT};
 use ottospace_lsp::position::{Position, position};
@@ -193,6 +193,24 @@ fn typescript_renames_a_word_in_every_file_that_uses_it() {
     };
     let method = "textDocument/prepareRename";
     asks_on(&TYPESCRIPT, "OTTOSPACE_LSP_TYPESCRIPT", &project, ["a.ts", text, "tide"], method, right);
+}
+
+#[test]
+#[ignore = "needs a real TypeScript 7"]
+fn typescript_says_which_parameter_is_typed() {
+    let project = Project::new("ts-call", &[("tsconfig.json", "{}"), ("a.ts", "")]);
+    let text =
+        "/** Sails.\n * @param to The port. */\nfunction sail(from: string, to: string): void {}\nsail(\"a\", \n";
+    let uri = address(&project.0.join("a.ts"));
+    let right = |_: &Value, ask: &dyn Fn(&str, Value) -> Value| {
+        let at =
+            |line, column| json!({ "textDocument": { "uri": uri }, "position": { "line": line, "character": column } });
+        let Some(call) = signature(&ask("textDocument/signatureHelp", at(3, 10))) else { return false };
+        assert_eq!(call.words, ["sail(from: string, ", "to: string", "): void"]);
+        assert_eq!((call.about.as_str(), call.others), ("The port.", 0));
+        signature(&ask("textDocument/signatureHelp", at(3, 2))).is_none()
+    };
+    asks_on(&TYPESCRIPT, "OTTOSPACE_LSP_TYPESCRIPT", &project, ["a.ts", text, "sail"], "textDocument/hover", right);
 }
 
 #[test]

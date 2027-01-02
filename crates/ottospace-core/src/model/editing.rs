@@ -347,6 +347,7 @@ impl Model {
                 self.change(id, over, &text, run, mark, effects);
                 if !mark {
                     self.completion_typed(id, &text, effects);
+                    self.hint_typed(id, &text);
                 }
             }
             Input::Unmark => {

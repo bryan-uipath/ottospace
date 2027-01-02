@@ -35283,6 +35283,46 @@ fn a_word_is_renamed_in_every_file_by_the_language_server() {
     assert_eq!(said, "Renamed to swell in 3 places of 2 files.");
 }
 
+/// `(` typed after a name (`language`) shows its parameters over the line, a `,` the next one lit; `)` ends it.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_calls_parameters_are_shown_by_the_language_server() {
+    let tsc = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/shots/language-hover/bin/tsc");
+    let home = user_folder("call", "{}");
+    std::fs::create_dir_all(home.join("harbour/.git")).unwrap();
+    let repo = home.join("harbour").canonicalize().unwrap();
+    let settings = json!({
+        "restore_layout": false,
+        "editor": {"language_servers": {"typescript": tsc}},
+        "language_repos": [repo],
+    });
+    std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
+    let file = repo.join("sail.ts");
+    // The call at the pane's foot, where nothing fits under it.
+    std::fs::write(&file, format!("function sail(from: string, to: string) {{}}{}sail", "\n".repeat(80))).unwrap();
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "language")];
+    let (otto, _) = editor_viewer_with("call", &file, 81, &env);
+    let language = |o: &Otto| o.call(json!({"cmd": "state"}))["language"].clone();
+    otto.user_key("cmd-down");
+    // The key starts the server; in no call yet.
+    otto.user_key("cmd-shift-space");
+    otto.wait_for("no call", |o| (language(o)["hover"] == "nothing").then_some(()));
+    otto.user_key("(");
+    let words = |o: &Otto| language(o)["call"]["words"].clone();
+    otto.wait_for("the first", |o| (words(o) == json!(["sail(", "from: string", ", to: string): void"])).then_some(()));
+    otto.user_key("1 ,");
+    otto.wait_for("the second", |o| {
+        (words(o) == json!(["sail(from: string, ", "to: string", "): void"])).then_some(())
+    });
+    let over = otto.wait_for("it is drawn", |o| {
+        let caret = rect_opt(&o.drawn()["viewers"]["2"]["caret_rect"])?;
+        rect_opt(&language(o)["call"]["rect"]).map(|card| card[1] + card[3] <= caret[1])
+    });
+    assert!(over, "over the line");
+    otto.user_key("2 )");
+    otto.wait_for("the call's end", |o| language(o)["call"].is_null().then_some(()));
+}
+
 /// ⌃Space (`language`) lists what may finish the word, under its start; typed on, it narrows; ↓ ↵ or a click
 /// takes one. A client's ⌃Space asks nothing.
 #[test]
