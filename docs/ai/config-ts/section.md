@@ -42,7 +42,7 @@ open.file(path): Promise<void>;   // the same viewer, from a command
 - `rows` runs when the section opens. At the top level `section` only registers, as `command` does.
 - Skills' first heading is the repository's name, which `skills.list` does not give. Added: `workspace.current()`,
   `{ name, folder } | null`, `config.ts` alone at first.
-- `open.file` answers in a command alone: a read nobody pressed opens nothing. It waits for nothing: under a box, the palette or sneak
+- `open.file` answers in a command, or in what a `press` runs, alone: a read nobody pressed opens nothing. It waits for nothing: under a box, the palette or sneak
   labels no file opens, and a notice says so.
 - `rows` may ask what a command may, and is held to 5 s, 2,000 rows and 4 MB, each text cut as a skill's is.
 
