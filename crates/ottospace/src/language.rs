@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::SystemTime;
 
 use gpui::{AnyElement, Context, Corner, Div, MouseDownEvent, Window, anchored, div, point, prelude::*, px};
 use ottospace_core::changes::short_path;
@@ -16,13 +17,14 @@ use ottospace_core::model::language::{
 };
 use ottospace_core::model::problems::{Fault, Level};
 use ottospace_core::model::references::{MOST, Reference};
+use ottospace_core::model::rename::{Changed, MOST as MOST_RENAMED};
 use ottospace_core::settings::expand_home;
 use ottospace_core::snippet;
 use ottospace_core::transcript::clean;
 use ottospace_core::{Action, Effect, PaneId, theme};
 use ottospace_lsp::client::{
     Completion, Diagnostic, Event, additions, address, completion_item, completions, definition, diagnostics,
-    highlights, hover_text, references,
+    highlights, hover_text, is_source, references, renamed, renames, renames_only, renames_too,
 };
 use ottospace_lsp::known::TYPESCRIPT;
 use ottospace_lsp::position::{Encoding, Position, position};
@@ -64,21 +66,34 @@ struct Question {
     repo: String,
     file: String,
     byte: usize,
+    /// When it was asked.
+    at: SystemTime,
 }
 
 enum About {
     Word(Want),
     /// What else this offer, taken, changes.
     Item(Value),
+    /// It named this, everywhere.
+    Rename(String),
+    /// Where the name of that rename is defined, `first` its answer if nowhere better.
+    Defined {
+        to: String,
+        first: Value,
+    },
+    /// The rename again, from there.
+    Wider {
+        first: Value,
+    },
 }
 
 /// Question `was` stays beside a new one of `want`: one asked by itself takes only its own's place, a file's problems
-/// the same file's, never the user's. An offer taken is always answered.
+/// the same file's, never the user's. An offer taken, and a rename, is always answered.
 fn apart(was: &Question, want: Want, file: &str) -> bool {
     let own = |want: Want| matches!(want, Want::Uses | Want::Problems).then_some(want);
     match was.about {
         About::Word(of) => own(of) != own(want) || want == Want::Problems && was.file != file,
-        About::Item(_) => true,
+        About::Item(_) | About::Rename(_) | About::Defined { .. } | About::Wider { .. } => true,
     }
 }
 
@@ -99,6 +114,11 @@ pub(crate) fn level_colour(level: Level) -> theme::Token {
         Level::Warning => theme::WARNING,
         Level::Hint => theme::MUTED,
     }
+}
+
+fn problem_row(level: Level, text: &str) -> Div {
+    let label = div().flex_none().text_color(rgb(level_colour(level))).child(format!("{level:?}"));
+    div().flex().gap_2().child(label).child(div().min_w_0().child(clean(text)))
 }
 
 impl Default for Languages {
@@ -163,6 +183,33 @@ fn read_references(found: Vec<(PathBuf, [Position; 2])>, open: HashMap<String, S
         Reference { at: spot_of(file, from, utf16), ends, line }
     };
     found.into_iter().map(&mut read).collect()
+}
+
+/// Each file a rename's `answer` changes, with its text unless it is one of those `open`. None if one may not be
+/// written, or one changed on disk since it was `asked`: the answer may be of its text before.
+fn read_changed(
+    answer: &Value,
+    open: &HashSet<String>,
+    utf16: bool,
+    asked: SystemTime,
+) -> Result<Vec<Changed>, String> {
+    let files = renamed(answer).ok_or("it asks for more than changes of text")?;
+    if files.len() > MOST_RENAMED {
+        return Err(format!("it changes {} files, more than the {MOST_RENAMED} one rename may", files.len()));
+    }
+    let read = |(path, edits): (PathBuf, _)| {
+        let file = crate::viewer::real_path(&path.to_string_lossy());
+        if let Some(why) = crate::editing::not_to_write(Path::new(&file)) {
+            return Err(format!("it changes {}, which {why}", file.rsplit('/').next().unwrap_or(&file)));
+        }
+        let text = (!open.contains(&file)).then(|| crate::editing::text_and_stamp(Path::new(&file))).flatten();
+        // After it is read: what was read is from before, then.
+        if crate::editing::changed_since(Path::new(&file), asked) {
+            return Err(format!("{} changed meanwhile: try again", file.rsplit('/').next().unwrap_or(&file)));
+        }
+        Ok(Changed { edits: edits_of(&file, edits, utf16), file, text })
+    };
+    files.into_iter().map(read).collect()
 }
 
 fn edits_of(file: &str, edits: Vec<([Position; 2], String)>, utf16: bool) -> Vec<Edit> {
@@ -256,12 +303,19 @@ impl Running {
                 params["context"] = json!({ "includeDeclaration": true });
                 ("textDocument/references", params)
             }
+            About::Word(Want::Rename) => ("textDocument/prepareRename", params),
+            About::Rename(to) => {
+                params["newName"] = json!(to);
+                ("textDocument/rename", params)
+            }
             About::Word(Want::Completion) => ("textDocument/completion", params),
             About::Word(Want::Uses) => ("textDocument/documentHighlight", params),
             About::Word(Want::Problems) => {
                 ("textDocument/diagnostic", json!({ "textDocument": params["textDocument"] }))
             }
             About::Item(item) => ("completionItem/resolve", item.clone()),
+            // Asked by `wider`, once the rename is answered: never held.
+            About::Defined { .. } | About::Wider { .. } => return None,
         };
         let Some(id) = self.server.ask(method, params) else { return Some(question) };
         if let About::Word(want) = question.about {
@@ -271,10 +325,46 @@ impl Running {
         self.asked.push((id, question, at, revision));
         None
     }
+
+    /// A rename's answer `said`, or none yet: one of its own file alone is asked again where the name is defined, and that
+    /// taken if it changes the word too (`renames_too`).
+    fn wider(
+        &mut self,
+        mut question: Question,
+        at: Position,
+        said: Result<Value, String>,
+    ) -> Option<Result<Value, String>> {
+        let place = |file: &Path, at: Position| json!({ "textDocument": { "uri": address(file) }, "position": { "line": at.line, "character": at.character } });
+        let file = PathBuf::from(&question.file);
+        let (method, params, about, first) = match (question.about, said) {
+            (About::Rename(to), Ok(first)) if renames_only(&first, &file) => {
+                let about = About::Defined { to, first: first.clone() };
+                ("textDocument/definition", place(&file, at), about, first)
+            }
+            (About::Defined { to, first }, said) => {
+                let found = said.ok().and_then(|said| definition(&said));
+                let Some((source, from)) = found.filter(|(source, _)| is_source(source)) else {
+                    return Some(Ok(first));
+                };
+                let mut params = place(&source, from);
+                params["newName"] = json!(to);
+                ("textDocument/rename", params, About::Wider { first: first.clone() }, first)
+            }
+            (About::Wider { first }, said) => {
+                return Some(Ok(said.ok().filter(|said| renames_too(said, &first, &file, at)).unwrap_or(first)));
+            }
+            (_, said) => return Some(said),
+        };
+        let Some(id) = self.server.ask(method, params) else { return Some(Ok(first)) };
+        question.about = about;
+        self.asked.push((id, question, at, None));
+        None
+    }
 }
 
 impl Workspace {
     pub(crate) fn language_effect(&mut self, effect: &Effect) {
+        let at = SystemTime::now();
         match effect {
             Effect::LanguagePlace { file } => {
                 let (file, tx) = (file.clone(), self.languages.placed.0.clone());
@@ -296,14 +386,25 @@ impl Workspace {
             Effect::LanguageAsk { ask, want, repo, file, byte } => {
                 let (repo, file) = (repo.clone(), file.clone());
                 self.languages.held.retain(|held| apart(held, *want, &file));
-                self.languages.held.push(Question { ask: *ask, about: About::Word(*want), repo, file, byte: *byte });
+                self.languages.held.push(Question {
+                    ask: *ask,
+                    about: About::Word(*want),
+                    repo,
+                    file,
+                    byte: *byte,
+                    at,
+                });
             }
             Effect::LanguageAdds { ask, item, repo, file } => {
                 let offered = self.languages.offered.as_ref().filter(|(of, _)| of == ask);
                 if let Some(item) = offered.and_then(|(_, answer)| completion_item(answer, *item)) {
                     let (about, repo, file) = (About::Item(item.clone()), repo.clone(), file.clone());
-                    self.languages.held.push(Question { ask: *ask, about, repo, file, byte: 0 });
+                    self.languages.held.push(Question { ask: *ask, about, repo, file, byte: 0, at });
                 }
+            }
+            Effect::LanguageRename { ask, repo, file, byte, to } => {
+                let (about, repo, file) = (About::Rename(to.clone()), repo.clone(), file.clone());
+                self.languages.held.push(Question { ask: *ask, about, repo, file, byte: *byte, at });
             }
             _ => {}
         }
@@ -355,10 +456,21 @@ impl Workspace {
                         let Some(asked) = running.asked.iter().position(|(asked, ..)| *asked == id) else { continue };
                         let (_, question, at, revision) = running.asked.swap_remove(asked);
                         let result = result.map_err(|why| why.text().to_string());
-                        let ask = question.ask;
+                        let (ask, since) = (question.ask, question.at);
                         let utf16 = running.server.encoding() == Some(Encoding::Utf16);
                         let want = match question.about {
                             About::Word(want) => want,
+                            About::Rename(_) | About::Defined { .. } | About::Wider { .. } => {
+                                let Some(result) = running.wider(question, at, result) else { continue };
+                                let open = self.model.texts_open().map(str::to_string).collect();
+                                let tx = languages.placed.0.clone();
+                                std::thread::spawn(move || {
+                                    let said = result.and_then(|said| read_changed(&said, &open, utf16, since));
+                                    let _ = tx.send(Step::Renamed { ask, said });
+                                    ottospace_mac::wake::post();
+                                });
+                                continue;
+                            }
                             // Of another text by now, or once an import before it is in: asked again.
                             About::Item(_)
                                 if revision != self.model.revision_now(&question.file)
@@ -377,6 +489,12 @@ impl Workspace {
                         steps.push(match want {
                             Want::Hover => Step::Answer { ask, said: result.map(|said| hover_text(&said)) },
                             Want::Definition => Step::Found { ask, said: result.map(|said| spot(&said, utf16)) },
+                            Want::Rename => {
+                                let said = result.and_then(|said| {
+                                    renames(&said).map(str::to_string).ok_or("no name is here".into())
+                                });
+                                Step::Renames { ask, said }
+                            }
                             Want::References => {
                                 let found = match result {
                                     Ok(said) => first_references(references(&said), &question.file),
@@ -556,6 +674,15 @@ impl Workspace {
             Shows::Nothing => words("Nothing is known here.".into()),
             Shows::Offers(_) => self.completion_rows(list.as_ref()?, f32::from(tallest) - 10., cx),
             Shows::Failed(why) => words(format!("TypeScript's server: {}", clean(why))),
+            Shows::Said(Ok(text)) => words(text.clone()),
+            Shows::Said(Err(why)) => problem_row(Level::Error, why),
+            Shows::Naming { wrong, .. } => {
+                // A field takes its colour as it is drawn, which the card does outside its pane: black if none is said.
+                let field = div().flex().w(px(LIST)).text_color(rgb(theme::TEXT));
+                let field = field.font_family(crate::terminal::font_family());
+                let wrong = wrong.map(|why| div().text_xs().text_color(rgb(theme::ERROR)).child(why));
+                div().flex().flex_col().gap_1().child(field.child(self.render_field("name", cx))).children(wrong)
+            }
             Shows::Trust { repo } => {
                 let name = Path::new(repo).file_name().unwrap_or_default().to_string_lossy();
                 let does = "It runs on this Mac as you, and reads the repository's code and settings.";
@@ -591,14 +718,8 @@ impl Workspace {
         let problems = self.model.hover_problems();
         // With nothing more to say of the word, they are all there is.
         let body = (problems.is_empty() || !matches!(hover.shows, Shows::Nothing)).then_some(body);
-        let problems: Vec<Div> = problems
-            .into_iter()
-            .map(|problem| {
-                let (level, colour) = (format!("{:?}", problem.level), level_colour(problem.level));
-                let level = div().flex_none().text_color(rgb(colour)).child(level);
-                div().flex().gap_2().child(level).child(div().min_w_0().child(clean(&problem.text)))
-            })
-            .collect();
+        let problems: Vec<Div> =
+            problems.into_iter().map(|problem| problem_row(problem.level, &problem.text)).collect();
         let body = div().flex().flex_col().gap_2().children(problems).children(body);
         // The list's names hang under their word's start (9: their inset): it does not move as that is typed on.
         let inset = list.as_ref().map_or(0., |list| view.width_of(list.typed, cx) + 9.);
@@ -632,7 +753,8 @@ impl Workspace {
     pub(crate) fn language_json(&self) -> Option<serde_json::Value> {
         std::env::var_os("OTTOSPACE_E2E")?;
         let shows = self.model.language_shown().map(|hover| match &hover.shows {
-            Shows::Text(text) => json!({ "text": text }),
+            Shows::Text(text) | Shows::Said(Ok(text) | Err(text)) => json!({ "text": text }),
+            Shows::Naming { was, wrong } => json!({ "naming": { "was": was, "wrong": wrong } }),
             Shows::Failed(why) => json!({ "failed": why }),
             Shows::Trust { repo } => json!({ "trust": repo }),
             Shows::Offers(_) => {
@@ -695,6 +817,42 @@ mod tests {
         found.extend([on("/a.ts", 7), on("/a.ts", 7)]);
         let first = first_references(found, "/a.ts");
         assert_eq!((first.len(), &first[0], &first[1]), (MOST + 1, &on("/a.ts", 7), &on("/b.ts", 0)));
+    }
+
+    #[test]
+    fn a_rename_reads_no_file_it_may_not_write_open_or_not() {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = crate::scratch::Scratch::dir(&format!("ottospace-rename-{}", std::process::id()));
+        let root = scratch.canonicalize().unwrap();
+        let (dir, file) = (root.join("src"), root.join("src/a.ts"));
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(&file, "tide;\n").unwrap();
+        let at = |character| json!({ "line": 0, "character": character });
+        let edit = json!({ "range": { "start": at(0), "end": at(4) }, "newText": "swell" });
+        let answer = json!({ "changes": { address(&file): [edit] } });
+        let open = HashSet::from([file.to_string_lossy().into_owned()]);
+        let none = HashSet::new();
+        let said = || [&none, &open].map(|open| read_changed(&answer, open, true, SystemTime::now()));
+        let mode = |path: &Path, mode| std::fs::set_permissions(path, PermissionsExt::from_mode(mode)).unwrap();
+        let [closed, opened] = said().map(|said| said.unwrap().remove(0).text.is_some());
+        assert!(closed && !opened);
+        for open in [&none, &open] {
+            let late = read_changed(&answer, open, true, SystemTime::UNIX_EPOCH);
+            assert_eq!(late, Err("a.ts changed meanwhile: try again".into()));
+        }
+        let unread = "could not be read";
+        for (path, shut, back, why) in [
+            (&file, 0o444, 0o644, "may not be written"),
+            (&dir, 0o555, 0o755, "may not be written"),
+            (&dir, 0o000, 0o755, unread),
+        ] {
+            mode(path, shut);
+            let refused = said();
+            mode(path, back);
+            assert!(refused.iter().all(|said| said == &Err(format!("it changes a.ts, which {why}"))), "{refused:?}");
+        }
+        std::fs::hard_link(&file, root.join("outside.ts")).unwrap();
+        assert!(said().iter().all(|said| said == &Err("it changes a.ts, which has a second name on disk".into())));
     }
 
     #[test]

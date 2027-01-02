@@ -282,11 +282,53 @@ pub fn completion_item(answer: &Value, at: usize) -> Option<&Value> {
 /// What a completion's item changes elsewhere in the file: each range, and the text for it.
 pub fn additions(answer: &Value) -> Vec<([Position; 2], String)> {
     let edits = answer["additionalTextEdits"].as_array().into_iter().flatten();
-    let read = |edit: &Value| {
-        let range = &edit["range"];
-        Some(([place(&range["start"])?, place(&range["end"])?], edit["newText"].as_str()?.to_string()))
+    edits.filter_map(text_edit).collect()
+}
+
+/// The name a `textDocument/prepareRename` answer says may be changed; none: nothing there.
+pub fn renames(answer: &Value) -> Option<&str> {
+    answer["placeholder"].as_str()
+}
+
+/// Each file a `textDocument/rename` answer changes, and how. None: a file it names is not one on this Mac, or it does
+/// more than change text.
+pub fn renamed(answer: &Value) -> Option<Vec<(PathBuf, Vec<([Position; 2], String)>)>> {
+    let edits = |edits: &Value| edits.as_array()?.iter().map(text_edit).collect::<Option<Vec<_>>>();
+    if let Some(files) = answer["documentChanges"].as_array() {
+        let file = |file: &Value| Some((path(file["textDocument"]["uri"].as_str()?)?, edits(&file["edits"])?));
+        return files.iter().map(file).collect();
+    }
+    let files = answer["changes"].as_object().into_iter().flatten();
+    files.map(|(uri, changes)| Some((path(uri)?, edits(changes)?))).collect()
+}
+
+/// A rename's `answer` that changes `file` alone. An import's name is so changed (`tide as swell`): one asked where it is
+/// defined changes it everywhere.
+pub fn renames_only(answer: &Value, file: &Path) -> bool {
+    renamed(answer).is_some_and(|files| matches!(&files[..], [(only, _)] if only == file))
+}
+
+/// Code a person writes: no library's, nor declarations a build made.
+pub fn is_source(file: &Path) -> bool {
+    let name = file.to_string_lossy();
+    !file.iter().any(|part| part == "node_modules")
+        && ![".d.ts", ".d.mts", ".d.cts"].iter().any(|end| name.ends_with(end))
+}
+
+/// A rename's answer `wider` changes the name `at` this place of `file` too, and no less of the file than `first` does.
+/// Not so where the file calls it something else (`tide as low`).
+pub fn renames_too(wider: &Value, first: &Value, file: &Path, at: Position) -> bool {
+    let of = |answer| {
+        let files = renamed(answer).unwrap_or_default().into_iter();
+        files.filter(|(path, _)| path == file).flat_map(|(_, edits)| edits).map(|(at, _)| at).collect::<Vec<_>>()
     };
-    edits.filter_map(read).collect()
+    let (wide, order) = (of(wider), |at: Position| (at.line, at.character));
+    wide.len() >= of(first).len() && wide.iter().any(|[from, to]| (order(*from)..=order(*to)).contains(&order(at)))
+}
+
+fn text_edit(edit: &Value) -> Option<([Position; 2], String)> {
+    let range = &edit["range"];
+    Some(([place(&range["start"])?, place(&range["end"])?], edit["newText"].as_str()?.to_string()))
 }
 
 /// A `Position` as a server writes it.
@@ -340,6 +382,7 @@ impl Client {
                     "hover": { "contentFormat": ["markdown", "plaintext"] },
                     "definition": {},
                     "references": {},
+                    "rename": { "prepareSupport": true },
                     "documentHighlight": {},
                     "diagnostic": {},
                     // Without it TypeScript names no range for `aria-label`, whose word is `label` to us.
@@ -584,6 +627,45 @@ mod tests {
 
     fn methods(sent: &[Value]) -> Vec<&str> {
         sent.iter().filter_map(|message| message["method"].as_str()).collect()
+    }
+
+    #[test]
+    fn a_renames_changes_are_read_whole_or_not_at_all() {
+        let at = |line, from, to| json!({ "start": {"line": line, "character": from}, "end": {"line": line, "character": to} });
+        let edit = |line| json!({ "range": at(line, 1, 5), "newText": "swell" });
+        let of = |line| ([Position { line, character: 1 }, Position { line, character: 5 }], "swell".to_string());
+        let files = vec![(PathBuf::from("/a b.ts"), vec![of(3), of(0)])];
+        let plain = json!({ "changes": { "file:///a%20b.ts": [edit(3), edit(0)] } });
+        assert_eq!(renamed(&plain), Some(files.clone()));
+        let document =
+            json!({ "textDocument": { "uri": "file:///a%20b.ts", "version": 1 }, "edits": [edit(3), edit(0)] });
+        assert_eq!(renamed(&json!({ "documentChanges": [document.clone()] })), Some(files));
+        let moves = json!({ "kind": "rename", "oldUri": "file:///a.ts", "newUri": "file:///b.ts" });
+        assert_eq!(renamed(&json!({ "documentChanges": [document, moves] })), None);
+        assert_eq!(renamed(&json!({ "changes": { "untitled:a": [edit(0)] } })), None);
+        assert_eq!(renamed(&json!({ "changes": { "file:///a.ts": [{ "newText": "x" }] } })), None);
+        assert_eq!(renamed(&Value::Null), Some(Vec::new()));
+        assert_eq!(renames(&json!({ "range": at(0, 1, 5), "placeholder": "tide" })), Some("tide"));
+        assert_eq!(renames(&Value::Null), None);
+    }
+
+    #[test]
+    fn a_rename_from_the_definition_is_taken_if_it_has_the_word_asked_of() {
+        let edit = |line: usize| {
+            let at = |character: usize| json!({ "line": line, "character": character });
+            json!({ "range": { "start": at(2), "end": at(6) }, "newText": "swell" })
+        };
+        let (b, at) = (Path::new("/b.ts"), |line, character| Position { line, character });
+        let first = json!({ "changes": { "file:///b.ts": [edit(0), edit(1)] } });
+        let wider = json!({ "changes": { "file:///a.ts": [edit(0)], "file:///b.ts": [edit(0), edit(1)] } });
+        assert!(renames_only(&first, b) && !renames_only(&wider, b) && !renames_only(&Value::Null, b));
+        assert!(renames_too(&wider, &first, b, at(1, 2)));
+        assert!(!renames_too(&wider, &first, b, at(2, 2)), "not the word asked of");
+        let less = json!({ "changes": { "file:///a.ts": [edit(0)], "file:///b.ts": [edit(0)] } });
+        assert!(!renames_too(&less, &first, b, at(0, 2)) && !renames_too(&Value::Null, &first, b, at(0, 2)));
+        let source = |file: &str| is_source(Path::new(file));
+        assert!(source("/app/src/a.ts") && source("/app/src/d.ts"));
+        assert!(!source("/app/node_modules/x/a.ts") && !source("/app/dist/a.d.ts"));
     }
 
     #[test]

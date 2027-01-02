@@ -1411,10 +1411,10 @@ fn wrap_key(event: &KeyDownEvent, types: bool) -> Option<String> {
     (name == "alt-z" && !letter && !event.is_held).then_some(name)
 }
 
-/// ⌘Y, F12, ⇧F12, F8, ⇧F8, ⇧⇥ in a snippet, and ⌥Esc for ⌃Space, where macOS keeps that for its input sources.
+/// ⌘Y, F2, F12, ⇧F12, F8, ⇧F8, ⇧⇥ in a snippet, and ⌥Esc for ⌃Space, where macOS keeps that for its input sources.
 fn language_key(event: &KeyDownEvent) -> Option<String> {
     let name = with_mods(&event.keystroke);
-    (matches!(name.as_str(), "cmd-y" | "f12" | "shift-f12" | "f8" | "shift-f8" | "alt-escape" | "shift-tab")
+    (matches!(name.as_str(), "cmd-y" | "f2" | "f12" | "shift-f12" | "f8" | "shift-f8" | "alt-escape" | "shift-tab")
         && !event.is_held)
         .then_some(name)
 }

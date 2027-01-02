@@ -167,7 +167,8 @@ Each ships alone, behind a `language` flag (A), `debug` (B) or `extensions` (C).
 | A6 | **Code lenses**, in the insets comments use, off until turned on: they add rows | e2e; layout still while they load |
 | A7a | **Errors and warnings** underlined in the files on show, diffs too: pulled (`textDocument/diagnostic`) once a text has rested for 400 ms, and again when another open file changes or the server says files on disk did (`workspace/diagnostic/refresh`; it watches them itself). F8, `]d`; the status bar's count | e2e; no frames at rest |
 | A7b | **References**: ⇧F12, `gr`, in the palette: narrowed by typing, each gone to as a definition, so ⌃- comes back; from the code view's diff too. The shell reads the lines, an open file's as it is there. TypeScript searches the projects it has loaded: another package's uses may be missing, a library's name is found in the file asked in and the library's types alone (7.0.2 and 7.1.2). Built | core tests; real TypeScript 7; e2e |
-| A7c | Rename; signature help. One PR each | e2e |
+| A7c | **Rename**: F2, the name typed over in the card (`prepareRename`), then every place changed (`rename`). All or none: each place must still be the name, in this checkout, not in `node_modules`. Open files change as typed text and are saved if they were; the shell writes the others, each only as it was read. The server takes any text as a name, so the core refuses what is none. Of an import it changes that file alone (`tide as swell`), so the shell asks again where the name is defined, and takes that if it has the word asked of. Left out: a preview, one undo over all files, files moved. Built | core tests; real TypeScript 7.1; e2e |
+| A7d | Signature help | e2e |
 
 A lens is often a command the *extension* carries out, not the server (rust-analyzer's Run). A6 does the few we know
 (show references, run in a terminal) and hides the rest until C.

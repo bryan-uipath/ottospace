@@ -1,6 +1,6 @@
 #!/usr/bin/perl
 # A made-up TypeScript server, for the picture and `a_word_is_explained_by_the_users_language_server`:
-# it says what `hover.json` beside it holds for the word asked about, else only its name, where one is defined and used, in its file and those beside it,
+# it says what `hover.json` beside it holds for the word asked about, else only its name, where one is defined and used, and that name changed, in its file and those beside it,
 # finds a `string` given a number wrong, and offers what the file declares, its fields, a `switch`'s cases as a snippet, and what the files beside it export, which an `import` line is added for.
 use strict;
 use warnings;
@@ -46,7 +46,7 @@ while (defined(my $header = <STDIN>)) {
     my ($method, $id, $params) = @$message{qw(method id params)};
     my $file = $params->{textDocument}{uri};
     if ($method eq 'initialize') {
-        answer($id, {capabilities => {textDocumentSync => 1, hoverProvider => JSON::PP::true, definitionProvider => JSON::PP::true, referencesProvider => JSON::PP::true, documentHighlightProvider => JSON::PP::true, completionProvider => {}}});
+        answer($id, {capabilities => {textDocumentSync => 1, hoverProvider => JSON::PP::true, definitionProvider => JSON::PP::true, referencesProvider => JSON::PP::true, renameProvider => {prepareProvider => JSON::PP::true}, documentHighlightProvider => JSON::PP::true, completionProvider => {}}});
     } elsif ($method eq 'textDocument/didOpen') {
         $texts{$file} = $params->{textDocument}{text};
     } elsif ($method eq 'textDocument/didChange') {
@@ -93,7 +93,7 @@ while (defined(my $header = <STDIN>)) {
         my $top = {line => 0, character => 0};
         my $line = qq(import { $params->{label} } from "$params->{data}{source}";\n);
         answer($id, {%$params, additionalTextEdits => [{range => {start => $top, end => $top}, newText => $line}]});
-    } elsif ($method =~ /^textDocument\/(hover|definition|references|documentHighlight)$/) {
+    } elsif ($method =~ /^textDocument\/(hover|definition|references|documentHighlight|prepareRename|rename)$/) {
         my $asked = $1;
         my $line = (split /\n/, $texts{$file}, -1)[$params->{position}{line}];
         my $at = $params->{position}{character};
@@ -112,7 +112,11 @@ while (defined(my $header = <STDIN>)) {
             answer($id, \@uses);
             next;
         }
-        if ($asked eq 'references') {
+        if ($asked eq 'prepareRename') {
+            answer($id, defined $word ? {placeholder => $word} : undef);
+            next;
+        }
+        if ($asked eq 'references' || $asked eq 'rename') {
             my ($dir, @uses) = (dirname($file) =~ s{^file://}{}r);
             for my $path (defined $word ? glob "$dir/*.ts" : ()) {
                 open(my $lines, '<', $path) or next;
@@ -122,6 +126,12 @@ while (defined(my $header = <STDIN>)) {
                     }
                 }
                 close($lines);
+            }
+            if ($asked eq 'rename') {
+                my %changes;
+                push @{$changes{$_->{uri}}}, {range => $_->{range}, newText => $params->{newName}} for @uses;
+                answer($id, {changes => \%changes});
+                next;
             }
             answer($id, \@uses);
             next;

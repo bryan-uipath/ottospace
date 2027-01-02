@@ -207,6 +207,7 @@ impl Model {
                     | InlineInput::Design { .. }
                     | InlineInput::Packet { .. }
                     | InlineInput::Board { .. }
+                    | InlineInput::Rename { .. }
             );
             !in_pane
         });

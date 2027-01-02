@@ -186,7 +186,7 @@ impl Workspace {
             // The picker and the palette are never open together.
             "picker" | "palette" => self.picker_field.clone(),
             "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design" | "name"
-            | "packet" | "board" | "file" => self.inline_field.clone(),
+            | "packet" | "board" | "rename" | "file" => self.inline_field.clone(),
             "inspector" => self.inspector_field.clone(),
             "slot" => self.slot_field.clone(),
             // Drawn beside the composer: each its own.

@@ -164,6 +164,11 @@ impl Model {
         self.viewers.iter().filter(|(_, view)| view.file.as_deref() == Some(file)).map(|(id, _)| *id).collect()
     }
 
+    /// Save `save` on its way is of the text `file`'s panes have.
+    pub fn saves_as(&self, file: &str, save: u64) -> bool {
+        self.buffers.get(file).and_then(|doc| doc.saving).is_some_and(|(id, _)| id == save)
+    }
+
     /// True if viewer `pane`'s file's text has unsaved changes.
     pub fn viewer_dirty(&self, pane: PaneId) -> bool {
         self.doc(pane).is_some_and(|doc| doc.buffer.dirty())
@@ -663,7 +668,7 @@ impl Model {
         file.into_iter().for_each(|file| self.save_text(file, anyway, effects));
     }
 
-    fn save_text(&mut self, file: String, anyway: bool, effects: &mut Vec<Effect>) {
+    pub(super) fn save_text(&mut self, file: String, anyway: bool, effects: &mut Vec<Effect>) {
         let save = self.saves + 1;
         let Some(doc) = self.buffers.get_mut(&file) else { return };
         if doc.saving.is_some() || (!anyway && (doc.conflict.is_some() || !doc.buffer.dirty())) {
@@ -675,11 +680,13 @@ impl Model {
         let text = Arc::from(doc.buffer.text());
         self.saves = save;
         let in_place = self.program_holds(&file);
-        effects.push(Effect::SaveFile { file, text, save, expect, in_place });
+        let renames = self.language.writes.contains(&save);
+        effects.push(Effect::SaveFile { file, text, save, expect, in_place, renames });
     }
 
     /// What the shell's write `save` of file `file` did.
     pub(super) fn viewer_saved(&mut self, file: &str, save: u64, saved: Saved, effects: &mut Vec<Effect>) {
+        let renamed = self.rename_written(file, save, &saved, effects);
         let Some(doc) = self.buffers.get_mut(file) else { return };
         let Some((_, revision)) = doc.saving.filter(|(id, _)| *id == save) else { return };
         doc.saving = None;
@@ -703,7 +710,9 @@ impl Model {
             }
             Saved::Failed { why } => {
                 doc.failed = Some(doc.buffer.version());
-                effects.push(Effect::Notice { text: format!("Not saved: {why}") })
+                if !renamed {
+                    effects.push(Effect::Notice { text: format!("Not saved: {why}") })
+                }
             }
         }
         // Closed meanwhile, and not written as it was: its page is back, to ask.

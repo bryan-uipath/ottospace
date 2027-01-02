@@ -2980,8 +2980,8 @@ impl Workspace {
         self.save_ideas(|this, action| {
             for effect in this.model.update(action.sent_by(Origin::System)) {
                 match effect {
-                    Effect::SaveFile { file, text, save, expect, in_place } => {
-                        this.save_file(&file, text, save, expect, in_place)
+                    Effect::SaveFile { file, text, save, expect, in_place, renames } => {
+                        this.save_file(&file, text, save, expect, [in_place, renames])
                     }
                     Effect::IdeaDrop { file } => projects::drop_empty(Path::new(&file)),
                     _ => {}
@@ -3462,7 +3462,8 @@ impl Workspace {
                 Effect::LanguagePlace { .. }
                 | Effect::LanguageRead { .. }
                 | Effect::LanguageAsk { .. }
-                | Effect::LanguageAdds { .. } => self.language_effect(effect),
+                | Effect::LanguageAdds { .. }
+                | Effect::LanguageRename { .. } => self.language_effect(effect),
                 Effect::ConfigTsOn { .. }
                 | Effect::ConfigTsOff
                 | Effect::ConfigTsTry { .. }
@@ -3897,9 +3898,10 @@ impl Workspace {
                 }
                 Effect::DiffFolded { pane, was, held } => self.diff_folded(*pane, was, *held, cx),
                 Effect::IdeaDrop { file } => projects::drop_empty(Path::new(file)),
-                Effect::SaveFile { file, text, save, expect, in_place } => {
-                    self.save_file(file, text.clone(), *save, *expect, *in_place)
+                Effect::SaveFile { file, text, save, expect, in_place, renames } => {
+                    self.save_file(file, text.clone(), *save, *expect, [*in_place, *renames])
                 }
+                Effect::SaveClosed { writes } => self.save_closed(writes.clone()),
                 Effect::ProgramEdited { ticket, end } => self.program_edited(*ticket, *end),
                 Effect::ChooseFile { axis, new_tab } => self.choose_file(*axis, *new_tab, window, cx),
                 Effect::Clip { text } => self.copy_text(text.clone(), None, Verb::Copied, cx),
@@ -12847,6 +12849,7 @@ impl Workspace {
                 Some(InlineInput::Project { .. }) => ("", "↵ make · esc cancels"),
                 Some(InlineInput::Todo { .. }) => ("", "↵ add, then the next · esc ends"),
                 Some(InlineInput::Address { .. }) => ("", "↵ go · esc cancels"),
+                Some(InlineInput::Rename { .. }) => ("", "↵ rename everywhere · esc cancels"),
                 Some(InlineInput::Own { ref offer, .. }) => match offer.input.as_ref().is_some_and(|input| input.again) {
                     true => ("", "↵ add, then the next · esc ends"),
                     false => ("", "↵ done · esc cancels"),

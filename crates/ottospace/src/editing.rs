@@ -12,10 +12,11 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::channel;
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{Context, KeyDownEvent, Window, div, prelude::*, px};
 use ottospace_core::caret::{self, Choice, Conflict, Input, Saved};
+use ottospace_core::model::rename::Write;
 use ottospace_core::{Action, Origin, PaneId, theme};
 
 use crate::Workspace;
@@ -91,6 +92,19 @@ pub(crate) fn write_safely(
     in_place: bool,
     between: impl FnOnce(),
 ) -> Saved {
+    write(path, text, expect, in_place, false, between)
+}
+
+/// As `write_safely`. `theirs_stays`: with nobody to ask, a write that landed after the check is put back, and a file
+/// with other hard links is not written.
+fn write(
+    path: &str,
+    text: &str,
+    expect: caret::Stamp,
+    in_place: bool,
+    theirs_stays: bool,
+    between: impl FnOnce(),
+) -> Saved {
     let failed = |err: io::Error| Saved::Failed { why: err.to_string() };
     let real = match fs::canonicalize(path) {
         Ok(real) => real,
@@ -115,6 +129,9 @@ pub(crate) fn write_safely(
     let now = stamp_of(&meta);
     if now != expect {
         return Saved::Changed { stamp: now };
+    }
+    if theirs_stays && meta.nlink() > 1 {
+        return Saved::Failed { why: "it has a second name on disk".into() };
     }
     if in_place || meta.nlink() > 1 {
         between();
@@ -149,12 +166,12 @@ pub(crate) fn write_safely(
                 let _ = fs::remove_file(&temp);
                 return Saved::Written { stamp };
             }
-            match read_text(&temp) {
+            match read_text(&temp).filter(|_| !theirs_stays) {
                 Some(theirs) => {
                     let _ = fs::remove_file(&temp);
                     Saved::Displaced { theirs: Arc::from(theirs), stamp }
                 }
-                // Not text the viewer can hold: theirs put back, ours dropped, as if found changed.
+                // Not text the viewer can hold, or nobody is asked: theirs put back, ours dropped, as if found changed.
                 None => match swap(&temp, &real) {
                     Ok(true) if fs::symlink_metadata(&temp).ok().and_then(|meta| stamp_of(&meta)) == stamp => {
                         let _ = fs::remove_file(&temp);
@@ -208,6 +225,40 @@ fn written(mut file: fs::File, text: &str) -> io::Result<caret::Stamp> {
     Ok(stamp_of(&file.metadata()?))
 }
 
+/// A file's text, whole, and the stamp it had all along; none as `read_text`, if it changed meanwhile, or with other hard
+/// links: a write could reach out of its checkout.
+pub(crate) fn text_and_stamp(path: &Path) -> Option<(Arc<str>, caret::Stamp)> {
+    let stamp =
+        || fs::metadata(path).ok().filter(|meta| meta.is_file() && meta.nlink() == 1).and_then(|meta| stamp_of(&meta));
+    let was = stamp()?;
+    let text = read_text(path)?;
+    (stamp() == Some(was)).then(|| (text.into(), Some(was)))
+}
+
+/// Why a rename may not write `path`: a hard link could reach out of its checkout, and a save needs its folder too.
+pub(crate) fn not_to_write(path: &Path) -> Option<&'static str> {
+    match fs::metadata(path) {
+        Ok(meta) if meta.nlink() == 1 => {}
+        Ok(_) => return Some("has a second name on disk"),
+        Err(_) => return Some("could not be read"),
+    }
+    // SAFETY: a NUL-terminated path that lives through the call.
+    let may = |path: &Path| {
+        CString::new(path.as_os_str().as_bytes())
+            .is_ok_and(|path| unsafe { libc::access(path.as_ptr(), libc::W_OK) } == 0)
+    };
+    (!may(path) || !path.parent().is_some_and(may)).then_some("may not be written")
+}
+
+/// `path` was written, moved or relinked at `time` or after: its change time, which no program sets, says so.
+pub(crate) fn changed_since(path: &Path, time: SystemTime) -> bool {
+    let changed = |meta: fs::Metadata| {
+        Some(Duration::new(u64::try_from(meta.ctime()).ok()?, u32::try_from(meta.ctime_nsec()).ok()?))
+    };
+    let changed = fs::metadata(path).ok().and_then(changed);
+    changed.zip(time.duration_since(UNIX_EPOCH).ok()).is_none_or(|(changed, time)| changed >= time)
+}
+
 /// A displaced file's text, whole; none if it is past the viewer's cap or not UTF-8.
 fn read_text(path: &Path) -> Option<String> {
     let mut bytes = Vec::new();
@@ -230,14 +281,38 @@ pub(crate) fn edit_name(event: &KeyDownEvent) -> Option<String> {
 
 impl Workspace {
     /// `Effect::SaveFile`: `text` written to file `file` on a thread; `ViewerSaved` once done.
-    pub(crate) fn save_file(&mut self, file: &str, text: Arc<str>, save: u64, expect: caret::Stamp, in_place: bool) {
+    pub(crate) fn save_file(
+        &mut self,
+        file: &str,
+        text: Arc<str>,
+        save: u64,
+        expect: caret::Stamp,
+        [in_place, renames]: [bool; 2],
+    ) {
         let (send, saving) = channel();
         let path = file.to_string();
         std::thread::spawn(move || {
-            let _ = send.send(write_safely(&path, &text, expect, in_place, || {}));
+            let _ = send.send(write(&path, &text, expect, in_place, renames, || {}));
             ottospace_mac::wake::post();
         });
         self.saves.push((file.to_string(), save, saving));
+    }
+
+    /// `Effect::SaveClosed`: one after another on a thread, each said as `save_file`'s.
+    pub(crate) fn save_closed(&mut self, writes: Vec<Write>) {
+        let (sends, saves): (Vec<_>, Vec<_>) = (writes.iter())
+            .map(|write| {
+                let (send, saving) = channel();
+                (send, (write.file.clone(), write.save, saving))
+            })
+            .unzip();
+        self.saves.extend(saves);
+        std::thread::spawn(move || {
+            for (Write { file, text, expect, .. }, send) in writes.iter().zip(sends) {
+                let _ = send.send(write(file, text, *expect, false, true, || {}));
+            }
+            ottospace_mac::wake::post();
+        });
     }
 
     /// Each tick: the saves done, said to the core. One that found the file changed reads it again.
@@ -252,16 +327,19 @@ impl Workspace {
             Err(std::sync::mpsc::TryRecvError::Disconnected) => false,
         });
         for (file, save, saved) in done {
-            self.save_seen(&file, &saved);
+            self.save_seen(&file, save, &saved);
             self.dispatch(Action::ViewerSaved { file, save, saved }, Origin::System, window, cx);
             cx.notify();
         }
     }
 
     /// What a save of `file` did, to every pane on it.
-    fn save_seen(&mut self, file: &str, saved: &Saved) {
+    fn save_seen(&mut self, file: &str, save: u64, saved: &Saved) {
+        let own = self.model.saves_as(file, save);
         for pane in self.model.file_viewers(file) {
             match saved {
+                // A rename's, queued before the pane was on it: what it shows is from before.
+                Saved::Written { .. } if !own => self.viewer_reread(pane),
                 // What it wrote is no change to read again.
                 Saved::Written { stamp } | Saved::Displaced { stamp, .. } => self.viewer_written(pane, *stamp),
                 Saved::Changed { .. } => self.viewer_reread(pane),
@@ -279,7 +357,7 @@ impl Workspace {
             for (file, save, saving) in std::mem::take(&mut self.saves) {
                 match saving.recv_timeout(std::time::Duration::from_secs(2)) {
                     Ok(saved) => {
-                        self.save_seen(&file, &saved);
+                        self.save_seen(&file, save, &saved);
                         act(self, Action::ViewerSaved { file, save, saved });
                     }
                     Err(_) => self.saves.push((file, save, saving)),
@@ -510,6 +588,24 @@ mod tests {
         assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o7777, 0o664);
         // Nothing left beside it.
         assert_eq!(fs::read_dir(&d.0).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn a_closed_files_write_leaves_one_that_came_between_and_a_second_name() {
+        let dir = dir("closed");
+        let (file, second) = (dir.0.join("a.ts"), dir.0.join("b.ts"));
+        let path = file.to_str().unwrap();
+        fs::write(&file, "tide\n").unwrap();
+        let (_, stamp) = text_and_stamp(&file).unwrap();
+        let saved = write(path, "swell\n", stamp, false, true, || fs::write(&file, "theirs\n").unwrap());
+        assert!(matches!(saved, Saved::Changed { .. }), "{saved:?}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "theirs\n");
+        assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 1, "nothing left beside it");
+        fs::hard_link(&file, &second).unwrap();
+        assert!(text_and_stamp(&file).is_none());
+        let saved = write(path, "swell\n", stamp_now(&file), false, true, || {});
+        assert!(matches!(saved, Saved::Failed { .. }), "{saved:?}");
+        assert_eq!(fs::read_to_string(&second).unwrap(), "theirs\n");
     }
 
     #[test]

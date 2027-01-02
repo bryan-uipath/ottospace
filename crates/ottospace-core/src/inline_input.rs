@@ -101,6 +101,13 @@ pub enum InlineInput {
         #[serde(skip)]
         text: crate::edit::Field,
     },
+    /// A new name for what viewer `pane`'s caret is on is being typed in the card beside it (`model::rename`). The
+    /// user's alone; it is code, so never in the state.
+    Rename {
+        pane: PaneId,
+        #[serde(skip)]
+        text: crate::edit::Field,
+    },
     /// The line an action of a section of `config.ts` asks for is being typed in its list, for the row `key` or the section
     /// (`model::own_sections`). The user's alone; its words are never in the state.
     Own {
@@ -140,6 +147,7 @@ impl InlineInput {
             InlineInput::Name { .. } => "name",
             InlineInput::Packet { .. } => "packet",
             InlineInput::Board { .. } => "board",
+            InlineInput::Rename { .. } => "rename",
             InlineInput::Own { .. } => "own",
         }
     }
@@ -158,6 +166,7 @@ impl InlineInput {
             | InlineInput::Design { text, .. }
             | InlineInput::Packet { text, .. }
             | InlineInput::Board { text, .. }
+            | InlineInput::Rename { text, .. }
             | InlineInput::Own { text, .. }
             | InlineInput::Todo { text }
             | InlineInput::Name { text } => text,
@@ -177,6 +186,7 @@ impl InlineInput {
             | InlineInput::Design { text, .. }
             | InlineInput::Packet { text, .. }
             | InlineInput::Board { text, .. }
+            | InlineInput::Rename { text, .. }
             | InlineInput::Own { text, .. }
             | InlineInput::Todo { text }
             | InlineInput::Name { text } => text,
@@ -260,6 +270,7 @@ impl Model {
             Some(InlineInput::Name { .. }) => self.name_typed(),
             Some(InlineInput::Packet { .. }) => self.packet_submit(effects),
             Some(InlineInput::Board { .. }) => self.board_submit(effects),
+            Some(InlineInput::Rename { .. }) => self.rename_submit(effects),
             Some(InlineInput::File { .. }) => self.explorer_named(effects),
             Some(InlineInput::Own { .. }) => self.own_typed(effects),
             _ => {}

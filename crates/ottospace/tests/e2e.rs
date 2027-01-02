@@ -35249,6 +35249,40 @@ fn a_words_definition_is_gone_to_and_back_from() {
     assert_eq!(caret(&otto), (2, Some(6)));
 }
 
+/// F2 (`language`) names a word again in every file that uses it: one open, and one no pane shows, written on disk.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_word_is_renamed_in_every_file_by_the_language_server() {
+    let tsc = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/shots/language-hover/bin/tsc");
+    let home = user_folder("rename", "{}");
+    std::fs::create_dir_all(home.join("harbour/.git")).unwrap();
+    let repo = home.join("harbour").canonicalize().unwrap();
+    let settings = json!({
+        "restore_layout": false,
+        "editor": {"language_servers": {"typescript": tsc}},
+        "language_repos": [repo],
+    });
+    std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
+    let (file, far) = (repo.join("sail.ts"), repo.join("tides.ts"));
+    std::fs::write(&file, "tide();\ntide();\n").unwrap();
+    std::fs::write(&far, "export function tide() {}\n").unwrap();
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "language")];
+    let (otto, _) = editor_viewer_with("rename", &file, 2, &env);
+    assert_eq!(otto.raw(&json!({"cmd": "key", "keys": "f2"}).to_string())["ok"], false, "a client's");
+    otto.user_key("f2");
+    let naming = |o: &Otto| o.call(json!({"cmd": "state"}))["language"]["hover"]["naming"].clone();
+    otto.wait_for("its name to type over", |o| (naming(o)["was"] == "tide").then_some(()));
+    otto.user_key("1 enter");
+    otto.wait_for("no name", |o| naming(o)["wrong"].is_string().then_some(()));
+    otto.user_key("backspace s w e l l enter");
+    let read = |path: &Path| std::fs::read_to_string(path).unwrap();
+    otto.wait_for("both files written", |_| {
+        (read(&file) == "swell();\nswell();\n" && read(&far) == "export function swell() {}\n").then_some(())
+    });
+    let said = otto.call(json!({"cmd": "state"}))["language"]["hover"]["text"].clone();
+    assert_eq!(said, "Renamed to swell in 3 places of 2 files.");
+}
+
 /// ⌃Space (`language`) lists what may finish the word, under its start; typed on, it narrows; ↓ ↵ or a click
 /// takes one. A client's ⌃Space asks nothing.
 #[test]
