@@ -45040,6 +45040,8 @@ fn apps_section_design_changes_an_app_in_its_pane_and_keeps_or_undoes_it() {
         v.oninput = say;
         b.onclick = () => { b.value = "Pressed"; say(); };
         await taloplex.ready();
+        // Chromium drops a click before a page's first paint: it says what it shows after it.
+        while (!performance.getEntriesByType("paint").length) await new Promise((go) => setTimeout(go, 16));
         await say();
     </script>"##;
     std::fs::write(dir.join("index.html"), page).unwrap();
