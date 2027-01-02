@@ -41,8 +41,8 @@ pub(crate) struct UsersKeys {
     others: bool,
     /// What the list selects by the user's own steps alone, since they opened it. None: not the user's, or no list.
     row: Option<Selected>,
-    /// Since when Pair shows where ⌘↵ may take it, by the shell's clock (`pair_seen`). None: it doesn't.
-    pair_at: Option<u64>,
+    /// What a key gives now, and since when it was in front of them, by the shell's clock (`keys_seen`).
+    shown: Option<(Gives, u64)>,
     /// The pane the user's own step last put the keyboard in, while it is there.
     pane: Option<PaneId>,
 }
@@ -51,6 +51,13 @@ impl std::fmt::Debug for UsersKeys {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("UsersKeys")
     }
+}
+
+/// A yes that a key gives: ⌘↵ to a machine, ⌥⌘C to this pane's ask to copy.
+#[derive(Clone, Copy, PartialEq)]
+enum Gives {
+    Pair,
+    Copy(PaneId, u64),
 }
 
 /// The list's section and its selected row: its index says nothing once the rows change. No row: a section without any
@@ -73,9 +80,13 @@ impl Model {
                 | Action::SessionOpen { .. }
         );
         let goes_pane = matches!(sent.action, Action::Focus { .. });
-        // A section the user names, in a list no other opened: theirs, whatever slid under the selection before.
+        // A section the user names, new in a list no other opened: theirs, whatever slid under the selection before.
         let names = match sent.action {
-            Action::ToggleSection { section } if theirs && !self.users_keys.others => Some(section),
+            Action::ToggleSection { section }
+                if theirs && !self.users_keys.others && self.sidebar() != Some(section) =>
+            {
+                Some(section)
+            }
             _ => None,
         };
         let (was, focused, mode) = (self.keyed(), self.focused, self.mode());
@@ -84,7 +95,7 @@ impl Model {
         let clients = !theirs && sent.origin != Origin::System && self.users_keys.row.is_some();
         let row = if theirs || clients { self.selected() } else { None };
         let own_list = row.is_some() && row == self.users_keys.row;
-        let listed = self.list.is_some();
+        let (listed, terminal) = (self.list.is_some(), self.in_terminal());
         let user = theirs && (goes || !self.users_keys.others && (own_list || !listed));
         let outer = std::mem::replace(&mut self.users_keys.step, user);
         let mut effects = self.update_step(sent);
@@ -111,14 +122,16 @@ impl Model {
             )
         };
         let now = self.mode();
-        self.users_keys.others = menu(now) && if now == mode { self.users_keys.others } else { !user };
+        // The rail and a list are one mode: a client's step from one to the other opens it.
+        let same = now == mode && (theirs || self.list.is_some() == listed);
+        self.users_keys.others = menu(now) && if same { self.users_keys.others } else { !user };
         self.keys_taken_back(&mut effects);
-        if self.focused != focused || user && goes_pane {
+        // A terminal put in the pane they were in is one they did not go to.
+        if self.focused != focused || user && goes_pane || !terminal && self.in_terminal() {
             self.users_keys.pane = self.focused.filter(|_| user);
         }
-        if !self.pair_shows() {
-            self.users_keys.pair_at = None;
-        }
+        let gives = self.gives();
+        self.users_keys.shown.take_if(|(of, _)| gives != Some(*of));
         effects
     }
 
@@ -133,6 +146,37 @@ impl Model {
         !self.users_keys.others && self.selected().is_some_and(|now| self.users_keys.row == Some(now))
     }
 
+    fn in_terminal(&self) -> bool {
+        self.focused.and_then(|id| self.pane(id)).is_some_and(|pane| pane.kind == super::Kind::Terminal)
+    }
+
+    fn gives(&self) -> Option<Gives> {
+        let copy = self.copy_key().map(|(pane, ask)| Gives::Copy(pane, ask));
+        copy.or_else(|| self.pair_shows().then_some(Gives::Pair))
+    }
+
+    /// The shell's word after each step, and as its window comes or goes, by a clock that only goes forward: what a
+    /// key gives now is in front of the user. None: Taloplex is behind another app.
+    pub fn keys_seen(&mut self, now: Option<u64>) {
+        let gives = self.gives();
+        let kept = self.users_keys.shown.filter(|(of, _)| gives == Some(*of));
+        self.users_keys.shown = now.and_then(|now| kept.or(gives.map(|of| (of, now))));
+    }
+
+    /// In front of them a moment, so the key is never one pressed for what was there before.
+    fn gives_at(&self, now: u64) -> Option<Gives> {
+        let (of, at) = self.users_keys.shown?;
+        (self.gives() == Some(of) && now >= at.saturating_add(crate::copy_ask::GUARD_MS)).then_some(of)
+    }
+
+    /// `copy_key`, once ⌥⌘C may answer it.
+    pub fn copy_key_at(&self, now: u64) -> Option<(PaneId, u64)> {
+        match self.gives_at(now)? {
+            Gives::Copy(pane, ask) => Some((pane, ask)),
+            Gives::Pair => None,
+        }
+    }
+
     /// The pane whose program asks to copy, and the ask, that ⌥⌘C answers: in the terminal the user put the keyboard
     /// in, so a client that moves it has them answer no other program's.
     pub fn copy_key(&self) -> Option<(PaneId, u64)> {
@@ -145,20 +189,12 @@ impl Model {
     pub fn pair_shows(&self) -> bool {
         let allowed = matches!(self.pairing, Some(crate::workers::Pairing::Compare { allowed: true, .. }));
         let shown = allowed && self.sidebar() == Some(Section::Machines) && self.mode() == Mode::List;
-        shown && !self.ask_covered() && self.list_is_users()
+        shown && self.curtain.is_none() && !self.ask_covered() && self.list_is_users()
     }
 
-    /// The shell's word after each step, by a clock that only goes forward: Pair's moment on show starts.
-    pub fn pair_seen(&mut self, now: u64) {
-        if self.pair_shows() {
-            self.users_keys.pair_at.get_or_insert(now);
-        }
-    }
-
-    /// ⌘↵ is Pair: on show a moment (`pair_seen`), so never pressed for what was there before.
+    /// ⌘↵ is Pair.
     pub fn pair_key(&self, now: u64) -> bool {
-        let seen = self.users_keys.pair_at.is_some_and(|at| now >= at.saturating_add(crate::copy_ask::GUARD_MS));
-        seen && self.pair_shows()
+        self.gives_at(now) == Some(Gives::Pair)
     }
 
     /// A request that waits where the user did not put the keyboard: it goes back to the pane it came from.
@@ -376,6 +412,27 @@ mod tests {
         }
     }
 
+    /// A client puts Tasks in the user's list; the user's own key for Tasks, under the key reference, does nothing: not
+    /// theirs by that.
+    #[test]
+    fn a_section_key_that_does_nothing_makes_no_clients_list_the_users() {
+        let tasks = || Action::ToggleSection { section: Section::Tasks };
+        let at = {
+            let (m, of) = listed(Section::Tasks);
+            m.list_rows().iter().position(|row| *row == ListRow::Task(of.task().unwrap())).unwrap()
+        };
+        let (mut m, _) = listed(Section::Machines);
+        m.update(Action::FocusList);
+        m.update(tasks().sent_by(Origin::Socket));
+        m.list = Some(at);
+        for action in [Action::ToggleKeys, tasks(), Action::ToggleKeys] {
+            m.update(action);
+        }
+        assert_eq!((m.sidebar(), m.mode(), m.list), (Some(Section::Tasks), Mode::List, Some(at)));
+        m.update(Action::ListChoose { axis: Axis::Right });
+        assert!(!answers(&m));
+    }
+
     /// The selected row goes, and the request's slides under the selection: by a client, or by nobody.
     #[test]
     fn a_request_that_slides_under_the_selection_gets_no_keyboard() {
@@ -495,6 +552,48 @@ mod tests {
             Action::CopyAsked { pane: 1, text: "x".repeat(crate::copy_ask::MOST + 1), now: 9 }.sent_by(Origin::System),
         );
         assert_eq!(m.copy_key(), None, "refused already: nothing to copy");
+    }
+
+    /// A client puts a terminal in the empty pane the user is in: its program's ask is not one they went to.
+    #[test]
+    fn a_terminal_a_client_puts_in_the_users_pane_gives_its_copy_no_key() {
+        for by in [Origin::Socket, Origin::User] {
+            let mut m = Model::default();
+            m.update(Action::Split { axis: Axis::Right, kind: Kind::Empty });
+            m.update(Action::Focus { pane: 1 });
+            m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(by));
+            assert!(m.focused == Some(1) && m.in_terminal(), "filled: {:?}", m.panes);
+            m.update(Action::CopyAsked { pane: 1, text: "x".into(), now: 5 }.sent_by(Origin::System));
+            assert_eq!(m.copy_key().is_some(), by == Origin::User, "{by:?}");
+        }
+    }
+
+    /// The ask under ⌥⌘C changes while something covers it, or Taloplex is behind another app: in front a moment first.
+    #[test]
+    fn a_copy_takes_its_key_only_after_a_moment_in_front() {
+        let moment = crate::copy_ask::GUARD_MS;
+        let asked = |text: &str| Action::CopyAsked { pane: 1, text: text.into(), now: 0 }.sent_by(Origin::System);
+        let mut m = Model::default();
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        m.update(asked("a"));
+        m.keys_seen(Some(1_000));
+        let ready = |m: &Model, at| (m.copy_key_at(at + moment - 1).is_some(), m.copy_key_at(at + moment).is_some());
+        assert_eq!(ready(&m, 1_000), (false, true));
+        for _ in 0..2 {
+            m.update(Action::ToggleKeys.sent_by(Origin::Socket));
+        }
+        assert_eq!(m.copy_key_at(u64::MAX), None, "covered between two of the shell's words");
+        m.update(Action::ToggleKeys.sent_by(Origin::Socket));
+        m.update(asked("b"));
+        m.keys_seen(Some(2_000));
+        assert_eq!(m.copy_key_at(u64::MAX), None, "covered");
+        m.update(Action::ToggleKeys.sent_by(Origin::Socket));
+        m.keys_seen(Some(9_000));
+        assert_eq!(ready(&m, 9_000), (false, true));
+        m.keys_seen(None);
+        assert_eq!(m.copy_key_at(u64::MAX), None, "behind another app");
+        m.keys_seen(Some(20_000));
+        assert_eq!(ready(&m, 20_000), (false, true));
     }
 
     /// The user's place under the key reference stays theirs, though a client closes it.

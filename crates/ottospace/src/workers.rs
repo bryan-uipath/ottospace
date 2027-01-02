@@ -1520,11 +1520,22 @@ impl Workspace {
         m.sidebar() == Some(ottospace_core::Section::Machines) && m.list.is_some() && !m.keys
     }
 
+    /// What a key gives is in front of the user (`Model::keys_seen`), while a window of ours is active. A test's never is.
+    pub(crate) fn keys_seen(&mut self, active: bool) {
+        let front = active || std::env::var_os("OTTOSPACE_E2E").is_some();
+        self.model.keys_seen(front.then(crate::loop_ms));
+    }
+
+    /// The dialog takes the user's keys: nothing over it, nor a field of theirs in a pane beside it.
+    fn pairing_takes_keys(&self) -> bool {
+        self.pairing_has_keys() && self.model.mode() == ottospace_core::model::Mode::List && !self.model.ask_covered()
+    }
+
     /// ⌘↵ over the digits: Pair, once the worker allowed it (`pair_key`). True: taken, as it is while they show
     /// with nothing over them.
     pub(crate) fn pair_confirm_key(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
         let compares = matches!(self.model.pairing, Some(core_workers::Pairing::Compare { .. }));
-        if !compares || !self.pairing_has_keys() || self.model.ask_covered() {
+        if !compares || !self.pairing_takes_keys() {
             return false;
         }
         if self.input == Origin::User && self.model.pair_key(crate::loop_ms()) {
@@ -1542,8 +1553,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> bool {
         let typing = matches!(self.model.pairing, Some(core_workers::Pairing::Code { .. }));
-        let sneak = self.model.sneak.is_some();
-        if self.model.pairing.is_none() || self.input != Origin::User || !self.pairing_has_keys() || sneak {
+        if self.model.pairing.is_none() || self.input != Origin::User || !self.pairing_takes_keys() {
             return false;
         }
         // Pair pressed, both saving the key: esc cancels nothing (it would leave it paired).

@@ -191,8 +191,8 @@ fn split_by(tag: &str, level_ok: fn(&str) -> bool) -> (&str, Option<&str>) {
     }
 }
 
-/// A permission mode the user may pick for an agent (`structured.set_mode`), by the CLI's name for
-/// it. Never the one that asks nothing (`bypassPermissions`).
+/// A permission mode the user may pick for an agent, by Claude Code's name for it; what it is in Codex:
+/// `Terminal::modes`. Never the one that asks nothing (`bypassPermissions`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Permission {
     #[serde(rename = "manual")]
@@ -209,7 +209,6 @@ impl Permission {
     /// In the order the pickers list them.
     pub const ALL: [Permission; 4] = [Permission::Manual, Permission::AcceptEdits, Permission::Plan, Permission::Auto];
 
-    /// As the CLI takes it.
     pub fn id(self) -> &'static str {
         match self {
             Permission::Manual => "manual",
@@ -234,10 +233,10 @@ impl Permission {
     }
 }
 
-/// The arguments that start `runner` in `mode`: `--permission-mode plan`. None for a runner that takes none.
+/// The arguments that start `runner` in `mode`: `--permission-mode plan`.
 pub fn permission_args(runner: RunnerId, mode: Option<Permission>) -> Vec<String> {
-    let flag = runner.spec().terminal.mode_flag.zip(mode);
-    flag.map(|(flag, mode)| vec![flag.to_string(), mode.id().to_string()]).unwrap_or_default()
+    let at = mode.and_then(|mode| Permission::ALL.iter().position(|known| *known == mode));
+    at.map(|at| runner.spec().terminal.modes[at].iter().map(|arg| arg.to_string()).collect()).unwrap_or_default()
 }
 
 /// The arguments that run `runner` at `effort` (`RunnerSpec::effort`): `--effort high`, `-c
@@ -904,11 +903,11 @@ impl Start {
         }
     }
 
-    /// Its mode's arguments: `Launch::mode_args`, or the one a resume goes on in.
-    pub fn mode_args(&self) -> Vec<String> {
+    /// The permission mode picked for it. `None`: the CLI's own, or a run that asks nothing.
+    pub fn permission(&self) -> Option<Permission> {
         match self {
-            Start::New(launch) => launch.mode_args(),
-            Start::Resume { runner, permission, .. } => permission_args(*runner, *permission),
+            Start::New(launch) => launch.permission.filter(|_| !launch.bypass),
+            Start::Resume { permission, .. } => *permission,
         }
     }
 
@@ -1598,11 +1597,22 @@ mod tests {
         let args = |launch: &Launch| launch.command(uuid, None, None).map(|c| c.args).unwrap_or_default();
         let has = |args: &[String], flag: &str| args.iter().any(|arg| arg == flag);
         assert!(!has(&args(&ask), "bypassPermissions") && ask.mode_args().is_empty());
-        // A picked permission mode; a run that asks nothing keeps to its own; Codex takes none.
+        // A picked permission mode; a run that asks nothing keeps to its own.
         let plan = Launch { permission: Some(Permission::Plan), ..ask.clone() };
         assert_eq!(plan.mode_args(), ["--permission-mode", "plan"]);
         assert_eq!(Launch { bypass: true, ..plan.clone() }.mode_args(), ["--permission-mode", "bypassPermissions"]);
-        assert_eq!(Launch { runner: RunnerId::Codex, ..plan }.mode_args(), [""; 0]);
+        let codex = |mode| permission_args(RunnerId::Codex, Some(mode)).join(" ");
+        for (mode, reviewer, sandbox) in [
+            (Permission::Manual, "user", "read-only"),
+            (Permission::AcceptEdits, "user", "workspace-write"),
+            (Permission::Plan, "user", "read-only"),
+            (Permission::Auto, "auto_review", "workspace-write"),
+        ] {
+            let is = format!(
+                "-c approval_policy=\"on-request\" -c approvals_reviewer=\"{reviewer}\" -c sandbox_mode=\"{sandbox}\""
+            );
+            assert_eq!(codex(mode), is);
+        }
         assert_eq!(
             (Permission::named("default"), Permission::named("bypassPermissions")),
             (Some(Permission::Manual), None)
