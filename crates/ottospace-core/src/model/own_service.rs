@@ -149,8 +149,8 @@ impl Model {
         stops: bool,
         effects: &mut Vec<Effect>,
     ) {
-        // Of a text that is not on any more, or is taken back: nothing.
-        if self.config_ts.on.as_ref() != Some(&hash) || self.config_ts.undoing {
+        // Of a text that is not on any more: nothing.
+        if self.config_ts.on.as_ref() != Some(&hash) {
             return;
         }
         let Some(own) = self.config_ts_services().iter().find(|own| own.id == id) else { return };
@@ -164,7 +164,8 @@ impl Model {
             Some(why) if first && last.took < SOON => Some(format!("{title} failed: {why}")),
             _ => None,
         };
-        if let Some(text) = card {
+        // Of a text being taken back: kept with no card, as it may yet stay on.
+        if let Some(text) = card.filter(|_| !self.config_ts.undoing) {
             effects.push(Effect::ConfigTsFailed { title: Some(yes(&id)), text });
         }
         self.own_services.insert(id.clone(), Held { hash, failed: why.is_some(), stopped: stops });
@@ -299,9 +300,12 @@ mod tests {
         assert_eq!(m.services_run(), [("b".to_string(), "push".to_string())]);
         m.update(Action::ConfigTs(Step::Undo).sent_by(Origin::User));
         assert!(ids(&m).is_empty());
-        assert!(ended(&mut m, "b", 20, Some("late"), true).is_empty());
         step(&mut m, Step::NotUndone);
         assert_eq!(m.services_run(), [("b".to_string(), "push".to_string())], "its disk was full: all stays");
+        m.update(Action::ConfigTs(Step::Undo).sent_by(Origin::User));
+        assert!(ended(&mut m, "b", 20, Some("late"), true).is_empty());
+        step(&mut m, Step::NotUndone);
+        assert!(m.services_run().is_empty() && m.services_stand()[0].stopped, "its last crash is not lost");
         m.update(Action::ConfigTs(Step::Undo).sent_by(Origin::User));
         // The file is back.
         step(&mut m, Step::Read { file: hash("a"), on: hash("a"), reloads: true, saved: true, items });

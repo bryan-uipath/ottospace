@@ -18,9 +18,7 @@ process.on("unhandledRejection", fail);
 process.on("uncaughtException", fail);
 
 try {
-  // Turned off as this started: nothing of the file runs.
-  await mayBegin();
-  // A loop stops this, and Taloplex ends the process. From here: the file may wait for a network as it is read.
+  // A loop stops this, and Taloplex ends the process. From here: the file may wait for a network before it is read and as it is.
   setInterval(() => {
     try {
       alive();
@@ -28,6 +26,8 @@ try {
       process.exit(0);
     }
   }, 5000);
+  // Turned off as this started: nothing of the file runs.
+  await mayBegin();
   await import("./config.ts");
   const chosen = services.find((service) => service.id === process.argv[2]);
   if (!chosen) throw new Error("config.ts did not register it this time");
