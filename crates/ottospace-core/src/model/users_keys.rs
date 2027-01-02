@@ -189,11 +189,22 @@ impl Model {
         self.copy_asks.get(&pane).filter(|ask| !ask.too_large).map(|ask| (pane, ask.id))
     }
 
+    /// The pairing takes Esc, ↵ and ⌘↵: Machines' list has the keyboard, and nothing over it takes one of them (a
+    /// menu, the Curtain, Ask's card with a proposal).
+    pub fn pairing_keys(&self) -> bool {
+        let listed = self.pairing.is_some() && self.sidebar() == Some(Section::Machines);
+        let over = || {
+            let ask = self.ask_keys();
+            let asks = ask.escape || ask.enter || ask.send;
+            asks || self.ask_covered() || self.agent.menu.is_some() || self.curtain.is_some()
+        };
+        listed && self.list.is_some() && self.mode() == Mode::List && !over()
+    }
+
     /// Pair shows, allowed on the worker, in the Machines list the user opened, with nothing over it.
     pub fn pair_shows(&self) -> bool {
         let allowed = matches!(self.pairing, Some(crate::workers::Pairing::Compare { allowed: true, .. }));
-        let shown = allowed && self.sidebar() == Some(Section::Machines) && self.mode() == Mode::List;
-        shown && self.curtain.is_none() && !self.ask_covered() && self.list_is_users()
+        allowed && self.pairing_keys() && self.list_is_users()
     }
 
     /// ⌘↵ is Pair.
