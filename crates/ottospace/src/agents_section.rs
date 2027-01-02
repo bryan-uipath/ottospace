@@ -129,7 +129,7 @@ impl Workspace {
             .children(memory)
             .children(edit)
             .child(menu);
-        let fold_key = key.clone();
+        let (fold_key, row_of) = (key.clone(), ListRow::Agent(key.clone()));
         sidebar_row(("agent-head", at), selected)
             .group("agent-row")
             .child(fold)
@@ -141,6 +141,10 @@ impl Workspace {
             .child(hovered)
             .child(mark(&self.marks, Mark::AgentRow(at)))
             .child(self.controls.mark(format!("agent-fold:{key}")))
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(move |this, e, window, cx| this.right_click_menu(&row_of, e, window, cx)),
+            )
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.dispatch(Action::AgentFold { name: fold_key.clone(), fold: None }, this.input, window, cx);
             }))

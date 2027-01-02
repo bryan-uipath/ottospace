@@ -145,6 +145,12 @@ impl Workspace {
         if let MenuOf::Row(ListRow::RepoHead(path)) = row {
             return Some(format!("repo-fold:{path}"));
         }
+        if let MenuOf::Row(ListRow::Agent(key)) = row {
+            return Some(format!("agent-fold:{key}"));
+        }
+        if let MenuOf::Row(ListRow::RoutineRun(id)) = row {
+            return Some(format!("routine-runrow:{id}"));
+        }
         if let MenuOf::Row(row) = row {
             return self.note_control(row);
         }
@@ -200,6 +206,18 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.open_menu_in(row, Some(at), false, window, cx);
+    }
+
+    /// A right click on a list's row: the menu its ⋯ opens, at the pointer.
+    pub(crate) fn right_click_menu(
+        &mut self,
+        row: &ListRow,
+        e: &MouseDownEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.stop_propagation();
+        self.open_row_menu_at(MenuOf::Row(row.clone()), e.position, window, cx);
     }
 
     /// Opens `row`'s menu at the pointer `at` (a right click's). Refused, the open menu keeps its

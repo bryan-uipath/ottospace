@@ -8725,6 +8725,15 @@ fn the_agents_section_lists_each_agent_what_it_runs_and_its_tasks() {
     let colours: Vec<&Value> = rows.iter().map(|r| &r["colour"]).collect();
     assert_eq!(colours, [&json!(0), &json!(1), &json!(2), &json!(3)]);
     let row = at(rect(&rows[3]["row"]), 0.3, 0.5);
+    // A right click opens the same menu as his ⋯.
+    for action in ["down", "up"] {
+        let (x, y) = (row[0], row[1]);
+        otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": x, "y": y, "as": "user"}));
+    }
+    otto.wait_for("its colours by a right click", |o| {
+        (o.drawn()["row_menu"]["items"][7]["label"] == "teal").then_some(())
+    });
+    otto.call(json!({"cmd": "key", "keys": "escape", "as": "user"}));
     otto.call(json!({"cmd": "mouse", "action": "move", "x": row[0], "y": row[1], "as": "user"}));
     otto.user_click(at(otto.control("agent-menu:@bob"), 0.5, 0.5));
     let item = otto.wait_for("its colours", |o| {
@@ -48596,6 +48605,19 @@ fn a_routines_row_folds_its_last_five_runs_and_its_menu_opens_or_deletes_its_fil
         assert_eq!(labels, ["Open file", "Delete routine…"]);
         state
     };
+    // A right click on the row, or on a run's, opens the menu its ⋯ does.
+    let run = at(steady("routine-runrow:7"), 0.5, 0.5);
+    for (p, labels) in [([play[0] - 80.0, play[1] + play[3] / 2.0], "Open file, Delete routine…"), (run, "Discuss")] {
+        for action in ["down", "up"] {
+            let (x, y) = (p[0], p[1]);
+            otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": x, "y": y, "as": "user"}));
+        }
+        otto.wait_for(labels, |o| {
+            let items = o.drawn()["row_menu"]["items"].as_array()?.clone();
+            (items.iter().filter_map(|i| i["label"].as_str()).collect::<Vec<_>>().join(", ") == labels).then_some(())
+        });
+        otto.call(json!({"cmd": "key", "keys": "escape", "as": "user"}));
+    }
     let state = hover();
     otto.user_click(at(rect(&state["row_menu"]["items"][0]["rect"]), 0.5, 0.5));
     let viewed = otto.wait_for("its file in a viewer", |o| {
