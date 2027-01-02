@@ -291,6 +291,7 @@ impl Model {
         let elsewhere = self.keyboard_terminal().is_some() || self.keyboard_editor().is_some();
         if !elsewhere && self.dictate_unfocused().as_ref() == Some(target) {
             self.talk_keys(true, effects);
+            self.keys_stay_users();
         }
     }
 

@@ -25,9 +25,14 @@ own, unless the user asks for another look; the body has no padding. It can load
 nothing from outside: images and fonts only as data: URLs. Only if a change needs data from the web: list the host in \
 app.json beside it, {\"name\": …, \"uses\": {\"network\": {\"api.example.com\": {\"access\": \"read\"}}}} (\"write\" to send or \
 change anything there; whole public host names, the fewest that do; \
-for GitHub, \"api.github.com\" with \"login\": \"gh\" asks as the user, no token needed or given), then call taloplex.fetch. The user is asked at the first \
-call: draw and call taloplex.ready() before it, and show what to do when it fails with code not_approved or \
-unavailable; try again on a click, never in a loop. A redirect is not followed. A change that sends anything fails as unavailable until it is kept. Log slow or failing work with taloplex.log. All it may call of Taloplex is the global taloplex, \
+for GitHub, \"api.github.com\" with \"login\": \"gh\" asks as the user, no token needed or given), then call taloplex.fetch. The user is asked for all of \
+it as the app opens, and a call waits for the answer: draw and call taloplex.ready() before the first, and show what to do when it fails with code not_approved or \
+unavailable; try again on a click, never in a loop. A redirect is not followed. \
+Only if a change needs a link to a web page: list its site in app.json as well, \"uses\": {\"links\": [\"github.com\"]} (whole \
+names, https alone); then a plain <a href> opens it as the user clicks, beside the app or with ⌘ in their browser, and so \
+does taloplex.open(url) in a click's handler, one page a click. Any other link opens nothing, and in a draft none does: \
+say so rather than try another way. A site the user has not answered for is asked for, and once allowed they click again. Taloplex tells them why a site \
+did not open, so catch what taloplex.open throws (bad_input, not_approved, unavailable) and add no message. A change that sends anything fails as unavailable until it is kept. Log slow or failing work with taloplex.log. All it may call of Taloplex is the global taloplex, \
 an App of these types (what they say of config.ts is not for an app):\n\n";
 
 /// The builder on `model`, run in the draft's folder. No settings files are read: a user's allow rule

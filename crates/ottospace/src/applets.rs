@@ -72,6 +72,11 @@ impl Place {
         self.repo.is_some()
     }
 
+    /// For a repository's: which it is (`repository`). None: it can't be told, and nothing is asked or allowed.
+    fn repository(&self) -> Option<String> {
+        repository(&self.dir).filter(|_| self.in_a_repo())
+    }
+
     /// A repository's app that lists anything in `uses` (`asks`) keeps its data by checkout: a branch the user
     /// allowed nothing would read what another read with their leave.
     fn apart(&self, asks: bool) -> &Path {
@@ -109,15 +114,33 @@ impl Place {
     }
 }
 
+/// The app in `dir`, `<checkout>/.ottospace/apps/<folder>`, as all worktrees of that repository have it, by the
+/// checkout's git folder now (`grants::Use.repository`).
+fn repository(dir: &Path) -> Option<String> {
+    crate::repos::app_in(dir.ancestors().nth(3)?, dir.file_name()?.to_str()?)
+}
+
 /// What the thread that answers pages does, in order: an ask, or something once those before it are answered.
 enum Work {
     /// Its place, and in Design the `app.json` of the version loaded. Whose it is: the log hears of one that fails.
     Ask(PaneId, Who, Place, Option<Listed>, Ask),
-    /// An app's files as its page asks for the network: its id, its place, the `app.json` as above, and the page itself.
-    Look(String, Box<network::Call>, Place, Option<Listed>, Option<std::sync::Arc<[u8]>>),
+    /// An app's files as it opens, or its page asks for something; the `app.json` as above.
+    Look(Box<Look>, Option<Listed>),
     /// A page's error, of its document (`doc`), into the errors file beside what that document keeps. `bool`: a draft's.
     Erred(PaneId, String, Place, Option<Listed>, Box<Failure>, bool),
     Then(Box<dyn FnOnce() + Send>),
+}
+
+/// Whose files are looked at: app `app`'s, for its document `doc` in `pane`.
+struct Look {
+    app: String,
+    pane: PaneId,
+    doc: String,
+    /// None: it opened.
+    call: Option<Box<network::Call>>,
+    place: Place,
+    /// The page itself.
+    served: Option<Arc<[u8]>>,
 }
 
 /// In Design: the `app.json` loaded with the page, which the draft's folder may be past. None: the app's own, as
@@ -184,6 +207,8 @@ pub struct Reader {
     /// An errors file was written: the apps are read again, for their ⋯.
     erred: Arc<AtomicBool>,
     log: log::Told,
+    /// The app whose hover `i` shows, in list mode, and where its row was (`applet_about`).
+    about: Option<(String, gpui::Bounds<gpui::Pixels>)>,
 }
 
 /// A request's number, and what came of it.
@@ -234,10 +259,12 @@ impl Reader {
                         let dir = Bound::of(&mut bound, pane, &ask.doc, &place, design.as_ref()).data.clone();
                         (pane, who, dir, ask)
                     }
-                    Work::Look(app, call, place, design, served) => {
-                        let bound = Bound::of(&mut bound, call.pane, &call.ask.doc, &place, design.as_ref());
-                        let _ = look.send(call.look(app, &place, design, served, bound));
-                        web::PAINTED.ring();
+                    Work::Look(of, design) => {
+                        let bound = Bound::of(&mut bound, of.pane, &of.doc, &of.place, design.as_ref());
+                        if let Some(looked) = network::look(*of, design.as_ref(), bound) {
+                            let _ = look.send(looked);
+                            web::PAINTED.ring();
+                        }
                         continue;
                     }
                     Work::Erred(pane, doc, place, design, failure, draft) => {
@@ -277,8 +304,18 @@ impl Reader {
             fetched: channel(),
             erred,
             log: Default::default(),
+            about: None,
         }
     }
+}
+
+/// What an answer for the app at `place` is for: which folder the user's own is, or a repository's files as they are,
+/// read only if it `asks`.
+fn stamp(place: &Place, asks: bool) -> Option<String> {
+    if !place.in_a_repo() {
+        return ottospace_routines::applets::which(&place.dir);
+    }
+    asks.then(|| ottospace_routines::applets::contents(&place.dir)).flatten()
 }
 
 /// The rest of what `app`'s hover says: what it keeps, and whether a draft waits.
@@ -287,27 +324,55 @@ fn about(mut place: Place, mut app: App) -> (App, Place) {
     let drafts = || config::applet_draft(&app.id).and_then(|dir| ottospace_routines::applets::uses(&dir).ok());
     let asks = !app.about.uses.is_empty() || app.about.draft && drafts().is_some_and(|uses| !uses.is_empty());
     place.data = place.apart(asks).into();
+    app.about.repository = place.repository();
+    app.about.stamp = stamp(&place, asks).filter(|_| !place.in_a_repo() || app.about.repository.is_some());
     app.about.errors = place.errors(&app.id).is_some();
     app.about.data = place.data.join(STORE).symlink_metadata().map_or(0, |meta| meta.len());
     (app, place)
 }
 
-/// An app's hover: its file, when it changed, how big it is, what it keeps, a draft not kept.
-struct Card(App, String);
+/// An app's hover: whose it is, its file, when it changed, how big it is, what it keeps, a draft not kept, and each
+/// line it lists with the user's answer.
+#[derive(Clone)]
+struct Card {
+    app: App,
+    file: String,
+    may: Vec<(applets::grants::Line, Option<bool>)>,
+}
 
 impl Render for Card {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let Self(app, file) = self;
+        let Self { app, file, may } = self;
         let about = &app.about;
         let (color, state) = match (&app.why, about.draft) {
             (Some(why), _) => (theme::ERROR, format!("Can't open: {why}")),
             (None, true) => (theme::WARNING, "A draft you have not kept".into()),
-            (None, false) => (theme::BORDER_STRONG, "App".into()),
+            (None, false) => {
+                let whose = about.repo.clone().unwrap_or_else(|| "Global".into());
+                (theme::BORDER_STRONG, whose)
+            }
         };
+        let may = may.iter().map(|(line, answer)| {
+            // A repository's answers end as its files change.
+            let said = match (answer, &about.repo) {
+                (Some(true), None) => "Allowed",
+                (Some(true), Some(_)) => "Allowed until its files change",
+                (Some(false), _) => "Blocked",
+                (None, _) => "Not asked yet",
+            };
+            let said = div().flex_none().text_color(rgb(theme::MUTED)).child(said);
+            div().flex().justify_between().gap_2().child(div().min_w_0().child(line.label())).child(said)
+        });
+        let may: Vec<_> = may.collect();
+        let may = (!may.is_empty()).then(|| {
+            let title = div().text_color(rgb(theme::MUTED)).child("What it asks to do");
+            div().pt_1().flex().flex_col().gap_1().text_xs().child(title).children(may)
+        });
         progress::frame_with(app.name.clone(), Some(file.clone()), color, state)
             .children(about.changed.map(|at| progress::fact("Changed", ottospace_core::activity::ago(at, now_ms()))))
             .children((about.page > 0).then(|| progress::fact("Size", size(about.page))))
             .child(progress::fact("Keeps", if about.data > 0 { size(about.data) } else { "nothing yet".into() }))
+            .children(may)
     }
 }
 
@@ -318,7 +383,7 @@ pub(crate) fn answered(dir: &Path, call: Call) -> Result<String, Refused> {
             Ok("null".into())
         }
         // Made apart (`network`): never here.
-        Call::Fetch(_) => Err(Refused::Unavailable),
+        Call::Fetch(_) | Call::Open { .. } => Err(Refused::Unavailable),
         Call::Get { key } => Ok(kept(dir)?.get(&key).to_string()),
         Call::Set { key, value } => {
             if let Some(store) = kept(dir)?.with(key, value)? {
@@ -578,8 +643,10 @@ impl Workspace {
 
     /// What apps' pages asked since the last look, to the thread that answers, and its answers back.
     pub(crate) fn applets_heard(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
+        // First: what an app lists is asked before its page's first call is.
+        self.applets_opened(window, cx);
         let mut loaded = Vec::new();
-        for (pane, line) in self.web.applet_take() {
+        for (pane, line, at) in self.web.applet_take() {
             let Some((ask, id)) = applets::ask(&line).zip(self.applet_in(pane)) else { continue };
             // Said by the page before this one (Design gave the pane another): it is nobody's, whatever it says it is.
             let Some(load) = self.web.applet_doc(pane, &ask.doc) else { continue };
@@ -611,14 +678,27 @@ impl Workspace {
                 _ => {}
             }
             let mut ask = ask;
-            if let Ok(Call::Fetch(request)) = &ask.call {
-                match network::Call::new(who.clone(), pane, ask.clone(), request.clone()) {
-                    Ok(call) => {
-                        self.applet_fetch(&id, call);
-                        continue;
+            let call = match &ask.call {
+                Ok(Call::Fetch(request)) => Some(network::Call::fetch(who.clone(), pane, ask.clone(), request.clone())),
+                Ok(Call::Open { url }) => {
+                    let click = self.web.applet_clicked(pane, &ask.doc, at);
+                    let clicked = click.is_some();
+                    let call = network::Call::open(who.clone(), pane, ask.clone(), url, click);
+                    if clicked && call.is_err() {
+                        let text = "Taloplex can't open that link's address".to_string();
+                        (self.error, self.refused) = (Some(text.clone()), Some(text));
                     }
-                    Err(why) => ask.call = Err(why),
+                    Some(call)
                 }
+                _ => None,
+            };
+            match call {
+                Some(Ok(call)) => {
+                    self.applet_call(&id, call);
+                    continue;
+                }
+                Some(Err(why)) => ask.call = Err(why),
+                None => {}
             }
             if let Some(place) = self.applet_place(&id) {
                 let _ = self.applets.calls.send(Work::Ask(pane, who, place, self.applet_listed(pane), ask));
@@ -659,6 +739,37 @@ impl Workspace {
         Some(place.page()).filter(|file| file.is_file())
     }
 
+    fn applet_hover(&self, app: &App) -> Card {
+        let may = self.model.applets.may(app).into_iter().map(|(line, answer)| (line.clone(), answer)).collect();
+        Card { app: app.clone(), file: self.applet_file(&app.id), may }
+    }
+
+    /// `i` in list mode: the selected app's hover, beside its row, until the next key.
+    pub(crate) fn applet_about(&mut self, was: Option<String>, cx: &mut Context<Self>) {
+        let id = self.model.selected_applet().filter(|id| was.as_ref() != Some(id));
+        let row = |id: &String| {
+            let at = self.model.applets.listed.iter().position(|app| app.id == *id)?;
+            self.marks.borrow().get(&Mark::Applet(at)).copied()
+        };
+        self.applets.about = id.and_then(|id| Some((id.clone(), row(&id)?)));
+        cx.notify();
+    }
+
+    /// What `i` shows, gone: whose it was.
+    pub(crate) fn applet_about_end(&mut self) -> Option<String> {
+        self.applets.about.take().map(|(id, _)| id)
+    }
+
+    pub(crate) fn render_applet_about(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let (id, row) = self.applets.about.as_ref()?;
+        let app = self.model.applets.listed.iter().find(|app| app.id == *id)?;
+        let card = self.applet_hover(app);
+        self.model.selected_applet().filter(|of| of == id)?;
+        let card = div().occlude().child(cx.new(|_| card));
+        let beside = gpui::anchored().position(row.bottom_left()).snap_to_window_with_margin(px(8.));
+        Some(gpui::deferred(beside.child(card)))
+    }
+
     /// The Apps section: the workspace's repository's under its name, then Global, each a heading that folds over a row each in a well, its hover its file and state (a broken one's, why), Discuss in its ⋯.
     pub(crate) fn render_applets_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let home = config::user_home();
@@ -669,9 +780,10 @@ impl Workspace {
             self.virtual_row(Some(listed), Some(Mark::Applet(at)), crate::ROW, cx, move |this, cx| {
                 let app = &this.model.applets.listed[at];
                 let name = cut_text(app.name.clone()).flex_1();
-                let (app_of, file) = (app.clone(), this.applet_file(&app.id));
+                let card = this.applet_hover(app);
                 // ⋯ on hover (always while sneak labels, or its menu open): Discuss.
-                let menu = MenuOf::Row(ListRow::Applet(app.id.clone()));
+                let row_of = ListRow::Applet(app.id.clone());
+                let menu = MenuOf::Row(row_of.clone());
                 let menu_open = this.model.row_menu_of() == Some(&menu);
                 let dots = this.row_dots(("applet-menu", at), format!("applet-menu:{at}"), menu, cx);
                 let dots = crate::words::words("applet-row", this.model.sneak.is_some() || menu_open)
@@ -687,10 +799,10 @@ impl Workspace {
                     .child(if app.why.is_some() { name.text_color(rgb(theme::ERROR)) } else { name })
                     .children(app.why.as_ref().map(|_| row_meta("can't open")))
                     .child(dots)
+                    .child(this.controls.mark(format!("applet-row:{at}")))
+                    .on_mouse_down(gpui::MouseButton::Right, Self::right_click_menu(row_of, cx))
                     // None while its menu is open: it would cover the menu.
-                    .when(!menu_open, |row| {
-                        row.tooltip(move |_, cx| AnyView::from(cx.new(|_| Card(app_of.clone(), file.clone()))))
-                    })
+                    .when(!menu_open, |row| row.tooltip(move |_, cx| AnyView::from(cx.new(|_| card.clone()))))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.dispatch(Action::PageOpen { page: page.clone() }, this.input, window, cx);
                     }))
@@ -758,6 +870,7 @@ impl Workspace {
             self.applets.ready.iter().copied().filter(|pane| self.model.pane(*pane).is_some()).collect();
         serde_json::json!({
             "on": self.model.applets.on, "rows": rows, "ready": ready, "design": self.design_json(),
+            "about": self.applets.about.is_some(),
             "cards": std::env::var_os("OTTOSPACE_E2E").map(|_| self.applet_cards_json())
         })
     }
@@ -850,32 +963,28 @@ mod tests {
         assert_eq!(of("00000000000000002"), (alone.clone(), false));
         lists("{");
         assert_eq!(of("00000000000000003"), (alone.clone(), false), "one that can't be read may ask for anything");
-        // The network's own look at it: none for the first, and all it could have read is said of the second.
+        // The network's own look at it: none for the first.
         lists(asks);
-        std::fs::create_dir_all(&shared).unwrap();
-        std::fs::write(shared.join(STORE), r#"{"a":1}"#).unwrap();
         let found = |shared: bool| {
             let bound = Bound { doc: "d".into(), data: alone.clone(), shared };
             network::tests::looked(&repo, None, Some(b"a"), &bound)
         };
-        assert_eq!((found(true), found(false)), (None, Some(true)));
+        assert_eq!((found(true), found(false)), (false, true));
         // What the page before it read may be in this one's hands: none, until it is opened anew.
         let after = Bound::of(&mut all, 1, "0123456789abcdef4", &repo, None);
-        assert_eq!(network::tests::looked(&repo, None, Some(b"a"), after), Some(true));
+        assert!(network::tests::looked(&repo, None, Some(b"a"), after));
         lists("{}");
         assert!(Bound::of(&mut all, 1, "0123456789abcdef5", &repo, None).shared);
         lists(asks);
         assert_eq!(Bound::of(&mut all, 1, "0123456789abcdef5a", &repo, None).data, shared, "nor may it keep it apart");
-        for (doc, found) in
-            [("0123456789abcdef6", None), ("0123456789abcdef7", None), ("fedcba98765432108", Some(true))]
-        {
+        for (doc, found) in [("0123456789abcdef6", false), ("0123456789abcdef7", false), ("fedcba98765432108", true)] {
             let after = Bound::of(&mut all, 1, doc, &repo, None);
             assert_eq!(network::tests::looked(&repo, None, Some(b"a"), after), found, "{doc}");
         }
         let after = Bound::of(&mut all, 1, "fedcba98765432108", &repo, None);
         // Another page than the user saw, by a pull, has no part in what is allowed: nor by a draft's card.
         for design in [None, Some(Listed(Some(asks.into())))] {
-            assert_eq!(network::tests::looked(&repo, design, Some(b"other"), after), None);
+            assert!(!network::tests::looked(&repo, design, Some(b"other"), after));
         }
         // In Design by the version loaded, whatever the files say.
         lists("{}");

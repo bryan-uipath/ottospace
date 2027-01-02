@@ -166,10 +166,10 @@ impl Controls {
         here.or_else(|| painted.beside.values().find_map(|drawn| drawn.get(id)).map(|(shown, ..)| *shown))
     }
 
-    /// Each button of a permission card drawn, and where (`sneak::permission`).
+    /// Each button that gives or refuses a permission drawn, and where (`sneak::permission`).
     pub fn permissions(&self) -> BTreeMap<String, serde_json::Value> {
-        let drawn = self.drawn_with("applet-").into_iter().chain(self.drawn_with("local-"));
-        drawn
+        self.drawn_with("")
+            .into_iter()
             .filter(|(id, _)| ottospace_core::sneak::permission(id))
             .map(|(id, at)| (id, crate::rect(at).into()))
             .collect()
@@ -191,6 +191,13 @@ impl Controls {
         let painted = self.0.borrow();
         let drawn = painted.beside.get(&of).into_iter().flatten();
         drawn.map(|(id, (shown, ..))| (id.clone(), *shown)).collect()
+    }
+
+    /// Some of `id` was on screen in the last frame, in any of our windows: none of a button that its narrow pane cuts
+    /// off.
+    pub fn shows(&self, id: &str) -> bool {
+        let painted = self.0.borrow();
+        painted.controls.contains_key(id) || painted.beside.values().any(|drawn| drawn.contains_key(id))
     }
 
     fn frame(&self) -> u64 {
@@ -479,7 +486,6 @@ impl Workspace {
                 let section = SECTIONS.iter().find(|(_, _, label)| crate::rail_id(label) == format!("rail:{name}"));
                 own.or(section.map(|(section, ..)| *section)).map(|section| Action::ToggleSection { section })
             }
-            ("language", "on") => Some(Action::Language(ottospace_core::model::language::Step::TurnOn)),
             ("language", "not") => Some(Action::Language(ottospace_core::model::language::Step::Close)),
             ("city-card", "open") => return self.city_card_talk(window, cx),
             ("city-card", "close") => Some(Action::CityCard { step: CardStep::Close }),
@@ -537,7 +543,6 @@ impl Workspace {
             }
             // Machines' buttons and a worker's row (`machine:0`) and its Remove: as their clicks.
             ("machines", "add" | "again") => Some(Action::MachinesPair),
-            ("machines", "pair") => Some(Action::MachinesPairConfirm),
             ("machines", "cancel" | "reject" | "close" | "dismiss") => Some(Action::MachinesPairCancel),
             ("machines", "continue") => {
                 self.pair_code_enter(window, cx);

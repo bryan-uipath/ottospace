@@ -1571,25 +1571,33 @@ pub enum Action {
         app: Option<crate::applets::App>,
         make: crate::applets::Make,
     },
-    /// An app's page asks for the network (`applets::grants`), as the shell read its files. The shell's alone.
+    /// An app opened, or its page asks for something (`applets::grants`), as the shell read its files. The shell's alone.
     AppletUse(crate::applets::grants::Use),
-    /// The user's Allow or Block on the card call `n` made over app pane `pane`; none: ×, not now.
+    /// The user's answer to dialog `n` over app pane `pane`: Allow (the lines switched on) or Block; none: ×, not now.
     AppletAnswer {
         pane: PaneId,
         n: u64,
         allowed: Option<bool>,
     },
-    /// The user clicked in the app in `pane`, where they had put a card off: it may ask again.
-    AppletClicked {
+    /// The user's click on the switch of line `at` in dialog `n` over app pane `pane`.
+    AppletSwitch {
         pane: PaneId,
+        n: u64,
+        at: usize,
+    },
+    /// Lines `rows` of dialog `n` over app pane `pane` were drawn whole. The shell's alone.
+    AppletSeen {
+        pane: PaneId,
+        n: u64,
+        rows: Vec<usize>,
     },
     /// Another document is in app pane `pane`: what the one before asked is nobody's.
     AppletGone {
         pane: PaneId,
     },
-    /// The user's Keep changed app `id` of a repository, its files' stamp from `was` to `now`.
+    /// The user's Keep changed the app in `repository` (`grants::Use.repository`), its files' stamp from `was` to `now`.
     AppletKept {
-        id: String,
+        repository: String,
         was: String,
         now: String,
     },
@@ -1641,6 +1649,14 @@ pub enum Action {
     WebAt {
         pane: PaneId,
         url: String,
+    },
+    /// The user's click on a link of the app in `pane`, to `url` (`grants`): its web pane beside goes there
+    /// (`Apps.beside`), or with ⌘ their `browser`. `theirs`: the user typed or clicked in that one since, so it is no more the app's.
+    AppletLink {
+        pane: PaneId,
+        url: String,
+        browser: bool,
+        theirs: bool,
     },
     /// The user's ⌘-click on a terminal's link (`term_links::link_at`), or click on a chat's or
     /// viewer's: it opens in the browser, or with `web_panes` beside `pane` (none: the focused one).
@@ -4758,7 +4774,6 @@ impl Action {
                 | Action::OpenRepo { .. }
                 | Action::RepoClick { .. }
                 | Action::RepoNewTask { axis: Some(_), .. }
-                | Action::ProjectNewTask { .. }
                 | Action::TaskGo { .. }
                 | Action::FocusList
                 | Action::ListSection { .. }
@@ -5037,6 +5052,7 @@ impl Action {
             | Action::PrOpen { .. }
             | Action::CityPrOpen { .. }
             | Action::LinkOpen { .. }
+            | Action::AppletLink { .. }
             | Action::CallGo { .. }
             | Action::WebOpen { .. }
             | Action::TerminalOpen { .. }
@@ -5050,7 +5066,8 @@ impl Action {
             | Action::AppletMade { .. }
             | Action::AppletUse(_)
             | Action::AppletAnswer { .. }
-            | Action::AppletClicked { .. }
+            | Action::AppletSwitch { .. }
+            | Action::AppletSeen { .. }
             | Action::AppletGone { .. }
             | Action::AppletKept { .. }
             | Action::SetAppletGrants { .. }
@@ -5981,7 +5998,8 @@ impl Action {
             | Action::DesignSaid { .. }
             | Action::AppletUse(_)
             | Action::AppletAnswer { .. }
-            | Action::AppletClicked { .. }
+            | Action::AppletSwitch { .. }
+            | Action::AppletSeen { .. }
             | Action::AppletGone { .. }
             | Action::AppletKept { .. }
             | Action::SetAppletGrants { .. }
@@ -6144,6 +6162,7 @@ impl Action {
             | Action::PrOpen { .. }
             | Action::CityPrOpen { .. }
             | Action::LinkOpen { .. }
+            | Action::AppletLink { .. }
             | Action::CallGo { .. }
             | Action::RestoreTasks { .. }
             | Action::TaskAdd { .. }
@@ -6849,10 +6868,17 @@ pub enum Effect {
     ConfigTsItems {
         ids: Vec<String>,
     },
+    /// Run the own file of the repository at `repo`, in the box, if it still is that of `hash`, for its layers
+    /// (`config_ts::Step::RepoRan`).
+    ConfigTsRepo {
+        repo: String,
+        hash: String,
+    },
     /// Run `pins` of its city layer `title`, its button `action` before if one is named, for the checkout at `folder`
-    /// (`config_ts::Step::LayerPins`). No `hash`: one of `config.builtins.ts`.
+    /// (`config_ts::Step::LayerPins`). No `hash`: one of `config.builtins.ts`. `repo`: of that repository's own file.
     ConfigTsPins {
         hash: Option<String>,
+        repo: Option<String>,
         title: String,
         folder: String,
         ask: u64,
@@ -7155,10 +7181,12 @@ pub enum Effect {
         n: u64,
         may: Result<(), crate::applets::Refused>,
     },
-    /// What app `app` has on its way to `host` stops: the user took that back.
+    /// What app `app` has on its way by `line` stops: the user took that back. With a `repository`
+    /// (`grants::Use.repository`), what the app has in any of its worktrees.
     AppletStop {
         app: String,
-        host: String,
+        repository: Option<String>,
+        line: crate::applets::grants::Line,
     },
     /// Write the user's answers to `apps.json`, replacing it.
     SaveAppletGrants {
@@ -8039,6 +8067,7 @@ pub mod threads;
 pub mod tour;
 mod transcribe;
 mod usage;
+pub mod users_keys;
 mod viewer;
 mod vim_edit;
 mod vim_repeat;
@@ -8864,6 +8893,8 @@ pub struct Model {
     /// The action being run is the user's own. False between actions.
     #[serde(skip)]
     pub(crate) by_user: bool,
+    #[serde(skip)]
+    users_keys: users_keys::UsersKeys,
     /// The action being run is the box's ⌘↵: its task starts over the limit (`hold_for_room`).
     #[serde(skip)]
     start_past_limit: bool,
@@ -9446,6 +9477,7 @@ impl Default for Model {
             session_permissions: Vec::new(),
             ending: Vec::new(),
             by_user: false,
+            users_keys: users_keys::UsersKeys::default(),
             start_past_limit: false,
             queued_told: None,
             picked: Vec::new(),
@@ -9886,6 +9918,7 @@ impl Model {
             Action::TalkKeys { on: true } if self.talk.as_ref().is_some_and(|talk| !talk.open) => {
                 Some(rail::DRAWER_USERS)
             }
+            Action::TalkKeys { on: true } if self.talk_asks() && !self.chat_keys() => self.request_refusal(),
             // Only the user starts, pauses, resumes or stops a transcript; only the shell reports
             // what it heard. A client's key, click or label is the client's.
             Action::ListenStart { .. }
@@ -10345,7 +10378,7 @@ impl Model {
             }
             // A link opens in the user's browser; only ottospace tells what gh said.
             Action::PrOpen { .. } | Action::CityPrOpen { .. } => Some(crate::prs::USERS_ALONE),
-            Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
+            Action::LinkOpen { .. } | Action::AppletLink { .. } => Some(crate::term_links::USERS_ALONE),
             Action::CallGo { .. } => Some(call_rows::USERS_ALONE),
             Action::WebNew { .. }
             | Action::WebTools { .. }
@@ -10359,8 +10392,9 @@ impl Model {
             Action::AppletNew | Action::AppletBring { .. } => Some(crate::applets::MAKERS_ALONE),
             Action::AppletDiscuss { .. } => Some(crate::applets::TALKERS_ALONE),
             Action::AppletMade { .. } if origin == Origin::Socket => Some(crate::applets::MAKERS_ALONE),
-            Action::AppletAnswer { .. } | Action::AppletClicked { .. } => Some(crate::applets::grants::USERS_ALONE),
+            Action::AppletAnswer { .. } | Action::AppletSwitch { .. } => Some(crate::applets::grants::USERS_ALONE),
             Action::AppletUse(_)
+            | Action::AppletSeen { .. }
             | Action::AppletGone { .. }
             | Action::AppletKept { .. }
             | Action::SetAppletGrants { .. }
@@ -10947,7 +10981,10 @@ impl Model {
         // The open box takes the machine, the repository or the group itself.
         let picks = matches!(
             action,
-            Action::MachineNewTask { .. } | Action::RepoNewTask { axis: None, .. } | Action::GroupNewTask { .. }
+            Action::MachineNewTask { .. }
+                | Action::RepoNewTask { axis: None, .. }
+                | Action::ProjectNewTask { .. }
+                | Action::GroupNewTask { .. }
         );
         let held = held && !(picks && self.composing());
         let opens = matches!(
@@ -11091,8 +11128,7 @@ impl Model {
         action.feature().filter(|feature| !self.features.on(*feature))
     }
 
-    pub fn update(&mut self, sent: impl Into<Envelope>) -> Vec<Effect> {
-        let sent = sent.into();
+    fn update_step(&mut self, sent: Envelope) -> Vec<Effect> {
         // A remote device's action outside its grants, or a remote action from anyone else, is
         // refused before anything reads it.
         if remote::refusal(&sent.action, sent.origin).is_some()
@@ -11124,7 +11160,8 @@ impl Model {
         let listed = self.sidebar().zip(self.list);
         let undo = matches!(sent.action, Action::TaskUndo | Action::ListUndo);
         // Where the keyboard was before the step: a tab change moves it out of the drawer.
-        let drawer_keys = self.talk.as_ref().is_some_and(|talk| talk.open && talk.keys) || self.composing();
+        let drawer_keys =
+            self.talk.as_ref().is_some_and(|talk| talk.open && talk.keys) && self.keys_are_users() || self.composing();
         // Home before the step: what the user makes there is a new workspace's (`settle_home`).
         let home = spaces::HomeStep {
             new_tab: matches!(sent.action, Action::NewTab | Action::NewEmptyTab),
@@ -12121,10 +12158,11 @@ impl Model {
             Action::AppletMade { app, make } => self.applet_made(app, make, effects),
             Action::AppletUse(asks) => self.applet_use(asks, effects),
             Action::AppletAnswer { pane, n, allowed } => self.applet_answer(pane, n, allowed, effects),
-            Action::AppletClicked { pane } => self.applet_clicked(pane),
+            Action::AppletSwitch { pane, n, at } => self.applet_switch(pane, n, at),
+            Action::AppletSeen { pane, n, rows } => self.applet_seen(pane, n, &rows),
             Action::AppletGone { pane } => self.applet_gone(pane, effects),
-            Action::AppletKept { id, was, now } => self.applet_restamp(&id, &was, now, effects),
-            Action::SetAppletGrants { kept } => self.applets.kept = kept,
+            Action::AppletKept { repository, was, now } => self.applet_restamp(&repository, &was, now, effects),
+            Action::SetAppletGrants { kept } => self.applets.kept = kept.read(),
             Action::AppletDiscuss { id, dir, page, data } => self.applet_discuss(&id, dir, &page, &data, effects),
             Action::Design { pane, design } => self.design_act(pane, design, effects),
             Action::DesignSaid { id, news } => self.design_news(id, news, effects),
@@ -12138,6 +12176,7 @@ impl Model {
             Action::LocalKept { pane, kept } => self.local_kept(pane, kept),
             Action::LocalForget { pane } => self.local_forget(pane, effects),
             Action::LinkOpen { url, pane, browser } => self.link_open(url, pane, browser, Axis::Right, effects),
+            Action::AppletLink { pane, url, browser, theirs } => self.applet_link(pane, url, browser, theirs, effects),
             Action::CallGo { go } => self.call_go(go, effects),
             Action::WorktreeAdded { repo, path, asked, fresh, repos } => {
                 self.repos = repos::arrange(repos, &self.repo_dirs);
@@ -13517,7 +13556,7 @@ impl Model {
             | Action::PaletteFeatures
             | Action::PaletteThemes
             | Action::PaletteRuns { .. } => {
-                self.palette_over_talk = self.talk.as_ref().is_some_and(|talk| talk.keys);
+                self.palette_over_talk = self.talk.as_ref().is_some_and(|talk| talk.keys) && self.keys_are_users();
                 self.over_card = self.city_card_keys();
                 self.leave(effects);
                 // The live tasks in their order, then the workbooks. Not Home: it holds no tab.
@@ -13721,7 +13760,9 @@ impl Model {
                     (self.keys_known_open, self.compose_sheet) = (false, false);
                     // One overlay at a time, and the overlay needs the keyboard to be dismissed.
                     (self.picker, self.palette, self.quick_look) = (None, None, None);
-                    self.keys_over_talk = self.talk.as_ref().filter(|talk| talk.keys).map(|talk| talk.task.clone());
+                    let users = self.keys_are_users();
+                    let talk = self.talk.as_ref().filter(|talk| talk.keys && users);
+                    self.keys_over_talk = talk.map(|talk| talk.task.clone());
                     self.over_card = self.city_card_keys();
                     self.leave(effects);
                 } else {
@@ -13784,6 +13825,9 @@ impl Model {
                     let own = |t: &Target| matches!(&t.source, Source::Own { id } if crate::sneak::in_compose(id));
                     self.sneak = Sneak::leaving_room(targets.into_iter().filter(own).collect(), false);
                 }
+                if let Some(sneak) = &mut self.sneak {
+                    sneak.others = !self.by_user;
+                }
                 // Two sets of chips from one alphabet would not say which a letter means.
                 if let Some(sneak) = &mut self.sneak {
                     sneak.hid_overlay = std::mem::take(&mut self.ax_overlay);
@@ -13799,10 +13843,15 @@ impl Model {
             }
             Action::SneakType { text } => {
                 let Some(sneak) = &mut self.sneak else { return };
+                sneak.others |= !self.by_user;
+                let mixed = self.by_user && sneak.others;
                 let mut letters = text.chars().map(|c| sneak.type_letter(c.to_ascii_lowercase()));
                 // A letter of no label leaves: the user is not where the labels are.
                 // A spelled label is spent: the mode ends before the control acts.
                 match letters.find(|typed| *typed != Typed::Narrowed) {
+                    // Begun by a client and ended by the user, a label presses nothing: they may be typing for a
+                    // terminal.
+                    Some(Typed::Chosen(_) | Typed::App(_)) if mixed => self.sneak = None,
                     Some(Typed::Chosen(id)) => {
                         self.sneak = None;
                         // None has a label (`leaving_room`): nor would one it had answer.
@@ -13841,6 +13890,7 @@ impl Model {
             }
             Action::SneakBackspace => {
                 if let Some(sneak) = &mut self.sneak {
+                    sneak.others |= !self.by_user;
                     sneak.backspace();
                 }
             }
@@ -14446,6 +14496,8 @@ impl Model {
                         self.move_started(task);
                         self.settings_taken(task);
                     }
+                    // Before a queued reply goes and its state is another.
+                    let rests = subject.task().is_some_and(|id| self.rests_there(id));
                     self.chat_started(&subject, runner.is_none(), effects);
                     // A session's conversation is gone on with: nothing of a task to change.
                     let Some(task) = subject.task() else { return };
@@ -14477,7 +14529,10 @@ impl Model {
                     }
                     // A new session: the task runs, and follows the session if its id is known.
                     if let Some(runner) = runner {
-                        self.tasks.set_state(task, State::Running);
+                        // A machine's job taken up again at rest stays as it was, unless a reply in its queue went.
+                        if !rests || self.chat(&subject).is_some_and(|chat| chat.transcript.turn.is_some()) {
+                            self.tasks.set_state(task, State::Running);
+                        }
                         let id = session.filter(|id| runner.spec().chooses_session() && agents::is_uuid(id));
                         if let Some(id) = id {
                             let link = sessions::Link { runner: runner.name().into(), id, state: Some(State::Running) };
@@ -15306,9 +15361,6 @@ impl Model {
                             &self.saved_agents,
                             task.title.clone(),
                         );
-                        if self.lost_mode(task).is_some() {
-                            return None;
-                        }
                         // Its `$skill` tags, asked for in its first message; a routine's draft names them
                         // for the routine instead (`routines::authoring`), in its instructions.
                         let (skills, body) = (task.skills.clone(), task.body.clone());
@@ -15477,9 +15529,6 @@ impl Model {
                     return Some(format!(
                         "{named} names no runner: its file in ~/.ottospace/agents needs `runner: claude` or `runner: codex`, and no key wrong (`model_pick: best`)"
                     ));
-                }
-                if let Some(mode) = self.lost_mode(task) {
-                    return Some(format!("{name}'s runner has no {} mode now: pick another agent", mode.label()));
                 }
                 task.session.as_ref().is_some_and(|link| {
                     let held = found(&link.runner, &link.id).is_some_and(|s| self.in_use(s));
@@ -15899,6 +15948,7 @@ impl Model {
         let calls = subject.task().is_some_and(|id| self.call_waits(id));
         let keys = self.talk_live(&subject) || start.is_some() || making || calls;
         self.talk = Some(Talk { task: place, open: true, keys });
+        self.may_key_request();
         // Any open ends History's look; `HistoryOpen` sets it again after.
         self.history.open = None;
         self.opened.retain(|seen| *seen != subject);
@@ -16105,6 +16155,9 @@ impl Model {
     /// A session became a task's: its conversation, open or with an agent running, is the
     /// task's from now on, and the shell keeps its terminal under the task (`AgentMoved`).
     fn talk_moves(&mut self, from: Subject, to: Subject, effects: &mut Vec<Effect>) {
+        if self.keys_are_users() {
+            self.keys_stay_users();
+        }
         let runs = self.agent_runs(&from);
         let rename = |subject: &mut Subject| {
             if *subject == from {
@@ -16149,6 +16202,7 @@ impl Model {
     /// Only the same conversation, and not under a transcript shown since (it holds the drawer).
     fn talk_keys_back(&mut self, over: Option<Subject>, effects: &mut Vec<Effect>) {
         if over.is_some() && over.as_ref() == self.talk.as_ref().map(|talk| &talk.task) && !self.listen.shown {
+            self.keys_stay_users();
             self.talk_keys(true, effects);
         }
         self.card_back(effects);
@@ -16157,6 +16211,7 @@ impl Model {
     /// What was over a city's card closed: the card has the keyboard again.
     fn card_back(&mut self, effects: &mut Vec<Effect>) {
         if std::mem::take(&mut self.over_card) && self.palette.is_none() && self.city_card.is_some() {
+            self.keys_stay_users();
             self.city_card_take(effects);
         }
     }
@@ -16164,6 +16219,7 @@ impl Model {
     /// The palette closed: the keyboard goes back into the conversation it was taken from.
     fn palette_closed(&mut self, effects: &mut Vec<Effect>) {
         if std::mem::take(&mut self.palette_over_talk) && self.palette.is_none() {
+            self.keys_stay_users();
             self.talk_keys(true, effects);
         }
         self.card_back(effects);
@@ -16231,9 +16287,12 @@ impl Model {
             card.keys = false;
         }
         let Some(talk) = &self.talk else { return };
+        let talk_keys = talk.keys;
         let on = on && self.talk_writable(&talk.task) && self.annotated().is_none() && self.bug.is_none();
         // A client's ⌘L takes no keys from a name being typed: ⌘↵ would act on the conversation.
         let on = on && self.inline_input.is_none();
+        // Nor does another's step put the keyboard on a request that waits (`users_keys`).
+        let on = on && (self.may_key_request() || talk_keys || !self.talk_asks());
         if on {
             self.code_went();
             self.leave(effects);
@@ -16353,7 +16412,8 @@ impl Model {
             self.compose_to = Some((self.tabs[self.active].id, self.space().clone()));
             self.compose_seed = self.now;
             // Opened from the conversation's keys: Esc gives them back (`keys_back`).
-            self.compose_talked = self.talk.as_ref().is_some_and(|talk| talk.open && talk.keys);
+            self.compose_talked =
+                self.talk.as_ref().is_some_and(|talk| talk.open && talk.keys) && self.keys_are_users();
         }
         self.leave(effects);
         self.compose = Some(Field::lines_of(&text, MAX_PROMPT));
@@ -19385,6 +19445,15 @@ impl Model {
         ListGroup::Apps(repo.map(folder))
     }
 
+    /// The app of list mode's selected row in Apps.
+    pub fn selected_applet(&self) -> Option<String> {
+        let at = self.list.filter(|_| self.sidebar() == Some(Section::Apps))?;
+        match self.list_rows().get(at)? {
+            ListRow::Applet(id) => Some(id.clone()),
+            _ => None,
+        }
+    }
+
     /// Whether `group`'s rows are folded under its heading.
     pub fn is_folded(&self, group: &ListGroup) -> bool {
         self.groups_folded.contains(group)
@@ -20784,8 +20853,18 @@ mod tests {
     /// Neither a permission card's label typed by anyone, nor one it should not have, answers it.
     #[test]
     fn no_letters_answer_a_permission_card() {
-        let ids =
-            ["applet-allow:1", "applet-block:1", "applet-later:1", "local-allow:1", "local-block:1", "local-later:1"];
+        let ids = [
+            "applet-allow:1",
+            "applet-block:1",
+            "applet-later:1",
+            "local-allow:1",
+            "local-block:1",
+            "local-later:1",
+            "talk:chat-allow",
+            "talk:chat-deny",
+            "talk:chat-deny-send",
+            "language:on",
+        ];
         let drawn = || ids.iter().chain(&["tab:1"]).enumerate().map(|(n, id)| control(id, n as f64 * 30.)).collect();
         for origin in [Origin::User, Origin::Socket] {
             for start in [Action::Sneak { targets: drawn() }, Action::SneakEnter { targets: drawn() }] {
@@ -21152,7 +21231,8 @@ mod tests {
         Action::AppletMade { .. },
         Action::AppletUse(_),
         Action::AppletAnswer { .. },
-        Action::AppletClicked { .. },
+        Action::AppletSwitch { .. },
+        Action::AppletSeen { .. },
         Action::AppletGone { .. },
         Action::AppletKept { .. },
         Action::SetAppletGrants { .. },
@@ -21163,6 +21243,7 @@ mod tests {
         Action::LocalKept { .. },
         Action::LocalForget { .. },
         Action::LinkOpen { .. },
+        Action::AppletLink { .. },
         Action::CallGo { .. },
         Action::RestoreTasks { .. },
         Action::TaskAdd { .. },
@@ -21787,7 +21868,7 @@ mod tests {
     }
 
     /// One of each action.
-    fn samples() -> Vec<Action> {
+    pub(super) fn samples() -> Vec<Action> {
         let text = String::new;
         let host = crate::hosts::HostId { provider: "p".into(), id: "h".into() };
         let samples = vec![
@@ -21943,21 +22024,24 @@ mod tests {
             },
             Action::AppletMade { app: None, make: crate::applets::Start::Words { words: text() }.into() },
             Action::AppletUse(crate::applets::grants::Use {
-                n: 1,
+                call: Some(crate::applets::grants::Called {
+                    n: 1,
+                    host: "api.example.com".into(),
+                    does: crate::applets::grants::Access::Read,
+                }),
                 pane: 1,
                 app: "wheel".into(),
-                host: "api.example.com".into(),
-                writes: false,
                 uses: Vec::new(),
                 stamp: "a".into(),
                 draft: false,
-                keeps: false,
                 repo: None,
+                repository: None,
             }),
             Action::AppletAnswer { pane: 1, n: 1, allowed: Some(true) },
-            Action::AppletClicked { pane: 1 },
+            Action::AppletSwitch { pane: 1, n: 1, at: 0 },
+            Action::AppletSeen { pane: 1, n: 1, rows: vec![0] },
             Action::AppletGone { pane: 1 },
-            Action::AppletKept { id: "wheel".into(), was: "a".into(), now: "b".into() },
+            Action::AppletKept { repository: "wheel".into(), was: "a".into(), now: "b".into() },
             Action::SetAppletGrants { kept: Default::default() },
             Action::WebAt { pane: 1, url: text() },
             Action::LocalAsk {
@@ -21973,6 +22057,7 @@ mod tests {
             Action::LocalKept { pane: 1, kept: true },
             Action::LocalForget { pane: 1 },
             Action::LinkOpen { url: text(), pane: None, browser: false },
+            Action::AppletLink { pane: 1, url: text(), browser: false, theirs: false },
             Action::CallGo { go: call_rows::Go::Pane(call_rows::Opened::File { path: "/w/a.md".into(), page: false }) },
             Action::RestoreTasks { tasks: Vec::new(), floor: 0 },
             Action::TaskAdd { title: text(), priority: 3, state: State::Running, tab: None, assign: Assign::default() },
@@ -23536,7 +23621,8 @@ mod tests {
         // The box its empty workspace opened put aside.
         m.update(Action::ComposeEscape);
         (m.talk, m.agents) =
-            (Some(talk::Talk { task: Subject::Task(id), open: true, keys: true }), vec![Subject::Task(id)]);
+            (Some(talk::Talk { task: Subject::Task(id), open: true, keys: false }), vec![Subject::Task(id)]);
+        m.update(Action::TalkKeys { on: true });
         assert_eq!(m.mode(), Mode::Talk);
         m.update(Action::PaletteOpen);
         assert_eq!(m.mode(), Mode::Palette);
@@ -23942,7 +24028,7 @@ mod tests {
                         Some(crate::repos::USERS_ALONE)
                     }
                     Action::PrOpen { .. } | Action::CityPrOpen { .. } => Some(crate::prs::USERS_ALONE),
-                    Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
+                    Action::LinkOpen { .. } | Action::AppletLink { .. } => Some(crate::term_links::USERS_ALONE),
                     Action::CallGo { .. } => Some(call_rows::USERS_ALONE),
                     Action::WebNew { .. }
                     | Action::WebTools { .. }
@@ -23956,10 +24042,11 @@ mod tests {
                     Action::AppletNew | Action::AppletBring { .. } => Some(crate::applets::MAKERS_ALONE),
                     Action::AppletDiscuss { .. } => Some(crate::applets::TALKERS_ALONE),
                     Action::AppletMade { .. } if origin == Origin::Socket => Some(crate::applets::MAKERS_ALONE),
-                    Action::AppletAnswer { .. } | Action::AppletClicked { .. } => {
+                    Action::AppletAnswer { .. } | Action::AppletSwitch { .. } => {
                         Some(crate::applets::grants::USERS_ALONE)
                     }
                     Action::AppletUse(_)
+                    | Action::AppletSeen { .. }
                     | Action::AppletGone { .. }
                     | Action::AppletKept { .. }
                     | Action::SetAppletGrants { .. }
@@ -25079,8 +25166,13 @@ mod tests {
         assert_eq!(act(&m, AppUse::Read), Ok(task), "a read still is");
         m.live = None;
         let labels = crate::sneak_apps::AppLabels { pane: slack, controls: 1, found: 1 };
-        m.sneak =
-            Some(crate::sneak::Sneak { targets: vec![], typed: String::new(), hid_overlay: false, app: Some(labels) });
+        m.sneak = Some(crate::sneak::Sneak {
+            targets: vec![],
+            typed: String::new(),
+            hid_overlay: false,
+            others: false,
+            app: Some(labels),
+        });
         assert!(act(&m, AppUse::Set).is_err_and(|why| why.contains("sneak labels")));
         m.sneak = None;
         m.update(Action::AgentLevel { pane: Some(slack), level: Level::See });
@@ -29715,7 +29807,7 @@ mod tests {
         assert_eq!(m.compose_choices(), None);
     }
 
-    /// The box's permission mode: the user's pick starts the task in it; Codex has none, a client picks none.
+    /// The box's permission mode: the user's pick starts the task in it, on Codex too; a client picks none.
     #[test]
     fn the_boxs_permission_mode_starts_the_task_in_it() {
         let mut m = composing();
@@ -29744,12 +29836,12 @@ mod tests {
         m.update(Action::FieldEdit { edit: Edit::Insert("theirs".into()) }.sent_by(Origin::Socket));
         m.update(Action::ComposeEnter.sent_by(Origin::Socket));
         assert_eq!(m.tasks.list.last().map(|t| (t.title.as_str(), t.permission)), Some(("theirs", None)));
-        // Picked, then Codex tagged: no picker, and no mode kept for it.
+        // Picked, then Codex tagged: kept.
         let mut m = composing();
         m.update(pick("plan"));
         keys(&mut m, "fix zoom @codex");
-        assert!(!m.compose_pickers().contains(&'?'));
-        assert_eq!(started(m.update(Action::ComposeEnter)).permission, None);
+        assert!(m.compose_pickers().contains(&'?'));
+        assert_eq!(started(m.update(Action::ComposeEnter)).permission, Some(agents::Permission::Plan));
     }
 
     /// The owner: `@claude-opus-5-6@high`, as ottobot's `runner/model@effort`; or the effort's picker
@@ -35037,7 +35129,8 @@ mod tests {
         m.update(Action::SpaceOpen { space: Owner::Task { id } });
         m.update(Action::ComposeEscape);
         (m.talk, m.agents) =
-            (Some(talk::Talk { task: Subject::Task(id), open: true, keys: true }), vec![Subject::Task(id)]);
+            (Some(talk::Talk { task: Subject::Task(id), open: true, keys: false }), vec![Subject::Task(id)]);
+        m.update(Action::TalkKeys { on: true });
         let keys = |m: &Model| m.talk.as_ref().is_some_and(|talk| talk.keys);
         // ⌘/ takes it; ⌘/ again gives it back.
         m.update(Action::ToggleKeys);
@@ -35807,7 +35900,7 @@ mod tests {
                         Some(crate::repos::USERS_ALONE)
                     }
                     Action::PrOpen { .. } | Action::CityPrOpen { .. } => Some(crate::prs::USERS_ALONE),
-                    Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
+                    Action::LinkOpen { .. } | Action::AppletLink { .. } => Some(crate::term_links::USERS_ALONE),
                     Action::CallGo { .. } => Some(call_rows::USERS_ALONE),
                     Action::WebNew { .. }
                     | Action::WebTools { .. }
@@ -35821,10 +35914,11 @@ mod tests {
                     Action::AppletNew | Action::AppletBring { .. } => Some(crate::applets::MAKERS_ALONE),
                     Action::AppletDiscuss { .. } => Some(crate::applets::TALKERS_ALONE),
                     Action::AppletMade { .. } if origin == Origin::Socket => Some(crate::applets::MAKERS_ALONE),
-                    Action::AppletAnswer { .. } | Action::AppletClicked { .. } => {
+                    Action::AppletAnswer { .. } | Action::AppletSwitch { .. } => {
                         Some(crate::applets::grants::USERS_ALONE)
                     }
                     Action::AppletUse(_)
+                    | Action::AppletSeen { .. }
                     | Action::AppletGone { .. }
                     | Action::AppletKept { .. }
                     | Action::SetAppletGrants { .. }

@@ -80,7 +80,7 @@ pub(crate) fn last_lines(most: usize) -> Vec<String> {
 
 /// Whether `line` is of one of the user's apps (`applets::log`). Not `app_open_failed`, an app of the Mac's.
 fn of_an_app(line: &str) -> bool {
-    let events = ["error", "log", "fetch", "permission", "store", "not_ready", "dropped"];
+    let events = ["error", "log", "fetch", "open", "permission", "store", "not_ready", "dropped"];
     events.iter().any(|event| line.contains(&format!(r#""ev":"app_{event}""#)))
 }
 
@@ -267,6 +267,7 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "app_error" => &["app", "draft", "repo", "kind", "class", "code", "line", "col", "n"],
         "app_log" => &["app", "draft", "repo", "name", "fields"],
         "app_fetch" => &["app", "draft", "repo", "host", "gh", "status", "code", "ms", "bytes", "n"],
+        "app_open" => &["app", "draft", "repo", "host", "code", "n"],
         "app_permission" => &["app", "draft", "repo", "host", "access", "gh", "did"],
         "app_store" => &["app", "draft", "repo", "op", "code", "n"],
         "app_not_ready" => &["app", "draft", "repo", "ms", "n"],
@@ -541,10 +542,12 @@ mod tests {
             panic!()
         };
         let Ok(Call::Log(entry)) = page(r#""op":"log","key":"refresh","value":"{\"ms\":1}""#) else { panic!() };
+        let site = ottospace_core::applets::grants::uses(r#"{"uses":{"links":["a.example.com"]}}"#).unwrap().remove(0);
         let said = [
             Said::Error(error),
             Said::fetch(Some("a.example.com".into()), true, Ok(404), 1, 1).unwrap(),
-            Said::Permission { host: "a.example.com".into(), line: None, did: Did::TakenBack },
+            Said::refused("open", Refused::Unavailable).unwrap(),
+            Said::Permission { line: site, did: Did::TakenBack },
             Said::Store { op: "set", code: Refused::TooBig },
             Said::NotReady { ms: 1 },
         ];
@@ -556,7 +559,7 @@ mod tests {
         }
         told.extend(log.over(0, true));
         let events: std::collections::BTreeSet<_> = told.iter().map(|(event, _)| *event).collect();
-        assert_eq!(events.len(), 7, "{events:?}");
+        assert_eq!(events.len(), 8, "{events:?}");
         for (event, fields) in told {
             for name in fields.as_object().unwrap().keys() {
                 assert!(fields_of(event).contains(&name.as_str()), "{event}: {name}");

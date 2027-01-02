@@ -12,6 +12,12 @@
 {"until":"drawer.native.chats.1.transcript.cards","len":1}
 {"settle":1500}
 {"shot":"edit"}
+# Sneak labels over it (`sneak`): Allow and Deny have none.
+{"cmd":"key","keys":"cmd-;","as":"user"}
+{"settle":500}
+{"shot":"sneak"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"settle":300}
 {"cmd":"key","keys":"a","as":"user"}
 {"until":"drawer.native.chats.1.transcript.turn","is":null}
 {"cmd":"key","keys":"p u s h space i t enter","as":"user"}

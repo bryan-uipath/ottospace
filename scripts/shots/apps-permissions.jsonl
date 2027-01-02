@@ -1,0 +1,23 @@
+# An app of the user's that lists two things (`apps` flag): asked in one dialog as it opens, each with its switch, what
+# changes things as the user off; then its row's hover, by the pointer and by `i` in list mode. Stand-ins for curl and gh.
+{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"apps","OTTOSPACE_CURL":"{ROOT}/bin/curl","OTTOSPACE_GH":"{ROOT}/bin/gh"}}
+{"write":"bin/curl","text":"#!/bin/sh\ncat > /dev/null\nprintf 'made up'\nprintf 200 >&2\n","executable":true,"first":true}
+{"write":"bin/gh","text":"#!/bin/sh\nprintf 'HTTP/2.0 200 OK\\r\\n\\r\\n{}'\n","executable":true,"first":true}
+{"write":"home/apps/board/app.json","text":"{\"name\": \"Review board\", \"uses\": {\"network\": {\"api.example.com\": {\"access\": \"read\"}, \"api.github.com\": {\"login\": \"gh\", \"access\": \"write\"}}}}","first":true}
+{"write":"home/apps/board/index.html","text":"<body style='padding:400px 32px 0'><h1>Review board</h1><p>Three to read.</p><script type=module>taloplex.ready(); for (const url of ['https://api.example.com/', 'https://api.github.com/user']) taloplex.fetch(url).catch(() => {})</script>","first":true}
+{"section":"apps"}
+{"until":"apps_bar.rows","len":1}
+{"cmd":"key","keys":"enter","as":"user"}
+{"sleep_ms":3000}
+{"shot":"asks"}
+{"click":"applet-allow:1"}
+{"sleep_ms":800}
+{"section":"apps"}
+{"settle":500}
+{"hover":"applet-menu:0","at":[-4,0.5]}
+{"sleep_ms":1200}
+{"shot":"hover"}
+{"cmd":"mouse","action":"move","x":900,"y":700,"as":"user"}
+{"cmd":"key","keys":"i","as":"user"}
+{"settle":500}
+{"shot":"key"}
