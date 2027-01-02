@@ -8,7 +8,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use super::completion::names;
-use super::language::{Edit, Hover, Revision, Shows, Want};
+use super::language::{Edit, Hover, Shows, Want};
 use super::{Effect, Mode, Model};
 use crate::buffer::Buffer;
 use crate::caret::{Saved, Stamp};
@@ -47,8 +47,8 @@ pub(super) struct Renaming {
     file: String,
     from: String,
     to: String,
-    /// The files open as it was asked: one typed in since may mean another thing by the name.
-    open: HashMap<String, Revision>,
+    /// The files open as it was asked, their version and text: one typed in since may mean another thing by the name.
+    open: HashMap<String, (u64, String)>,
 }
 
 /// Why `name` names nothing in TypeScript: its server takes any text. `was`: a private name stays one.
@@ -184,7 +184,8 @@ impl Model {
         (hover.shows, hover.ask) = (Shows::Waiting, ask);
         let byte = hover.byte();
         effects.push(Effect::LanguageRename { ask, repo, file: file.clone(), byte, to: to.clone() });
-        let open = self.buffers.iter().map(|(file, doc)| (file.clone(), doc.revision())).collect();
+        let text = |buffer: &Buffer| (buffer.version(), buffer.text().to_string());
+        let open = self.buffers.iter().map(|(file, doc)| (file.clone(), text(&doc.buffer))).collect();
         self.language.renaming.push(Renaming { ask, file, from, to, open });
     }
 
@@ -243,7 +244,8 @@ impl Model {
             if doc.is_some_and(|doc| doc.conflict.is_some()) {
                 return Err(format!("{} changed on disk: answer for it first.", named(&file)));
             }
-            if doc.map(|doc| doc.revision()) != of.open.get(&file).copied() {
+            let was = of.open.get(&file).map(|(version, text)| (*version, text.as_str()));
+            if doc.map(|doc| (doc.buffer.version(), doc.buffer.text())) != was {
                 return Err(format!("{} changed meanwhile: try again.", named(&file)));
             }
             let read = text.filter(|_| doc.is_none());
@@ -264,7 +266,10 @@ impl Model {
                 let by = self.file_viewers(&file).first().copied().unwrap_or_default();
                 self.text_added(&file, edits, by, None, effects);
                 match saves {
-                    true => self.save_text(file, false, effects),
+                    true => {
+                        self.language.writes.insert(self.saves + 1);
+                        self.save_text(file, false, effects);
+                    }
                     false => unsaved.push(named(&file)),
                 }
                 continue;
@@ -286,7 +291,7 @@ impl Model {
         Ok(format!("Renamed to {} in {count} of {files}.{kept}", clean(&of.to)))
     }
 
-    /// The shell's write `save` of `file`, which no viewer has open. False: it is none of a rename's.
+    /// The shell's write `save` of `file`. False: it is none of a rename's.
     pub(super) fn rename_written(&mut self, file: &str, save: u64, saved: &Saved, effects: &mut Vec<Effect>) -> bool {
         if !self.language.writes.remove(&save) {
             return false;
@@ -298,7 +303,11 @@ impl Model {
         };
         // The card says all were.
         self.language.hover.take_if(|hover| matches!(hover.shows, Shows::Said(_)));
-        effects.push(Effect::Failed { text: format!("Renamed, but not in {}: {why}", named(file)) });
+        let said = match self.buffers.contains_key(file) {
+            true => format!("Renamed, but {} is not saved: {why}", named(file)),
+            false => format!("Renamed, but not in {}: {why}", named(file)),
+        };
+        effects.push(Effect::Failed { text: said });
         true
     }
 

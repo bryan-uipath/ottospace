@@ -2282,6 +2282,16 @@ mod tests {
         let effects = saved_as(&mut m, save, crate::caret::Saved::Changed { stamp: Some([8, 8, 8]) });
         assert!(effects.iter().any(|effect| matches!(effect, Effect::Failed { text } if text.contains("b.ts"))));
         assert!(m.language_hover().is_none(), "nor does the card say all were");
+        // One open: its own save, said once.
+        let mut m = with(&[APP]);
+        let (_, ask) = named(&mut m, "swell");
+        let effects = renamed(&mut m, ask, vec![changes(A, &[0, 2], None)]);
+        assert!(effects.iter().any(|effect| matches!(effect, Effect::SaveFile { renames: true, .. })));
+        let (save, full) = (m.saves, crate::caret::Saved::Failed { why: "disk full".into() });
+        let effects = m.update(Action::ViewerSaved { file: A.into(), save, saved: full }.sent_by(Origin::System));
+        let why = |effect: &Effect| matches!(effect, Effect::Failed { text } if text == "Renamed, but a.ts is not saved: disk full");
+        assert!(effects.iter().any(why) && !effects.iter().any(|effect| matches!(effect, Effect::Notice { .. })));
+        assert!(m.language_hover().is_none() && m.buffers[A].saving.is_none());
         // One file named twice, and two renames on their way.
         let mut m = with(&[APP]);
         let (_, first) = named(&mut m, "swell");

@@ -7301,6 +7301,8 @@ pub enum Effect {
         expect: crate::caret::Stamp,
         /// A program waits for this very file (`program_edit`): written over, not swapped for a new one.
         in_place: bool,
+        /// A rename's: not one with a second name on disk, and a write that came meanwhile stays.
+        renames: bool,
     },
     /// Program's wait `ticket` (`Step::Ask`) is over: answer it.
     ProgramEdited {
