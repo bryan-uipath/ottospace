@@ -182,7 +182,7 @@ fn read_references(found: Vec<(PathBuf, [Position; 2])>, open: HashMap<String, S
     found.into_iter().map(&mut read).collect()
 }
 
-/// Each file a rename's `answer` changes, with its text unless it is one of those `open`.
+/// Each file a rename's `answer` changes, with its text unless it is one of those `open`; none if one may not be written.
 fn read_changed(answer: &Value, open: &HashSet<String>, utf16: bool) -> Result<Vec<Changed>, String> {
     let files = renamed(answer).ok_or("it asks for more than changes of text")?;
     if files.len() > MOST_RENAMED {
@@ -190,10 +190,13 @@ fn read_changed(answer: &Value, open: &HashSet<String>, utf16: bool) -> Result<V
     }
     let read = |(path, edits): (PathBuf, _)| {
         let file = crate::viewer::real_path(&path.to_string_lossy());
+        if let Some(why) = crate::editing::not_to_write(Path::new(&file)) {
+            return Err(format!("it changes {}, which {why}", file.rsplit('/').next().unwrap_or(&file)));
+        }
         let text = (!open.contains(&file)).then(|| crate::editing::text_and_stamp(Path::new(&file))).flatten();
-        Changed { edits: edits_of(&file, edits, utf16), file, text }
+        Ok(Changed { edits: edits_of(&file, edits, utf16), file, text })
     };
-    Ok(files.into_iter().map(read).collect())
+    files.into_iter().map(read).collect()
 }
 
 fn edits_of(file: &str, edits: Vec<([Position; 2], String)>, utf16: bool) -> Vec<Edit> {
@@ -311,19 +314,15 @@ impl Running {
     }
 
     /// A rename's answer `said`, or none yet: one of its own file alone is asked again where the name is defined, and that
-    /// taken if it changes the word too (`renames_too`). None of a file typed in meanwhile: the word may be another's now.
+    /// taken if it changes the word too (`renames_too`).
     fn wider(
         &mut self,
         mut question: Question,
         at: Position,
-        revision: Option<Revision>,
         said: Result<Value, String>,
     ) -> Option<Result<Value, String>> {
         let place = |file: &Path, at: Position| json!({ "textDocument": { "uri": address(file) }, "position": { "line": at.line, "character": at.character } });
         let file = PathBuf::from(&question.file);
-        if said.is_ok() && revision != self.files.get(&question.file).copied() {
-            return Some(Err("the file changed meanwhile: rename it again".into()));
-        }
         let (method, params, about, first) = match (question.about, said) {
             (About::Rename(to), Ok(first)) if renames_only(&first, &file) => {
                 let about = About::Defined { to, first: first.clone() };
@@ -345,7 +344,7 @@ impl Running {
         };
         let Some(id) = self.server.ask(method, params) else { return Some(Ok(first)) };
         question.about = about;
-        self.asked.push((id, question, at, revision));
+        self.asked.push((id, question, at, None));
         None
     }
 }
@@ -441,7 +440,7 @@ impl Workspace {
                         let want = match question.about {
                             About::Word(want) => want,
                             About::Rename(_) | About::Defined { .. } | About::Wider { .. } => {
-                                let Some(result) = running.wider(question, at, revision, result) else { continue };
+                                let Some(result) = running.wider(question, at, result) else { continue };
                                 let open = self.model.texts_open().map(str::to_string).collect();
                                 let tx = languages.placed.0.clone();
                                 std::thread::spawn(move || {
@@ -797,6 +796,32 @@ mod tests {
         found.extend([on("/a.ts", 7), on("/a.ts", 7)]);
         let first = first_references(found, "/a.ts");
         assert_eq!((first.len(), &first[0], &first[1]), (MOST + 1, &on("/a.ts", 7), &on("/b.ts", 0)));
+    }
+
+    #[test]
+    fn a_rename_reads_no_file_it_may_not_write_open_or_not() {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = crate::scratch::Scratch::dir(&format!("ottospace-rename-{}", std::process::id()));
+        let root = scratch.canonicalize().unwrap();
+        let (dir, file) = (root.join("src"), root.join("src/a.ts"));
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(&file, "tide;\n").unwrap();
+        let at = |character| json!({ "line": 0, "character": character });
+        let edit = json!({ "range": { "start": at(0), "end": at(4) }, "newText": "swell" });
+        let answer = json!({ "changes": { address(&file): [edit] } });
+        let open = HashSet::from([file.to_string_lossy().into_owned()]);
+        let said = || [&HashSet::new(), &open].map(|open| read_changed(&answer, open, true));
+        let mode = |path: &Path, mode| std::fs::set_permissions(path, PermissionsExt::from_mode(mode)).unwrap();
+        let [closed, opened] = said().map(|said| said.unwrap().remove(0).text.is_some());
+        assert!(closed && !opened);
+        for (path, shut, back) in [(&file, 0o444, 0o644), (&dir, 0o555, 0o755)] {
+            mode(path, shut);
+            let refused = said();
+            mode(path, back);
+            assert!(refused.iter().all(|said| said == &Err("it changes a.ts, which may not be written".into())));
+        }
+        std::fs::hard_link(&file, root.join("outside.ts")).unwrap();
+        assert!(said().iter().all(|said| said == &Err("it changes a.ts, which has a second name on disk".into())));
     }
 
     #[test]

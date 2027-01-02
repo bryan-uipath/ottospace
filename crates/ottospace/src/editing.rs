@@ -235,6 +235,19 @@ pub(crate) fn text_and_stamp(path: &Path) -> Option<(Arc<str>, caret::Stamp)> {
     (stamp() == Some(was)).then(|| (text.into(), Some(was)))
 }
 
+/// Why a rename may not write `path`: a hard link could reach out of its checkout, and a save needs its folder too.
+pub(crate) fn not_to_write(path: &Path) -> Option<&'static str> {
+    if fs::metadata(path).ok()?.nlink() > 1 {
+        return Some("has a second name on disk");
+    }
+    // SAFETY: a NUL-terminated path that lives through the call.
+    let may = |path: &Path| {
+        CString::new(path.as_os_str().as_bytes())
+            .is_ok_and(|path| unsafe { libc::access(path.as_ptr(), libc::W_OK) } == 0)
+    };
+    (!may(path) || !path.parent().is_some_and(may)).then_some("may not be written")
+}
+
 /// A displaced file's text, whole; none if it is past the viewer's cap or not UTF-8.
 fn read_text(path: &Path) -> Option<String> {
     let mut bytes = Vec::new();

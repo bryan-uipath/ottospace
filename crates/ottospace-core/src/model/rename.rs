@@ -3,12 +3,12 @@
 //! shell writes the others (`Effect::SaveClosed`), each only if it is as it was read. All is checked first: one place that is not the name
 //! changes nothing.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::sync::Arc;
 
 use super::completion::names;
-use super::language::{Edit, Hover, Shows, Want};
+use super::language::{Edit, Hover, Revision, Shows, Want};
 use super::{Effect, Mode, Model};
 use crate::buffer::Buffer;
 use crate::caret::{Saved, Stamp};
@@ -47,6 +47,8 @@ pub(super) struct Renaming {
     file: String,
     from: String,
     to: String,
+    /// The files open as it was asked: one typed in since may mean another thing by the name.
+    open: HashMap<String, Revision>,
 }
 
 /// Why `name` names nothing in TypeScript: its server takes any text. `was`: a private name stays one.
@@ -182,7 +184,8 @@ impl Model {
         (hover.shows, hover.ask) = (Shows::Waiting, ask);
         let byte = hover.byte();
         effects.push(Effect::LanguageRename { ask, repo, file: file.clone(), byte, to: to.clone() });
-        self.language.renaming.push(Renaming { ask, file, from, to });
+        let open = self.buffers.iter().map(|(file, doc)| (file.clone(), doc.revision())).collect();
+        self.language.renaming.push(Renaming { ask, file, from, to, open });
     }
 
     /// The name typed again: what was wrong with the last is not said of it.
@@ -240,10 +243,13 @@ impl Model {
             if doc.is_some_and(|doc| doc.conflict.is_some()) {
                 return Err(format!("{} changed on disk: answer for it first.", named(&file)));
             }
+            if doc.map(|doc| doc.revision()) != of.open.get(&file).copied() {
+                return Err(format!("{} changed meanwhile: try again.", named(&file)));
+            }
             let read = text.filter(|_| doc.is_none());
             let closed = read.as_ref().map(|(text, _)| Buffer::new(text));
             let Some(buffer) = doc.map(|doc| &doc.buffer).or(closed.as_ref()) else {
-                return Err(format!("{} could not be read, or has a second name on disk.", named(&file)));
+                return Err(format!("{} could not be read.", named(&file)));
             };
             let Some(edits) = checked(buffer, edits, &of.from) else {
                 return Err(format!("{} changed meanwhile: try again.", named(&file)));

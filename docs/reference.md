@@ -1623,7 +1623,7 @@ else the first pane there showing a file or page. An agent's several summaries s
   that uses it changes at once, with no question asked, from an import's name too; the card says how many places and files. Where a file calls it something else (`tide as low`), or has it through another's re-export, the name changes in that file alone. A file open here
   is saved if it had nothing unsaved; one that had stays unsaved, and the card names it. The others are written on disk. ⌘Z
   takes it back in one open file alone: to take it all back, F2 to the old name. Nothing changes if one place is outside the checkout, in `node_modules`, in a
-  file with a second name on disk (a hard link), or no longer the name. TypeScript names the places, so uses in a package it has not loaded stay as they were. Not in a diff: F12 goes to the file.
+  file with a second name on disk (a hard link), in one that may not be written or was typed in since ↵, or no longer the name. TypeScript names the places, so uses in a package it has not loaded stay as they were. Not in a diff: F12 goes to the file.
 - **A word's other uses** (the same flag and server) in its file are tinted once the caret has rested on it a moment, until
   it or the text is elsewhere: this name's alone, not another's of the same letters. In a diff too, on the lines a hover reads.
   It asks only a server that already runs.
