@@ -33,7 +33,6 @@ impl Workspace {
             self.keys_seen(self.stage_or_main_keys());
         }
         let pane = self.model.pane(pane)?.clone();
-        self.applets_frame(crate::applets::Frame::Stage);
         let drawn = self.render_pane(&pane, cx).into_any_element();
         let back = div().id("side-rail-stage").relative().size_full().overflow_hidden();
         // The code's city may be on a live layer under this window's content: over it.

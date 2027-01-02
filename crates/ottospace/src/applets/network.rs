@@ -117,21 +117,13 @@ pub(super) struct Network {
     opened: HashMap<PaneId, String>,
 }
 
-/// The window a frame is of: each draws apart from the other.
-#[derive(Clone, Copy, PartialEq)]
-pub(crate) enum Frame {
-    Main,
-    /// Display two's, one pane.
-    Stage,
-}
-
 /// A dialog as drawn.
 struct Seen {
     /// Its number (`Card.n`).
     n: u64,
-    /// The window whose last frame had it. None: that window has drawn none with it since.
-    drawn: Option<Frame>,
-    /// Since when it is up, and since when every line of it was seen (`Card::seen`): again each time it comes back.
+    /// The frame being drawn, or the last one, has it.
+    drawn: bool,
+    /// Since when it is up, and since when every line of it was seen (`Card::seen`).
     since: Instant,
     whole: Option<Instant>,
     fits: Fits,
@@ -143,17 +135,14 @@ struct Seen {
 impl Seen {
     fn new(n: u64) -> Self {
         let lines = gpui::ScrollHandle::new();
-        Self { n, drawn: None, since: Instant::now(), whole: None, fits: Fits::Unknown, lines, told: Vec::new() }
+        Self { n, drawn: false, since: Instant::now(), whole: None, fits: Fits::Unknown, lines, told: Vec::new() }
     }
 
-    /// A frame of `of` begins. Left out of the last one (behind another tab), it was not in front of the user; nor
-    /// once its pane is not on display two (`staged`), which may draw no more.
-    fn begins(&mut self, of: Frame, staged: bool, now: Instant) {
-        let on = self.drawn.filter(|on| *on == Frame::Main || staged);
-        match on {
-            Some(on) if on == of => self.drawn = None,
-            Some(_) => {}
-            None => (self.since, self.whole) = (now, self.whole.map(|_| now)),
+    /// A frame begins. Left out of the last one (behind another tab), it comes anew: laid out again before it takes a
+    /// click, its moment from then (`applet_laid`).
+    fn begins(&mut self) {
+        if !std::mem::take(&mut self.drawn) {
+            (self.fits, self.whole) = (Fits::Unknown, None);
         }
     }
 }
@@ -653,12 +642,9 @@ impl Workspace {
         }
     }
 
-    /// Before a frame of `of` is drawn.
-    pub(crate) fn applets_frame(&self, of: Frame) {
-        let (now, stage) = (Instant::now(), self.model.stage());
-        for (pane, seen) in self.applets.network.seen.borrow_mut().iter_mut() {
-            seen.begins(of, stage == Some(*pane), now);
-        }
+    /// Before a frame of ottospace's window: no other draws an app.
+    pub(crate) fn applets_frame(&self) {
+        self.applets.network.seen.borrow_mut().values_mut().for_each(Seen::begins);
     }
 
     /// `pane`'s dialog, over the top of its app. It takes no key: ↵ typed for the app answers nothing. Allow does nothing
@@ -673,7 +659,7 @@ impl Workspace {
         if seen.n != n {
             *seen = Seen { told: std::mem::take(&mut seen.told), fits: seen.fits, ..Seen::new(n) };
         }
-        seen.drawn = Some(if self.model.stage() == Some(pane) { Frame::Stage } else { Frame::Main });
+        seen.drawn = true;
         if card.seen() && seen.whole.is_none() {
             seen.whole = Some(Instant::now());
         }
@@ -782,35 +768,17 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_dialogs_moment_starts_anew_when_a_frame_left_it_out() {
-        let start = Instant::now();
-        let at = |ms: u64| start + Duration::from_millis(ms);
-        let frame = |seen: &mut Seen, staged: bool, of: Frame, ms: u64, drawn: bool| {
-            seen.begins(of, staged, at(ms));
-            if drawn {
-                seen.drawn = Some(of);
-            }
-        };
-        for (of, other) in [(Frame::Main, Frame::Stage), (Frame::Stage, Frame::Main)] {
-            let mut seen = Seen { drawn: Some(of), since: start, whole: Some(start), ..Seen::new(1) };
-            frame(&mut seen, of == Frame::Stage, of, 100, true);
-            // The other window's frames never have it.
-            frame(&mut seen, of == Frame::Stage, other, 200, false);
-            frame(&mut seen, of == Frame::Stage, other, 300, false);
-            frame(&mut seen, of == Frame::Stage, of, 400, true);
-            assert!((seen.since, seen.whole) == (start, Some(start)), "on show all along");
-            frame(&mut seen, of == Frame::Stage, of, 500, false);
-            frame(&mut seen, of == Frame::Stage, of, 900, true);
-            assert!((seen.since, seen.whole) == (at(900), Some(at(900))), "back after one without it");
+    fn a_dialog_a_frame_left_out_is_laid_out_anew_before_a_click() {
+        let whole = Some(Instant::now());
+        let mut seen = Seen { drawn: true, whole, fits: Fits::Yes, ..Seen::new(1) };
+        for _ in 0..2 {
+            seen.begins();
+            assert!((seen.fits == Fits::Yes, seen.whole) == (true, whole), "in each frame");
+            seen.drawn = true;
         }
-        // Display two's pane brought back behind another tab: no frame of that window tells.
-        let mut seen = Seen { drawn: Some(Frame::Stage), since: start, whole: Some(start), ..Seen::new(1) };
-        frame(&mut seen, false, Frame::Main, 900, false);
-        assert!((seen.since, seen.whole) == (at(900), Some(at(900))));
-        // Not every line of it seen yet: still so.
-        let mut seen = Seen::new(1);
-        frame(&mut seen, false, Frame::Main, 900, true);
-        assert!((seen.since, seen.whole) == (at(900), None));
+        seen.begins();
+        seen.begins();
+        assert!((seen.fits == Fits::Unknown, seen.whole) == (true, None), "left out of one");
     }
 
     #[test]

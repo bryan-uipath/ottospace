@@ -26,7 +26,6 @@ use crate::{Mark, Workspace, config, cut_text, now_ms, progress, rect, row_meta,
 mod design;
 mod log;
 mod network;
-pub(crate) use network::Frame;
 
 /// What an app keeps, in its data folder.
 const STORE: &str = "store.json";

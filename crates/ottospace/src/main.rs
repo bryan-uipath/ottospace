@@ -14020,7 +14020,7 @@ impl Render for Workspace {
         let start = Instant::now();
         // As it is drawn, not as it changed: a stall between the two is no time in front of the user.
         self.keys_seen(window.is_window_active() || self.stage_or_main_keys());
-        self.applets_frame(applets::Frame::Main);
+        self.applets_frame();
         self.sidebar_build.set((None, 0));
         self.renders += 1;
         self.city_glide_waits();
