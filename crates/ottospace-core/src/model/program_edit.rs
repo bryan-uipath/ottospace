@@ -75,7 +75,9 @@ impl Model {
     /// A program waits for file `file` (a real path): saved in place, never swapped for a new one.
     /// `crontab -e` refuses a file that is not the one it made.
     pub(super) fn program_holds(&self, file: &str) -> bool {
-        self.file_viewers(file).iter().any(|pane| self.program_edit(*pane).is_some())
+        // By its path too: its pane names no file until it is read.
+        self.program_edits.iter().any(|wait| wait.path == file)
+            || self.file_viewers(file).iter().any(|pane| self.program_edit(*pane).is_some())
     }
 
     pub(super) fn program_step(&mut self, step: Step, effects: &mut Vec<Effect>) {
