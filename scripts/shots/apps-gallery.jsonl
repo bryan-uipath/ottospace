@@ -5,6 +5,10 @@
 {"until":"apps_bar.rows","len":1}
 {"cmd":"key","keys":"enter","as":"user"}
 {"until":"apps_bar.ready","len":1}
+{"until":"apps_bar.cards","len":1}
+{"sleep_ms":1500}
+{"click":"applet-allow:1"}
+{"until":"apps_bar.cards","len":0}
 {"settle":1500}
 {"shot":"dark"}
 {"write": "home/settings.json", "text": "{\"restore_layout\": false, \"theme\": \"ottospace light\"}"}

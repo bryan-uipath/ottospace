@@ -3381,6 +3381,7 @@ impl Workspace {
                     }
                 }
                 Effect::Closed(pane) => {
+                    web::unused(pane.id);
                     self.cells.remove(&pane.id);
                     self.frames.remove(&pane.id);
                     self.marks.borrow_mut().retain(|mark, _| {
@@ -3730,8 +3731,8 @@ impl Workspace {
                         self.error = Some(format!("later.json: {err}"));
                     }
                 }
-                Effect::AppletMay { n, may } => self.applet_may(*n, *may),
-                Effect::AppletStop { app, repository, host } => self.applet_stop(app, repository.as_deref(), host),
+                Effect::AppletMay { n, may } => self.applet_may(*n, *may, window, cx),
+                Effect::AppletStop { app, repository, line } => self.applet_stop(app, repository.as_deref(), line),
                 Effect::SaveAppletGrants { kept } => {
                     if let Err(err) = config::save_applet_grants(kept) {
                         self.error = Some(format!("apps.json: {err}"));

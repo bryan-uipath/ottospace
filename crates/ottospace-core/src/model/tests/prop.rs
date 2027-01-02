@@ -1029,7 +1029,11 @@ impl Gen<'_> {
         let hosts: Vec<_> = hosts.collect();
         let access = [Access::Read, Access::Write][self.rng.below(2)];
         let login = self.rng.coin().then_some(crate::applets::grants::Login::Gh);
-        hosts.into_iter().map(|host| Line { host: host.into(), login, access }).collect()
+        let mut lines: Vec<_> = hosts.into_iter().map(|host| Line { host: host.into(), login, access }).collect();
+        if self.rng.coin() {
+            lines.push(Line { host: "a.example.com".into(), login: None, access: Access::Open });
+        }
+        lines
     }
 
     /// A plain name from `pool`, else hostile text.
@@ -1993,7 +1997,10 @@ const MAKERS: &[Make] = &[
             call: g.rng.coin().then(|| crate::applets::grants::Called {
                 n: g.rng.below(1000) as u64,
                 host: g.name(&["a.example.com", "b.example.com", "c.example.com"]),
-                writes: g.rng.coin(),
+                does: {
+                    use crate::applets::grants::Access;
+                    g.rng.pick(&[Access::Read, Access::Write, Access::Open])
+                },
             }),
             pane,
             app,
@@ -2106,6 +2113,13 @@ const MAKERS: &[Make] = &[
             ["https://example.com/a", "http://example.com", "file:///etc/passwd", "javascript:x", "mailto:a@b.c"];
         let url = if g.rng.coin() { g.rng.pick(&urls).to_string() } else { g.text() };
         Action::LinkOpen { url, pane: g.rng.coin().then(|| g.pane()), browser: g.rng.coin() }
+    },
+    |g| {
+        // Mostly of an open app's own page.
+        let app = |p: &&Pane| matches!(&p.kind, Kind::Page { page: crate::model::web::Page::App { .. } });
+        let pane = g.m.panes.iter().find(app).map(|p| p.id).unwrap_or_else(|| g.pane());
+        let url = g.name(&["https://a.example.com/1", "https://a.example.com/2?q=two%20words", "http://a.example.com"]);
+        Action::AppletLink { pane, url, browser: g.rng.one_in(4), theirs: g.rng.coin() }
     },
     |g| {
         use crate::model::call_rows::{Go, Opened};
@@ -5298,6 +5312,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::ViewerConflict { choice: crate::caret::Choice::Diff, .. }
             // A link a web pane already shows focuses that pane, in its tab (#656).
             | Action::LinkOpen { .. }
+            | Action::AppletLink { .. }
             // A project's link, as `LinkOpen` or `RepoClick` (seed 63302).
             | Action::ProjectLink { .. }
             // A page a pane shows already is focused there (seed 19498).
@@ -9454,6 +9469,7 @@ impl Run {
                 action,
                 Some(
                     Action::LinkOpen { .. }
+                        | Action::AppletLink { .. }
                         | Action::CallGo { .. }
                         | Action::PrOpen { browser: false, .. }
                         | Action::CityPrOpen { browser: false, .. }
@@ -11829,7 +11845,14 @@ impl Run {
                 }
                 // A web pane goes where the user typed, a web page or a file; steps by the user's ‹ › ↻ alone.
                 Effect::WebLoad { pane, url } => {
-                    ensure!(user && matches!(action, Action::InlineSubmit), "{origin:?}'s {action:?} loaded {url}");
+                    // Their address, or a link of an app's in the web pane that is its own.
+                    let sent = match &action {
+                        Action::AppletLink { pane: app, theirs, .. } => {
+                            !theirs && m.applets.beside.get(app) == Some(pane)
+                        }
+                        _ => matches!(action, Action::InlineSubmit),
+                    };
+                    ensure!(user && sent, "{origin:?}'s {action:?} loaded {url}");
                     let web = crate::model::web::page_url(url).as_deref() == Some(url.as_str());
                     ensure!(web, "{url} is loaded in pane {pane}");
                 }
@@ -11851,12 +11874,19 @@ impl Run {
                         Action::AppletAnswer { allowed, .. } => user && *allowed == Some(true),
                         Action::AppletUse(asks) => {
                             let call = asks.call.as_ref();
-                            let line = asks.uses.iter().find(|line| call.is_some_and(|call| line.host == call.host));
-                            let read = line.is_some_and(|line| line.access == crate::applets::grants::Access::Read);
+                            use crate::applets::grants::Access;
+                            let opens = |access| access == Access::Open;
+                            let by = |call: &crate::applets::grants::Called, line: &crate::applets::grants::Line| {
+                                line.host == call.host && opens(line.access) == opens(call.does)
+                            };
+                            let line = asks.uses.iter().find(|line| call.is_some_and(|call| by(call, line)));
+                            let read = line.is_some_and(|line| line.access == Access::Read);
                             let kept = m.applets.kept.lines(&asks.app, asks.repository.as_deref(), &asks.stamp);
                             let yes = kept.iter().any(|answer| answer.allowed && Some(&answer.line) == line);
                             let fits = |call: &crate::applets::grants::Called| {
-                                *n == call.n && !(call.writes && (read || asks.draft))
+                                let (writes, draft) =
+                                    (call.does == Access::Write, asks.draft && call.does != Access::Read);
+                                *n == call.n && !(writes && read || draft)
                             };
                             origin == Origin::System && yes && call.is_some_and(fits)
                         }
@@ -11902,8 +11932,11 @@ impl Run {
                         && matches!(&action, Action::Brief { id, does: crate::summary::Act::Open { n, .. } } if m.brief_link(*id, *n).as_ref() == Some(url));
                     // A sign-in the user opened: GitHub's own page.
                     let signs = signs_in(&action, origin) && url == crate::hosts::DEVICE_PAGE;
-                    ensure!(link || popped || briefed || signs, "{origin:?}'s {action:?} opened {url}");
-                    let web = matches!(crate::links::target(url, None), Some(crate::links::Target::Web(_)));
+                    // An app's link, with ⌘.
+                    let apps = user && matches!(action, Action::AppletLink { browser: true, .. });
+                    ensure!(link || popped || briefed || signs || apps, "{origin:?}'s {action:?} opened {url}");
+                    let web = matches!(crate::links::target(url, None), Some(crate::links::Target::Web(_)))
+                        || (apps && crate::model::web::web_url(url).is_some());
                     ensure!(web, "{url} is opened");
                 }
                 // The settings file is the user's: only their choice in Features… writes a flag.

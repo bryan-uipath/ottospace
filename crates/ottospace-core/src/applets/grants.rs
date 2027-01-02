@@ -2,7 +2,7 @@
 //! `uses`, and the user's answer to each, asked as it opens, all in one dialog over it. Listing asks, never grants.
 //! The answers are ottospace's own record (`Kept`, `<home>/apps.json`): no app's page or builder writes it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -27,6 +27,8 @@ pub enum Access {
     Read,
     /// It reads too.
     Write,
+    /// A site's page, as the user clicks (`links`, `taloplex.open`): nothing is asked of the host by the app itself.
+    Open,
 }
 
 /// Whose login a request carries.
@@ -37,7 +39,8 @@ pub enum Login {
     Gh,
 }
 
-/// One line of `uses`: a host, and what may be done there. Another access is another line, asked anew.
+/// One line of `uses`: a host (`network`) or a site (`links`), and what may be done there. Another access is another
+/// line, asked anew.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Line {
     #[serde(rename = "network")]
@@ -50,7 +53,11 @@ pub struct Line {
 impl Line {
     /// e.g. `read api.example.com`, `read api.github.com as you`.
     pub fn words(&self) -> String {
-        let access = if self.access == Access::Read { "read" } else { "read and write" };
+        let access = match self.access {
+            Access::Read => "read",
+            Access::Write => "read and write",
+            Access::Open => "open",
+        };
         format!("{access} {}{}", self.host, if self.login.is_some() { " as you" } else { "" })
     }
 
@@ -61,6 +68,7 @@ impl Line {
             (Some(Login::Gh), Access::Write) => "change things on GitHub as you".into(),
             (None, Access::Read) => format!("read from {}", self.host),
             (None, Access::Write) => format!("read and change things on {}", self.host),
+            (_, Access::Open) => format!("open {}", self.host),
         }
     }
 
@@ -81,6 +89,9 @@ impl Line {
             }
             (None, Access::Read) => "It gets no login of yours there.",
             (None, Access::Write) => "It can post, change and delete there. It gets no login of yours.",
+            (_, Access::Open) => {
+                "When you click or press ↵, it can put what it has in the page's address. It can't read the page."
+            }
         }
     }
 
@@ -91,7 +102,7 @@ impl Line {
 
     /// Its switch as it is first asked: off for what changes things as the user.
     fn starts_on(&self) -> bool {
-        self.login.is_none() || self.access == Access::Read
+        self.login.is_none() || self.access != Access::Write
     }
 }
 
@@ -103,6 +114,8 @@ pub fn uses(text: &str) -> Result<Vec<Line>, String> {
     struct Uses {
         #[serde(default)]
         network: BTreeMap<String, Host>,
+        #[serde(default)]
+        links: BTreeSet<String>,
     }
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -116,17 +129,22 @@ pub fn uses(text: &str) -> Result<Vec<Line>, String> {
         Some(listed @ Value::Object(_)) => Uses::deserialize(listed).map_err(|e| format!("uses: {e}"))?,
         Some(_) => return Err("uses: not an object".into()),
     };
-    if listed.network.len() > MAX_LINES {
-        return Err(format!("uses: more than {MAX_LINES} hosts"));
+    if listed.network.len() + listed.links.len() > MAX_LINES {
+        return Err(format!("uses: more than {MAX_LINES} hosts and sites"));
     }
     let line = |(host, of): (String, Host)| match is_host(&host) {
         true if of.login.is_some() && host != super::gh::HOST => {
             Err(format!("uses: the gh login is for {} alone", super::gh::HOST))
         }
+        true if of.access == Access::Open => Err("uses: network is to read or write; links opens".to_string()),
         true => Ok(Line { host, login: of.login, access: of.access }),
         false => Err("uses: network names a host on the internet, whole and in lower case".to_string()),
     };
-    listed.network.into_iter().map(line).collect()
+    let link = |site: String| match is_host(&site) {
+        true => Ok(Line { host: site, login: None, access: Access::Open }),
+        false => Err("uses: links names a site on the internet, whole and in lower case".to_string()),
+    };
+    listed.network.into_iter().map(line).chain(listed.links.into_iter().map(link)).collect()
 }
 
 /// A public host's whole name, as an address is parsed to it: no port, `*`, address or name of this network.
@@ -233,8 +251,15 @@ pub struct Called {
     /// The shell's number for the call, which waits for `Effect::AppletMay`.
     pub n: u64,
     pub host: String,
-    /// The call is no read (`fetch::Method::reads`).
-    pub writes: bool,
+    /// What it does there: a fetch that is no read writes (`fetch::Method::reads`).
+    pub does: Access,
+}
+
+impl Called {
+    /// `line` is the one it goes by, whatever that allows: `network`'s for a fetch, `links`' to open a page.
+    fn is_by(&self, line: &Line) -> bool {
+        line.host == self.host && (line.access == Access::Open) == (self.does == Access::Open)
+    }
 }
 
 /// One line of a dialog.
@@ -266,6 +291,8 @@ pub struct Card {
     pub n: u64,
     pub pane: PaneId,
     pub app: String,
+    /// The app's own word for itself, as the dialog says it.
+    pub name: String,
     pub lines: Vec<Asked>,
     stamp: String,
     /// What the user lets it do already: what it reads can leave by those too.
@@ -280,9 +307,9 @@ pub struct Card {
 }
 
 impl Card {
-    /// `name`: the app's own word, so it ends no quote.
-    pub fn title(&self, name: &str) -> String {
-        let name = name.replace(['“', '”'], "'");
+    /// Its name ends no quote.
+    pub fn title(&self) -> String {
+        let name = self.name.replace(['“', '”'], "'");
         let of = self.repo.as_ref().map_or(String::new(), |repo| format!(" from {repo}"));
         match &self.lines[..] {
             [one] => format!("Let “{name}”{of} {}?", one.line.lets()),
@@ -310,9 +337,16 @@ impl Card {
     /// it has yet: a yes outlasts this dialog, and a repository's is for the same files in every worktree, each with
     /// data of its own.
     pub fn goes(&self) -> String {
-        let hosts: Vec<&str> = self.lines.iter().map(|asked| asked.line.host.as_str()).collect();
-        let had = self.allowed.iter().map(|line| line.host.as_str()).filter(|host| !hosts.contains(host));
-        let had: Vec<&str> = had.collect();
+        // A host to ask and a site to open may be the same one.
+        let once = |all: &mut Vec<_>, host| {
+            if !all.contains(&host) {
+                all.push(host)
+            }
+        };
+        let (mut hosts, mut had) = (Vec::new(), Vec::new());
+        self.lines.iter().for_each(|asked| once(&mut hosts, asked.line.host.as_str()));
+        let others = self.allowed.iter().map(|line| line.host.as_str()).filter(|host| !hosts.contains(host));
+        others.for_each(|host| once(&mut had, host));
         let trees = if self.repo.is_some() { " in any worktree" } else { "" };
         let any = if hosts.len() > 1 { "any of these you allow: " } else { "" };
         let some = |hosts: &[&str]| match hosts.get(NAMED..).map_or(0, <[&str]>::len) {
@@ -323,8 +357,9 @@ impl Card {
         if !had.is_empty() {
             said += &format!("; and to {}, which you already allowed", some(&had));
         }
-        let apps = self.apps.iter().map(String::as_str).filter(|host| !hosts.contains(host) && !had.contains(host));
-        let apps: Vec<&str> = apps.collect();
+        let mut apps = Vec::new();
+        let others = self.apps.iter().map(String::as_str).filter(|host| !hosts.contains(host) && !had.contains(host));
+        others.for_each(|host| once(&mut apps, host));
         if !apps.is_empty() {
             said += &format!("; the app itself also lists {}", some(&apps));
         }
@@ -376,19 +411,37 @@ impl Model {
             return;
         };
         let answers = self.applets.kept.lines(&asks.app, asks.repository.as_deref(), &asks.stamp);
-        let may = match asks.uses.iter().find(|line| line.host == call.host) {
+        let may = match asks.uses.iter().find(|line| call.is_by(line)) {
             _ if !shows => Err(Refused::Unavailable),
             None => Err(Refused::NotApproved),
-            Some(_) if call.writes && asks.draft => Err(Refused::Unavailable),
-            Some(line) if call.writes && line.access == Access::Read => Err(Refused::NotApproved),
+            Some(_) if call.does != Access::Read && asks.draft => Err(Refused::Unavailable),
+            Some(line) if call.does == Access::Write && line.access == Access::Read => Err(Refused::NotApproved),
             Some(line) => match answers.iter().find(|answer| answer.line == *line) {
                 Some(answer) if answer.allowed => Ok(()),
                 Some(_) => Err(Refused::NotApproved),
                 // Put off: a page that asks in a loop does not bring its dialog back.
                 None if self.applets.put_off.contains(&asks.pane) => Err(Refused::Unavailable),
+                // A page opens as the user clicks, not once they answered: they click again.
+                None if call.does == Access::Open => {
+                    self.applet_card(Use { call: None, ..asks.clone() }, effects);
+                    Err(Refused::Unavailable)
+                }
                 None => return self.applet_card(asks, effects),
             },
         };
+        // The user clicked, and sees nothing open: why. A plain link's page can't say.
+        if let (Access::Open, true, Err(why)) = (call.does, shows, may) {
+            let text = match why {
+                _ if asks.draft => "Links don't open in a draft".into(),
+                Refused::NotApproved if asks.uses.iter().any(|line| call.is_by(line)) => {
+                    format!("You blocked opening {} for this app: its ⋯ has Ask again", call.host)
+                }
+                Refused::NotApproved => "This app does not list the site of that link".into(),
+                _ if self.applets.put_off.contains(&asks.pane) => "Open the app again to allow its links".into(),
+                _ => "If you allow this site, click the link again".into(),
+            };
+            effects.push(Effect::Notice { text });
+        }
         effects.push(Effect::AppletMay { n: call.n, may });
     }
 
@@ -415,6 +468,7 @@ impl Model {
         let mut card = Card {
             n: 0,
             pane: asks.pane,
+            name: self.applets.name(&asks.app).into(),
             app: asks.app,
             lines,
             stamp: asks.stamp,
@@ -445,7 +499,7 @@ impl Model {
             }
         }
         if let Some(call) = asks.call
-            && let Some(asked) = card.lines.iter_mut().find(|asked| asked.line.host == call.host)
+            && let Some(asked) = card.lines.iter_mut().find(|asked| call.is_by(&asked.line))
         {
             asked.calls.push(call.n);
         }
@@ -576,6 +630,7 @@ impl Model {
         let mut cards = std::mem::take(&mut self.applets.cards);
         for card in cards.iter_mut().filter(|card| card.app == app.id) {
             let was = card.clone();
+            card.name.clone_from(&app.name);
             if card.draft {
                 card.apps = uses.iter().map(|line| line.host.clone()).collect();
             } else {
@@ -601,7 +656,7 @@ impl Model {
             versions.iter_mut().for_each(|answers| answers.lines.retain(|answer| answer.line != line));
         };
         self.applet_answers_change(id, repository.as_deref(), change, effects);
-        effects.push(Effect::AppletStop { app: id.into(), repository, host: line.host });
+        effects.push(Effect::AppletStop { app: id.into(), repository, line });
     }
 
     /// App `id` of the user's is another now, or gone: it starts with no answer. A repository's are by its files.
@@ -624,14 +679,69 @@ impl Model {
         self.applet_answers_change("", Some(repository), change, effects);
     }
 
+    /// The user's click on a link of the app in `app`, for their `browser` or a pane: the page goes to the one web pane
+    /// its links share, in place of the one there, or to a new one beside if it has none or the user made it `theirs`.
+    /// A pane on that very address is shown as it is.
+    pub(crate) fn applet_link(
+        &mut self,
+        app: PaneId,
+        url: String,
+        browser: bool,
+        theirs: bool,
+        effects: &mut Vec<Effect>,
+    ) {
+        let Some(url) = crate::model::web::web_url(&url) else { return };
+        if !self.pane(app).is_some_and(|pane| matches!(&pane.kind, Kind::Page { page: Page::App { .. } })) {
+            return;
+        }
+        if browser {
+            return effects.push(Effect::OpenWeb { url });
+        }
+        (self.list, self.rail_focus) = (None, None);
+        if let Some(there) = self.web_pane(|of| of == url) {
+            return self.focus(there, effects);
+        }
+        let beside = self.applets.beside.get(&app).copied().filter(|_| !theirs);
+        if let Some(web) = beside
+            && let Some(Kind::Web { url: was, .. }) =
+                self.panes.iter_mut().find(|pane| pane.id == web).map(|pane| &mut pane.kind)
+        {
+            was.clone_from(&url);
+            effects.push(Effect::WebLoad { pane: web, url });
+            return self.focus(web, effects);
+        }
+        // In the default profile, whichever web pane has the keyboard by now.
+        let shown = Some(app).filter(|app| self.shown_panes().contains(app));
+        self.open(Kind::Web { url, profile: None }, crate::Axis::Right, shown, effects);
+        if let Some(web) = self.focused {
+            self.applets.beside.insert(app, web);
+        }
+    }
+
+    /// Whether web pane `web` is still beside the app in `app`: both open, in one workspace, in the default profile, not
+    /// sent to the second display, and no DevTools opened on it: what the user changes there is in no record of ours.
+    fn applet_beside(&self, app: PaneId, web: PaneId, tabs: &[Vec<PaneId>]) -> bool {
+        let is_app = self.pane(app).is_some_and(|pane| matches!(&pane.kind, Kind::Page { page: Page::App { .. } }));
+        let is_web = self.pane(web).is_some_and(|pane| matches!(&pane.kind, Kind::Web { profile: None, .. }));
+        let away = self.stage().is_some_and(|stage| [app, web].contains(&stage));
+        let space = |pane| tabs.iter().position(|panes| panes.contains(&pane)).map(|at| &self.tabs[at].space);
+        let tools = self.panes.iter().any(|pane| matches!(&pane.kind, Kind::WebTools { of } if *of == web));
+        is_app && is_web && !away && !tools && space(app) == space(web)
+    }
+
     /// Another document is in `pane`: the calls of the one before are nobody's.
     pub(crate) fn applet_gone(&mut self, pane: PaneId, effects: &mut Vec<Effect>) {
         self.applets.put_off.remove(&pane);
         self.applet_cards_end(|card| card.pane == pane, effects);
     }
 
-    /// Each step: a dialog goes with its app's pane.
+    /// Each step: a dialog goes with its app's pane, and a web pane moved away is its app's no more.
     pub(crate) fn settle_applet_cards(&mut self, effects: &mut Vec<Effect>) {
+        if !self.applets.beside.is_empty() {
+            let (mut beside, tabs) = (std::mem::take(&mut self.applets.beside), self.tab_panes());
+            beside.retain(|app, web| self.applet_beside(*app, *web, &tabs));
+            self.applets.beside = beside;
+        }
         let over = |card: &&Card| !self.applet_open_in(card.pane, &card.app);
         let over: Vec<PaneId> = self.applets.cards.iter().filter(over).map(|card| card.pane).collect();
         self.applet_cards_end(|card| over.contains(&card.pane), effects);
@@ -674,7 +784,7 @@ mod tests {
     }
 
     fn asks(pane: PaneId, n: u64, uses: Vec<Line>) -> Use {
-        let call = Called { n, host: "a.example.com".into(), writes: false };
+        let call = Called { n, host: "a.example.com".into(), does: Access::Read };
         let (app, stamp) = ("wheel".into(), "one".into());
         Use { call: Some(call), pane, app, uses, stamp, draft: false, repo: None, repository: None }
     }
@@ -686,7 +796,7 @@ mod tests {
     }
 
     fn writing(mut asks: Use) -> Use {
-        asks.call.as_mut().unwrap().writes = true;
+        asks.call.as_mut().unwrap().does = Access::Write;
         asks
     }
 
@@ -725,6 +835,134 @@ mod tests {
 
     const NO: Result<(), Refused> = Err(Refused::NotApproved);
     const NOT_HERE: Result<(), Refused> = Err(Refused::Unavailable);
+
+    /// `links`: a second kind in the same dialog, answered and taken back apart from a fetch of the same host.
+    #[test]
+    fn a_site_is_opened_by_its_own_line() {
+        let links = |sites: &str| uses(&format!(r#"{{"uses":{{"links":{sites}}}}}"#));
+        let site = line("a.example.com", Access::Open);
+        assert_eq!(links(r#"["a.example.com"]"#), Ok(vec![site.clone()]));
+        for bad in
+            [r#"["*.example.com"]"#, r#"["https://a.example.com"]"#, r#"["localhost"]"#, r#"{"a.example.com":1}"#]
+        {
+            assert!(links(bad).is_err(), "{bad}");
+        }
+        assert!(uses(r#"{"uses":{"network":{"a.example.com":{"access":"open"}}}}"#).is_err());
+        let many = (0..=MAX_LINES).map(|n| format!("a{n}.example.com")).collect::<Vec<_>>();
+        assert!(links(&serde_json::to_string(&many).unwrap()).is_err());
+
+        let both = vec![line("a.example.com", Access::Write), site.clone()];
+        let opening = |mut asks: Use| {
+            asks.call.as_mut().unwrap().does = Access::Open;
+            asks
+        };
+        let (mut m, pane) = open(both.clone());
+        opens(&mut m, pane, &both);
+        let on = |words: &str| (words.to_string(), true);
+        assert_eq!(up(&m, pane), [on("read and write a.example.com"), on("open a.example.com")]);
+        assert_eq!(m.applets.cards[0].goes(), "It can send what it has, and anything it saves, to a.example.com.");
+        // Yes to opening alone: a fetch is refused all the same. A click before it opens nothing later.
+        assert_eq!(ask(&mut m, opening(asks(pane, 1, both.clone()))), [(1, NOT_HERE)]);
+        switch(&mut m, pane, 0);
+        assert_eq!(answer(&mut m, pane, true), []);
+        assert_eq!(ask(&mut m, opening(asks(pane, 2, both.clone()))), [(2, Ok(()))]);
+        assert_eq!(ask(&mut m, asks(pane, 3, both.clone())), [(3, NO)]);
+        assert_eq!(ask(&mut m, to("b.example.com", opening(asks(pane, 4, both.clone())))), [(4, NO)]);
+        // A click that opens nothing says so; its host only if the app lists it. A fetch says nothing.
+        let told = |m: &mut Model, asks: Use| -> Vec<String> {
+            let text = |e: Effect| if let Effect::Notice { text } = e { Some(text) } else { None };
+            m.update(Action::AppletUse(asks).sent_by(Origin::System)).into_iter().filter_map(text).collect()
+        };
+        let other = to("b.example.com", opening(asks(pane, 5, both.clone())));
+        assert_eq!(told(&mut m, other), ["This app does not list the site of that link"]);
+        assert_eq!(told(&mut m, asks(pane, 6, both.clone())), [""; 0]);
+        // Never from a draft, and never by a fetch's line.
+        let draft = Use { draft: true, ..opening(asks(pane, 5, both.clone())) };
+        assert_eq!(ask(&mut m, draft), [(5, NOT_HERE)]);
+        assert_eq!(ask(&mut m, opening(asks(pane, 6, read("a.example.com")))), [(6, NO)]);
+
+        let (mut m, pane) = open(vec![site.clone()]);
+        opens(&mut m, pane, &[site.clone()]);
+        assert_eq!(m.applets.cards[0].title(), "Let “Wheel” open a.example.com?");
+        answer(&mut m, pane, true);
+        let kept = serde_json::to_string(&m.applets.kept).unwrap();
+        assert_eq!(serde_json::from_str::<Kept>(&kept).unwrap(), m.applets.kept);
+        let mut effects = Vec::new();
+        m.applet_take_back("wheel", 0, &mut effects);
+        assert!(effects.contains(&Effect::AppletStop { app: "wheel".into(), repository: None, line: site }));
+        assert!(m.applets.answered("wheel").is_empty());
+    }
+
+    /// An app's links share the web pane they opened, until the user makes it theirs, moves it or closes it.
+    #[test]
+    fn an_apps_links_share_one_pane() {
+        let (mut m, app) = open(vec![line("a.example.com", Access::Open)]);
+        let webs = |m: &Model| -> Vec<(PaneId, String)> {
+            let of = |p: &crate::model::Pane| match &p.kind {
+                Kind::Web { url, .. } => Some((p.id, url.clone())),
+                _ => None,
+            };
+            m.panes.iter().filter_map(of).collect()
+        };
+        let link = |m: &mut Model, page: &str, theirs: bool| {
+            let url = format!("https://a.example.com/{page}");
+            let effects = m.update(Action::AppletLink { pane: app, url, browser: false, theirs }.sent_by(Origin::User));
+            effects.iter().any(|e| matches!(e, Effect::WebLoad { .. }))
+        };
+        assert!(!link(&mut m, "1", false), "a new pane opens at its address");
+        let first = webs(&m)[0].0;
+        assert!(link(&mut m, "2", false));
+        assert_eq!((webs(&m), m.focused), (vec![(first, "https://a.example.com/2".into())], Some(first)));
+        // A page's own redirect is not the user's.
+        let at = Action::WebAt { pane: first, url: "https://b.example.com/sign-in".into() };
+        m.update(at.sent_by(Origin::System));
+        assert!(link(&mut m, "2", false));
+        // Theirs: shown as it is at its own address, and another link gets a pane of its own, then shared.
+        assert!(!link(&mut m, "2", true));
+        assert_eq!((webs(&m).len(), m.focused), (1, Some(first)));
+        assert!(!link(&mut m, "3", true));
+        let second = webs(&m)[1].0;
+        assert!(link(&mut m, "4", false));
+        assert_eq!(webs(&m), [(first, "https://a.example.com/2".into()), (second, "https://a.example.com/4".into())]);
+        // Another profile's is no longer its; nor one closed.
+        m.update(Action::WebProfile { pane: second, profile: Some("work".into()) }.sent_by(Origin::User));
+        assert!(!link(&mut m, "5", false));
+        let third = webs(&m)[2].0;
+        m.update(Action::Close { pane: Some(third) }.sent_by(Origin::User));
+        assert!(!link(&mut m, "6", false));
+        assert_eq!(webs(&m).len(), 3);
+        // Moved to the second display, and back: it was moved.
+        let fourth = webs(&m)[2].0;
+        let displays = [("main", 0.), ("side", -1920.)].map(|(uid, x)| crate::model::displays::Display {
+            uid: uid.into(),
+            frame: crate::ax::Frame::new(x, 0., 1920., 1080.),
+            scale: 1.,
+            visible: None,
+        });
+        let main = Some("main".into());
+        m.update(Action::SetDisplays { displays: displays.into(), main }.sent_by(Origin::System));
+        assert_eq!(m.applets.beside.get(&app), Some(&fourth));
+        for _ in 0..2 {
+            let go = crate::model::side_rail::Act::Move { pane: Some(fourth) };
+            m.update(Action::SideRail(go).sent_by(Origin::User));
+        }
+        assert!(m.stage().is_none() && m.applets.beside.is_empty());
+        // DevTools opened on it, closed again too.
+        assert!(!link(&mut m, "7", false));
+        let inspected = m.focused.unwrap();
+        assert_eq!(m.applets.beside.get(&app), Some(&inspected));
+        m.update(Action::WebTools { axis: crate::Axis::Right }.sent_by(Origin::User));
+        let tools = m.panes.iter().find(|p| p.kind == Kind::WebTools { of: inspected }).unwrap().id;
+        m.update(Action::Close { pane: Some(tools) }.sent_by(Origin::User));
+        assert!(m.pane(inspected).is_some() && m.applets.beside.is_empty());
+        // By the user's click alone, and from an app's pane.
+        let url = || "https://a.example.com/8".to_string();
+        let go = |pane, browser| Action::AppletLink { pane, url: url(), browser, theirs: false };
+        m.update(go(app, false).sent_by(Origin::Socket));
+        m.update(go(first, false).sent_by(Origin::User));
+        assert_eq!(webs(&m).len(), 4);
+        assert_eq!(m.update(go(app, true).sent_by(Origin::User)), [Effect::OpenWeb { url: url() }]);
+    }
 
     #[test]
     fn a_list_is_read_whole_or_not_at_all() {
@@ -915,7 +1153,7 @@ mod tests {
             m.applets.cards.clear();
             ask(&mut m, asks);
             let card = m.applets.cards[0].clone();
-            [card.title("Wheel"), card.goes(), card.until()]
+            [card.title(), card.goes(), card.until()]
         };
         let plain = |_: &mut Use| {};
         let until = "Allowed until you take it back.";
@@ -954,10 +1192,8 @@ mod tests {
             answer(&mut m, pane, yes);
             opens(&mut m, pane, &[a.clone(), b.clone()]);
             assert_eq!(m.applets.cards[0].goes(), goes);
-            assert_eq!(
-                m.applets.cards[0].title("A” read nothing “B"),
-                "Let “A' read nothing 'B” read from a.example.com?"
-            );
+            m.applets.cards[0].name = "A” read nothing “B".into();
+            assert_eq!(m.applets.cards[0].title(), "Let “A' read nothing 'B” read from a.example.com?");
         }
     }
 
@@ -1018,6 +1254,13 @@ mod tests {
         assert_eq!(may(&listed(&mut m, vec![b.clone()])), [(1, NO)]);
         assert_eq!(up(&m, pane), [("read b.example.com".to_string(), true)]);
         assert!(m.applets.cards[0].n != was && !m.applets.cards[0].seen());
+        // Its name is part of what it says.
+        let was = m.applets.cards[0].n;
+        let about = About { uses: vec![b.clone()], stamp: Some("one".into()), ..Default::default() };
+        let named = App { id: "wheel".into(), name: "Another name".into(), why: None, about };
+        m.update(Action::SetApplets { on: true, listed: vec![named] }.sent_by(Origin::System));
+        let card = &m.applets.cards[0];
+        assert!(card.title().contains("“Another name”") && card.n != was && !card.seen());
         listed(&mut m, vec![]);
         assert!(m.applets.cards.is_empty());
 
@@ -1217,8 +1460,11 @@ mod tests {
         assert_eq!(said, [Answer { line: line("a.example.com", Access::Read), allowed: true }]);
         let mut effects = Vec::new();
         m.applet_take_back(THERE, 0, &mut effects);
-        let stop =
-            Effect::AppletStop { app: THERE.into(), repository: Some("canvas".into()), host: "a.example.com".into() };
+        let stop = Effect::AppletStop {
+            app: THERE.into(),
+            repository: Some("canvas".into()),
+            line: line("a.example.com", Access::Read),
+        };
         assert_eq!(effects.last(), Some(&stop), "what either has on its way");
         assert!(m.applets.kept == Kept::default() && m.applets.answered(HERE).is_empty());
         assert_eq!(ask(&mut m, of(here, HERE, 4, "one", "canvas")), []);
@@ -1327,7 +1573,8 @@ mod tests {
         let take = Action::RowMenuChoose { index: Some(at) };
         assert_eq!(m.refusal(&take, Origin::Socket), Some(USERS_ALONE));
         let effects = m.update(take.sent_by(Origin::User));
-        let stop = Effect::AppletStop { app: "wheel".into(), repository: None, host: "a.example.com".into() };
+        let stop =
+            Effect::AppletStop { app: "wheel".into(), repository: None, line: line("a.example.com", Access::Read) };
         assert!(effects.contains(&stop), "what is on its way stops: {effects:?}");
         assert_eq!(ask(&mut m, asks(pane, 2, uses.clone())), [], "asked again");
         // The same line in its pane's own ⋯; of a no, it asks again.

@@ -191,7 +191,7 @@ pub(crate) fn discussing(app: &App, page: &str, data: &str) -> String {
          - Its one file: {page}\n\
          - What it keeps (it may not be there yet): {data}\n\
          - It runs in a pane of Taloplex: script and style inline, nothing loaded from outside, the network only by \
-         taloplex.fetch, to hosts app.json beside it lists in `uses` and the user allowed. It calls \
+         taloplex.fetch, to hosts app.json beside it lists in `uses` and the user allowed; taloplex.open and links open sites `links` there lists, as the user clicks. It calls \
          taloplex.ready() once drawn, keeps data with taloplex.store.get and taloplex.store.set, and takes its colours \
          from var(--taloplex-…) (in an older app: otto, --otto-…).{}\n\n\
          The user changes it by Comment in Taloplex's top bar, then a click on the app: a draft they keep or drop. \
@@ -233,6 +233,8 @@ pub struct Apps {
     pub(crate) asked: u64,
     /// The panes whose dialog the user put off (×): not asked there again until the app is opened anew.
     pub(crate) put_off: BTreeSet<crate::PaneId>,
+    /// The web pane each app's links share, by the app's pane, while it is still the app's (`Model::applet_link`).
+    pub beside: BTreeMap<crate::PaneId, crate::PaneId>,
 }
 
 impl Apps {
@@ -455,7 +457,7 @@ pub enum Call {
     Error(log::Failure),
     /// `taloplex.log`.
     Log(log::Entry),
-    /// A `get`, `set` or `fetch` the page's side refused, so never sent: for the log.
+    /// A `get`, `set`, `fetch` or `open` the page's side refused, so never sent: for the log.
     Unsent(log::Said),
     /// What is under comment mode's pointer in it, the outermost first.
     Parts {
@@ -471,6 +473,10 @@ pub enum Call {
     },
     /// Of the network, by the user's leave.
     Fetch(fetch::Request),
+    /// A page for the user to see, by their leave and their click.
+    Open {
+        url: String,
+    },
 }
 
 /// A page's ask: answered by its document's `token` and its `id`, so an answer to a document
@@ -481,7 +487,7 @@ pub struct Ask {
     pub id: u64,
     /// The document that says so (`web::Bytes`): only it was given the word.
     pub doc: String,
-    /// `get`, `set` or `fetch`, also of a call refused as it is read; else none.
+    /// `get`, `set`, `fetch` or `open`, also of a call refused as it is read; else none.
     pub op: Option<&'static str>,
     pub call: Result<Call, Refused>,
 }
@@ -516,10 +522,14 @@ pub fn ask(line: &str) -> Option<Ask> {
         Some("fetch") => {
             line["value"].as_str().ok_or(Refused::BadInput).and_then(fetch::Request::read).map(Call::Fetch)
         }
+        Some("open") => {
+            let url = line["value"].as_str().filter(|url| url.len() <= crate::links::MAX_LINK);
+            url.map(|url| Call::Open { url: url.into() }).ok_or(Refused::BadInput)
+        }
         _ => stored(&line),
     };
     let doc = line["doc"].as_str().unwrap_or_default().to_string();
-    let op = ["get", "set", "fetch"].into_iter().find(|op| line["op"] == *op);
+    let op = ["get", "set", "fetch", "open"].into_iter().find(|op| line["op"] == *op);
     Some(Ask { token, id, doc, op, call })
 }
 

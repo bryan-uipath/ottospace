@@ -383,7 +383,7 @@ pub(crate) fn answered(dir: &Path, call: Call) -> Result<String, Refused> {
             Ok("null".into())
         }
         // Made apart (`network`): never here.
-        Call::Fetch(_) => Err(Refused::Unavailable),
+        Call::Fetch(_) | Call::Open { .. } => Err(Refused::Unavailable),
         Call::Get { key } => Ok(kept(dir)?.get(&key).to_string()),
         Call::Set { key, value } => {
             if let Some(store) = kept(dir)?.with(key, value)? {
@@ -646,7 +646,7 @@ impl Workspace {
         // First: what an app lists is asked before its page's first call is.
         self.applets_opened(window, cx);
         let mut loaded = Vec::new();
-        for (pane, line) in self.web.applet_take() {
+        for (pane, line, at) in self.web.applet_take() {
             let Some((ask, id)) = applets::ask(&line).zip(self.applet_in(pane)) else { continue };
             // Said by the page before this one (Design gave the pane another): it is nobody's, whatever it says it is.
             let Some(load) = self.web.applet_doc(pane, &ask.doc) else { continue };
@@ -678,14 +678,27 @@ impl Workspace {
                 _ => {}
             }
             let mut ask = ask;
-            if let Ok(Call::Fetch(request)) = &ask.call {
-                match network::Call::new(who.clone(), pane, ask.clone(), request.clone()) {
-                    Ok(call) => {
-                        self.applet_fetch(&id, call);
-                        continue;
+            let call = match &ask.call {
+                Ok(Call::Fetch(request)) => Some(network::Call::fetch(who.clone(), pane, ask.clone(), request.clone())),
+                Ok(Call::Open { url }) => {
+                    let click = self.web.applet_clicked(pane, &ask.doc, at);
+                    let clicked = click.is_some();
+                    let call = network::Call::open(who.clone(), pane, ask.clone(), url, click);
+                    if clicked && call.is_err() {
+                        let text = "Taloplex can't open that link's address".to_string();
+                        (self.error, self.refused) = (Some(text.clone()), Some(text));
                     }
-                    Err(why) => ask.call = Err(why),
+                    Some(call)
                 }
+                _ => None,
+            };
+            match call {
+                Some(Ok(call)) => {
+                    self.applet_call(&id, call);
+                    continue;
+                }
+                Some(Err(why)) => ask.call = Err(why),
+                None => {}
             }
             if let Some(place) = self.applet_place(&id) {
                 let _ = self.applets.calls.send(Work::Ask(pane, who, place, self.applet_listed(pane), ask));

@@ -30,7 +30,7 @@ The file's top level has `command`, `section`, `status`, `tags`, `cityLayer`, `f
 | `view` | yes | no: it has no page | no |
 | `store` | yes, the app's own | yes, `config.ts`'s own | both |
 | `fetch` | a host you allowed, to read or to write | any host; `login: "gh"` for `api.github.com` alone, as in apps | apps |
-| `open` | a site you allowed, as you click | any `https:` site | no |
+| `open` | a site you allowed, as you click | any `https:` site | apps |
 | `windows.list` | the apps you allowed | any app | `config.ts` |
 | `tasks.list` | not yet: once allowed, as titles are yours | yes | `config.ts` |
 | `tasks.conversation` | not yet: once allowed, as what is said is yours | yes | `config.ts` |

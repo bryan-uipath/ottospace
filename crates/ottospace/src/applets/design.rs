@@ -549,6 +549,8 @@ impl Workspace {
                 }
             }
             DesignJob::Close => {
+                // A click in the draft opens nothing by the app it became.
+                self.web.applets_turn();
                 let shown = self.applets.designs.shown.take_if(|shown| shown.id == id);
                 // The pane may be gone, or never have shown a draft.
                 if let Some(shown) = shown

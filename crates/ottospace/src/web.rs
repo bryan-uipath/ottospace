@@ -170,6 +170,36 @@ fn opened_as(opened: &str, url: &str) -> bool {
 /// How an app's address starts (`page_url`).
 const APP: &str = "ottospace://app-";
 
+thread_local! {
+    /// The panes whose page the user, or a task, typed or clicked in, or sent elsewhere, since an app's link last went
+    /// there (`used`). By pane, not page: a page opened again forgets nothing.
+    static USED: std::cell::RefCell<std::collections::HashSet<ottospace_core::PaneId>> = Default::default();
+}
+
+fn use_now(pane: ottospace_core::PaneId) {
+    USED.with_borrow_mut(|used| used.insert(pane));
+}
+
+/// A click or ↵ of the user's in an app's page, as ottospace handed it over.
+#[derive(Clone)]
+pub(crate) struct Click {
+    at: std::time::Instant,
+    /// The document it was in, and the page's turn then (`Frame.turn`).
+    doc: String,
+    turn: u64,
+    /// With ⌘.
+    pub cmd: bool,
+}
+
+/// Whether what web pane `pane` shows is the user's by now: a link of an app's no longer takes its place.
+pub(crate) fn used(pane: ottospace_core::PaneId) -> bool {
+    USED.with_borrow(|used| used.contains(&pane))
+}
+
+pub(crate) fn unused(pane: ottospace_core::PaneId) {
+    USED.with_borrow_mut(|used| used.remove(&pane));
+}
+
 /// Whether page of ours `url` is an app's: it loads nothing else, opens no link, and asks (`applets`).
 fn is_app(url: &str) -> bool {
     url.starts_with(APP)
@@ -438,6 +468,9 @@ mod cef_pages {
         }
     }
 
+    /// How far the pointer may go between a click's press and release, in points: further is a drag.
+    const CLICK: f64 = 8.;
+
     /// What a page's render handler writes and its pane reads; both on the main thread.
     struct Frame {
         /// The address its pane was last sent to (the user's, `web_go`'s, `web_open`'s): a certificate
@@ -519,8 +552,28 @@ mod cef_pages {
         hover: Option<bool>,
         /// Whose right-click a menu is (`Menus`): a task's is refused, the user's opens.
         presses: ottospace_core::web_steps::RightPresses,
+        /// The user's last click or ↵ in an app's page, until it opens something (`Pages::applet_clicked`), another key or
+        /// press comes, or the page loads anew.
+        clicked: Option<super::Click>,
+        /// Where the user's left button went down in an app's page, in which document: a click once it is let go there.
+        pressed: Option<(Point<Pixels>, String)>,
+        /// The first press of a double click was in this page, as it is now: one on the dialog over it makes the second
+        /// no click of the page's.
+        began: bool,
+        /// Goes up as the page loads anew, and as its dialog is answered: a click before is for nothing after.
+        turn: u64,
+        /// Its main page loads another: the one on show can still be clicked until that one is there.
+        loads: bool,
         /// A task's hold on it: each step of a navigation checked at its profile's reach.
         guard: Guard,
+    }
+
+    impl Frame {
+        /// A click before now is for nothing after.
+        fn turned(&mut self) {
+            self.turn += 1;
+            (self.clicked, self.pressed, self.began) = (None, None, false);
+        }
     }
 
     /// While a task holds a page (`Model::web_guard`), each step of its navigations (a redirect, a
@@ -1604,6 +1657,9 @@ mod cef_pages {
                     let web = url.starts_with("https://") || url.starts_with("http://");
                     painted.web_since = web.then_some(painted.seq);
                     painted.went = Some(url);
+                    if std::mem::take(&mut painted.loads) {
+                        painted.turned();
+                    }
                     drop(painted);
                     super::PAINTED.ring();
                 }
@@ -2050,17 +2106,24 @@ mod cef_pages {
             fn on_before_browse(
                 &self,
                 _browser: Option<&mut Browser>,
-                _frame: Option<&mut cef::Frame>,
+                frame: Option<&mut cef::Frame>,
                 request: Option<&mut Request>,
                 user_gesture: ::std::os::raw::c_int,
                 _is_redirect: ::std::os::raw::c_int,
             ) -> ::std::os::raw::c_int {
+                let main = frame.is_none_or(|frame| frame.is_main() != 0);
                 let url = request.map(|request| CefString::from(&request.url()).to_string()).unwrap_or_default();
                 // A desktop's page goes nowhere else, and opens nothing on this Mac.
                 if self.desk {
                     return (!super::desk_allows(&self.allowed, &url)).into();
                 }
                 if super::local_allows(&self.allowed, &url) {
+                    // Loaded anew: a click in the one before is not for it.
+                    if main {
+                        let mut frame = self.painter.frame.borrow_mut();
+                        frame.loads = true;
+                        frame.turned();
+                    }
                     return 0;
                 }
                 let web = ["http://", "https://"].iter().any(|scheme| url.get(..scheme.len()).is_some_and(|s| s.eq_ignore_ascii_case(scheme)));
@@ -2694,7 +2757,72 @@ mod cef_pages {
             let Pages::Running(pages) = self else { return };
             // Another version loads under the last picture: a click on what is seen is not for it.
             if let Some(page) = pages.get(&pane).filter(|page| !page.frame.borrow().held) {
+                match pointer {
+                    Pointer::Press { button, clicks } => {
+                        let left = button == MouseButton::Left && !modifiers.control;
+                        let doc = self.applet_doc_of(pane).filter(|_| left);
+                        let mut frame = page.frame.borrow_mut();
+                        frame.began |= clicks <= 1;
+                        let doc = doc.filter(|_| frame.began);
+                        (frame.clicked, frame.pressed) = (None, doc.map(|doc| (at, doc)));
+                    }
+                    Pointer::Release { button: MouseButton::Left, .. } => {
+                        let mut frame = page.frame.borrow_mut();
+                        let pressed = frame.pressed.take().filter(|_| frame.drag.is_none());
+                        drop(frame);
+                        if let Some((from, doc)) = pressed
+                            && (at - from).magnitude() <= CLICK
+                        {
+                            self.applet_click(pane, Some(&doc), modifiers.platform);
+                        }
+                    }
+                    // Gone further is a drag, back where it began or not.
+                    Pointer::Move(_) => {
+                        page.frame.borrow_mut().pressed.take_if(|(from, _)| (at - *from).magnitude() > CLICK);
+                    }
+                    Pointer::Leave => page.frame.borrow_mut().pressed = None,
+                    _ => {}
+                }
                 press(page, at, pointer, modifiers);
+            }
+        }
+
+        /// The user clicked (pressed in document `of`), or pressed ↵, in pane `pane`'s page: an app's may open one page
+        /// by it.
+        fn applet_click(&self, pane: PaneId, of: Option<&str>, cmd: bool) {
+            if let Some(doc) = self.applet_doc_of(pane).filter(|doc| of.is_none_or(|of| of == doc))
+                && let Pages::Running(pages) = self
+                && let Some(page) = pages.get(&pane)
+            {
+                let mut frame = page.frame.borrow_mut();
+                let turn = frame.turn;
+                frame.clicked = Some(super::Click { at: std::time::Instant::now(), doc, turn, cmd });
+            }
+        }
+
+        /// The user's click in document `doc` of app pane `pane`, taken by what the page said at `said`. None: none lately
+        /// before that (`ax_web::users_click`), or it was taken already.
+        pub(crate) fn applet_clicked(&self, pane: PaneId, doc: &str, said: std::time::Instant) -> Option<super::Click> {
+            let Pages::Running(pages) = self else { return None };
+            let mut frame = pages.get(&pane)?.frame.borrow_mut();
+            let click = frame.clicked.take_if(|click| click.at <= said && click.doc == doc)?;
+            let task = frame.guard.task_at.map(|at| at.elapsed());
+            ottospace_core::ax_web::users_click(click.at.elapsed(), task).then_some(click)
+        }
+
+        /// Whether `click`, taken, may still open a page: lately made, in the page as it still is.
+        pub(crate) fn applet_click_holds(&self, pane: PaneId, click: &super::Click) -> bool {
+            let Pages::Running(pages) = self else { return false };
+            pages.get(&pane).is_some_and(|page| page.frame.borrow().turn == click.turn)
+                && self.applet_doc(pane, &click.doc).is_some()
+                && ottospace_core::ax_web::users_click(click.at.elapsed(), None)
+        }
+
+        /// The user answered an app's dialog, for its other panes too, or left Design (`Frame.turn`).
+        pub(crate) fn applets_turn(&self) {
+            let Pages::Running(pages) = self else { return };
+            for page in pages.values() {
+                page.frame.borrow_mut().turned();
             }
         }
 
@@ -2811,22 +2939,22 @@ mod cef_pages {
         }
 
         /// Each app's asks since the last take, by its pane.
-        pub(crate) fn applet_take(&self) -> Vec<(PaneId, String)> {
+        pub(crate) fn applet_take(&self) -> Vec<(PaneId, String, std::time::Instant)> {
             self.posted(|url| !is_steps(url))
         }
 
         /// What the steps' pages said since the last take.
         pub(crate) fn steps_take(&self) -> Vec<(PaneId, String)> {
-            self.posted(is_steps)
+            self.posted(is_steps).into_iter().map(|(pane, line, _)| (pane, line)).collect()
         }
 
-        /// What the pages of ours whose address passes `of` posted. Apps' and steps' alone do (`Shapes`).
-        fn posted(&self, of: impl Fn(&str) -> bool) -> Vec<(PaneId, String)> {
+        /// What the pages of ours whose address passes `of` posted, and when. Apps' and steps' alone do (`Shapes`).
+        fn posted(&self, of: impl Fn(&str) -> bool) -> Vec<(PaneId, String, std::time::Instant)> {
             let Pages::Running(pages) = self else { return Vec::new() };
             let said = pages.iter().filter(|(_, page)| !page.frame.borrow().posted.is_empty());
             let said = said.filter(|(_, page)| page.local.as_deref().is_some_and(&of));
             let taken = said.map(|(pane, page)| (*pane, std::mem::take(&mut page.frame.borrow_mut().posted)));
-            taken.flat_map(|(pane, lines)| lines.into_iter().map(move |(line, _)| (pane, line))).collect()
+            taken.flat_map(|(pane, lines)| lines.into_iter().map(move |(line, at)| (pane, line, at))).collect()
         }
 
         /// The bytes app pane `pane`'s page is of.
@@ -3399,6 +3527,7 @@ mod cef_pages {
         /// The user's own address or ‹ › ↻ (`ui`), or click or key, in pane `pane`: its navigation is
         /// theirs (`ax_web::users_hop`).
         fn by_user(&self, pane: PaneId, ui: bool) {
+            super::use_now(pane);
             if let Pages::Running(pages) = self
                 && let Some(page) = pages.get(&pane)
             {
@@ -3513,6 +3642,7 @@ mod cef_pages {
             // A task's act: a navigation after it is the task's, checked (`Guard::step`).
             // (`userGesture`: a `select` step's choice.)
             if method.starts_with("Input.") || method == "Page.navigate" || params["userGesture"] == true {
+                super::use_now(pane);
                 let mut frame = page.frame.borrow_mut();
                 frame.guard.task_at = Some(std::time::Instant::now());
                 frame.guard.users = false;
@@ -3565,6 +3695,7 @@ mod cef_pages {
         /// after it is the task's, checked, as after its click (`Guard::step`). Answered, one of the
         /// user's already under way stays theirs.
         pub(crate) fn scripted(&self, pane: PaneId, sent: bool) {
+            super::use_now(pane);
             let Pages::Running(pages) = self else { return };
             let Some(page) = pages.get(&pane) else { return };
             let guard = &mut page.frame.borrow_mut().guard;
@@ -3753,6 +3884,7 @@ mod cef_pages {
         /// Files dropped on pane `pane` at `at` in the window (none: its middle), to its page as a
         /// drop: the user's own drag from Finder (a test's `compose_drop`).
         pub(crate) fn drop_files(&self, pane: PaneId, at: Option<Point<Pixels>>, paths: &[std::path::PathBuf]) {
+            super::use_now(pane);
             let Pages::Running(pages) = self else { return };
             let Some((page, host)) = pages.get(&pane).and_then(|page| Some((page, page.browser.host()?))) else {
                 return;
@@ -3793,6 +3925,15 @@ mod cef_pages {
                 return true;
             }
             let Some((host, event)) = self.key_event(pane, key) else { return false };
+            if let Pages::Running(pages) = self
+                && let Some(page) = pages.get(&pane)
+            {
+                page.frame.borrow_mut().clicked = None;
+                // Not while another version loads under the last picture, as a click.
+                if key.key == "enter" && !held && !key.modifiers.modified() && !page.frame.borrow().held {
+                    self.applet_click(pane, None, false);
+                }
+            }
             let repeat = if held { sys::cef_event_flags_t::EVENTFLAG_IS_REPEAT.0 } else { 0 };
             let press = KeyEvent {
                 type_: KeyEventType::from(sys::cef_key_event_type_t::KEYEVENT_RAWKEYDOWN),
@@ -3820,6 +3961,7 @@ mod cef_pages {
         /// An Edit menu command to pane `pane`'s page, in its focused frame. A test run's page
         /// never copies, cuts or pastes: Chromium would use the user's clipboard.
         pub(crate) fn edit(&self, pane: PaneId, edit: WebEdit) {
+            super::use_now(pane);
             let Pages::Running(pages) = self else { return };
             let Some(frame) = pages.get(&pane).and_then(|page| page.browser.focused_frame()) else { return };
             let test = std::env::var_os("OTTOSPACE_E2E").is_some();
@@ -4539,6 +4681,11 @@ mod cef_pages {
             held: false,
             hover: None,
             presses: Default::default(),
+            clicked: None,
+            pressed: None,
+            began: false,
+            turn: 0,
+            loads: false,
             guard: Guard {
                 fresh: true,
                 cleared: Some(url.to_string()),

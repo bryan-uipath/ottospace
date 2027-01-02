@@ -164,7 +164,7 @@ impl PageStop {
 /// A web page's address as it is kept and shown: `http` or `https`, no space or control
 /// character, at most `MAX_ADDRESS` bytes; escapes (`%20`) kept as they are. Its host may be any:
 /// Chromium judges it.
-pub(crate) fn web_url(url: &str) -> Option<String> {
+pub fn web_url(url: &str) -> Option<String> {
     let lower = url.get(..8).unwrap_or(url).to_ascii_lowercase();
     let web = lower.starts_with("http://") || lower.starts_with("https://");
     let clean = !url.chars().any(|c| c.is_whitespace() || c.is_control() || c == '\\');

@@ -44526,6 +44526,143 @@ fn apps_section_keeps_a_repositorys_answers_for_all_its_worktrees() {
     assert!(card(third)["why"].is_null(), "nothing is allowed any more");
 }
 
+/// `taloplex.open` and an app's links (`apps` flag): a page of a site the user allowed opens by their click or ↵ alone, one
+/// for each, beside the app or with ⌘ in the browser; never by the page itself or a client's click.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn apps_section_opens_an_allowed_site_by_the_users_click_alone() {
+    let temp = support::temp(&format!("ottospace-e2e-app-open-{}", std::process::id()));
+    let (home, app) = (temp.join("home"), temp.join("home/apps/board"));
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::write(app.join("app.json"), r#"{"name": "Made-up board", "uses": {"links": ["example.com"]}}"#).unwrap();
+    // Four bands, top to bottom: two opens in one click, a link, a link to a site it does not list, and a button that loads
+    // the page anew on a click and opens on ↵.
+    let page = r##"<!doctype html><style>button, a { position: fixed; left: 0; width: 100%; height: 25vh; font-size: 20px }</style>
+    <button id=b style="top:0">Open</button><a style="top:25vh" href="https://example.com/link?q=two%20words#two">Link</a>
+    <a style="top:50vh" href="https://example.org/">Other</a><button id=k style="top:75vh">Key</button>
+    <script type=module>
+        const all = [];
+        const open = async url => {
+            let got; try { got = await taloplex.open(url); } catch (e) { got = e.code; }
+            all.push(got);
+            await taloplex.store.set("got", all);
+        };
+        b.onclick = () => { open("https://example.com/one"); open("https://example.com/two"); };
+        k.onclick = e => e.detail && location.reload();
+        k.onkeydown = e => e.key === "Enter" && open("https://example.com/key");
+        k.focus();
+        await taloplex.ready();
+        await open("https://example.com/alone");
+    </script>"##;
+    std::fs::write(app.join("index.html"), page).unwrap();
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "apps")];
+    let otto = Otto::launch_with("app-open", &env);
+    let bar = |o: &Otto| o.call(json!({"cmd": "state"}))["apps_bar"].clone();
+    open_first_app(&otto);
+    let pane = otto.wait_for("the app drew", |o| bar(o)["ready"][0].as_u64());
+    let got = |want: Value| {
+        otto.wait_for(&format!("{want}"), |_| {
+            let store = std::fs::read_to_string(home.join("app-data/board/store.json")).ok()?;
+            (serde_json::from_str::<Value>(&store).ok()?["got"] == want).then_some(())
+        })
+    };
+    // No click: nothing opens, and nothing is asked by it but the dialog of an app that opens.
+    got(json!(["unavailable"]));
+    otto.wait_for("its dialog", |o| (!bar(o)["cards"][0]["allow"].is_null()).then_some(()));
+    assert_eq!(bar(&otto)["cards"][0]["lines"][0]["asks"], "open example.com");
+    std::thread::sleep(Duration::from_millis(700));
+    otto.user_click(at(otto.control(&format!("applet-allow:{pane}")), 0.5, 0.5));
+    otto.wait_for("its dialog gone", |o| (bar(o)["cards"] == json!([])).then_some(()));
+    let band = |n: f64| {
+        let (all, head) = (rect(&otto.drawn()["bounds"][pane.to_string()]), otto.control(&format!("header:{pane}")));
+        let top = head[1] + head[3];
+        [all[0] + all[2] / 2., top + (all[1] + all[3] - top) * (n + 0.5) / 4.]
+    };
+    // The web panes, and how often the browser was sent a page: the state names no address.
+    let opened = |o: &Otto| -> (Vec<u64>, u64) {
+        let now = o.call(json!({"cmd": "state"}));
+        let webs = now["state"]["panes"].as_array().unwrap().iter().filter(|p| p["kind"]["type"] == "web");
+        (webs.map(|p| p["id"].as_u64().unwrap()).collect(), now["counts"]["link_opens"].as_u64().unwrap())
+    };
+    // The one page beside, then closed: the app has its room again.
+    let beside = |why: &str| {
+        let id = otto.wait_for(why, |o| opened(o).0.first().copied());
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(opened(&otto).0, [id], "{why}: one page");
+        assert_eq!(otto.drawn()["titles"][id.to_string()], "example.com");
+        otto.call(json!({"cmd": "close", "pane": id}));
+        otto.wait_for("it closed", |o| opened(o).0.is_empty().then_some(()));
+        std::thread::sleep(Duration::from_millis(300));
+    };
+
+    otto.user_click(band(0.));
+    got(json!(["unavailable", null, "unavailable"]));
+    beside("a click");
+    click_with(&otto, band(0.), &["cmd"], true);
+    got(json!(["unavailable", null, "unavailable", null, "unavailable"]));
+    assert_eq!(opened(&otto), (vec![], 1), "⌘: the browser");
+
+    otto.user_click(band(1.));
+    beside("a link");
+    otto.user_click(band(2.));
+    click_with(&otto, band(1.), &[], false);
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(opened(&otto), (vec![], 1), "a site it does not list, and a client's click");
+    assert_eq!(otto.drawn()["notice"], "This app does not list the site of that link");
+
+    // The click that loads it anew opens nothing in the new page.
+    otto.user_click(band(3.));
+    got(json!(["unavailable"]));
+    assert_eq!(opened(&otto), (vec![], 1));
+    otto.call(json!({"cmd": "key", "keys": "enter", "as": "user"}));
+    beside("↵");
+
+    // Two links share a pane. Typed in, it is the user's: the next link gets its own.
+    otto.user_click(band(0.));
+    let first = otto.wait_for("a click", |o| opened(o).0.first().copied());
+    std::thread::sleep(Duration::from_millis(600));
+    otto.user_click(band(1.));
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(opened(&otto).0, [first], "its links share one pane");
+    otto.call(json!({"cmd": "key", "keys": "a", "as": "user"}));
+    otto.user_click(band(0.));
+    let second = otto.wait_for("one of its own", |o| opened(o).0.iter().copied().find(|id| *id != first));
+    std::thread::sleep(Duration::from_millis(600));
+    otto.user_click(band(1.));
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(opened(&otto).0, [first, second], "the first still shows that link's page");
+    assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["focused"], first);
+    for web in [first, second] {
+        otto.call(json!({"cmd": "close", "pane": web}));
+    }
+    otto.wait_for("both closed", |o| opened(o).0.is_empty().then_some(()));
+    std::thread::sleep(Duration::from_millis(300));
+
+    // Taken back: its next click asks nothing of the page, and opens nothing until it is allowed again.
+    otto.user_click(at(otto.control(&format!("slot-dots:{pane}")), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
+    otto.wait_for("no answer kept", |_| {
+        let kept = std::fs::read_to_string(home.join("apps.json")).unwrap_or_default();
+        (!kept.contains("example.com")).then_some(())
+    });
+    otto.user_click(band(1.));
+    otto.wait_for("it asks again", |o| (bar(o)["cards"].as_array()?.len() == 1).then_some(()));
+    assert_eq!(opened(&otto), (vec![], 1));
+
+    // A double click that began on Allow is none of the page's: the next one is.
+    std::thread::sleep(Duration::from_millis(700));
+    otto.user_click(at(otto.control(&format!("applet-allow:{pane}")), 0.5, 0.5));
+    otto.wait_for("its dialog gone", |o| (bar(o)["cards"] == json!([])).then_some(()));
+    let p = band(1.);
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "x": p[0], "y": p[1], "clicks": 2, "as": "user"}));
+    }
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(opened(&otto), (vec![], 1), "the end of a double click on the dialog");
+    otto.user_click(p);
+    beside("a click once allowed");
+}
+
 /// A repository's app (`apps` flag): any of its files changed, the page that shows reaches nothing and the next is asked
 /// anew; what it keeps is its checkout's. In Design a draft asks for its own new line, and Keep keeps both files.
 #[test]

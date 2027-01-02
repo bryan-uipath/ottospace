@@ -1,7 +1,7 @@
 # What an app can call: `taloplex`
 
-A proposal, 2026-12-24; built: `ready`, `store`, `theme.kind` and `on("theme")`. Bryan: "we'll need to define the apis (like otto.ai.ask,
-otto.windows or something, etc)". Permissions, `fetch`, `open`, a pull request to `propose` and the widget's view: 2026-12-29,
+A proposal, 2026-12-24; built: `ready`, `store`, `theme.kind`, `on("theme")`, `fetch`, `open` and their permissions. Bryan: "we'll need to define the apis (like otto.ai.ask,
+otto.windows or something, etc)". A pull request to `propose` and the widget's view: 2026-12-29,
 not built. The rest of the design is in [plan.md](plan.md).
 
 **The name** (decided 2026-12-29; the code follows): `taloplex`. It was `otto`: that global, and the twelve colour variables that shipped
@@ -48,7 +48,7 @@ Bryan, 2026-12-29: "a set of permissions for apps too (network, agent, etc)".
 | `windows` | `taloplex.windows` | by app, read only |
 
 **One mechanism for every kind** (Bryan, 2026-12-30: "a general permission mechanism … is it ok that it: fetches, uses gh,
-can read app windows or web panes, can read tasks, etc"). Built today for `network` alone, its login too:
+can read app windows or web panes, can read tasks, etc"). Built today for `network`, its login too, and `links`:
 the list in `app.json`, the dialog, the answers in `apps.json`, the row's hover, Take back. A kind adds a line to those, never
 a dialog or a file of its own.
 
@@ -84,7 +84,7 @@ a dialog or a file of its own.
     and the buttons asks for a larger one. A host is whole in its own row; the last line names three, then how many more.
   - One line alone is the plain card: Block, Allow.
   - A line the app adds later is asked alone, as it next opens.
-  - The page draws behind it. A call that needs a line not answered waits; a blocked one fails with `not_approved`, and is
+  - The page draws behind it. A fetch that needs a line not answered waits, and a link opens nothing until clicked again; a blocked one fails with `not_approved`, and is
     not asked again until you change it. Only you answer, never a client, and by a click.
 - **Kept in `~/.ottospace/apps.json`**, outside the app's folder: neither its page nor its builder can grant anything.
 - **Editing your own app's page never asks again.** A new or changed line does, for that line. A line taken out ends its
@@ -181,11 +181,16 @@ call that would write over the network, open a link, propose a task or raise a p
   not reach it.
 - 1 MB out, 5 MB back, 30 s, 4 at a time; only while the app shows.
 
-**`taloplex.open`.** An app's links open nothing today. This opens a site listed in `links`, `https:` only: a click in a web
-pane beside the app, a ⌘click in your browser (decided 2026-12-30), as links in a conversation do.
+**`taloplex.open`** (built). Opens a site listed in `links`, `https:` only: a click in a web
+pane beside the app, a ⌘click in your browser (decided 2026-12-30), in your default profile.
+
+- **An app's links share one web pane** (`Apps.beside`, by the app's pane): a click goes there, in place of the page it showed,
+  until you close it or make it yours (`web::used`: typed, clicked, pasted, dropped a file, went elsewhere; or moved it, opened DevTools on it, or
+  changed its profile). Then the next gets its own. A page's own redirect is not yours. A pane already on that very address is
+  shown as it is. The page can't name a pane, nor learn what is in one.
 
 - Only as you click or press ↵ in the page, by ottospace's own record of your input, never the page's word nor an
-  agent's click. One opening a click.
+  agent's click. One opening a click, within 2 s of it (`Pages::applet_clicked`). Never in a draft.
 - An `<a href>` to a listed site does the same. Any other link still opens nothing.
 - ottospace reads ⌘ from its own record of the click too. The app does not choose where it opens.
 - An address can carry data out, and the site may send your browser on to another. The list holds the first step alone.

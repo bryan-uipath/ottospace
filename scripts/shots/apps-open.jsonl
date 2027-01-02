@@ -1,0 +1,27 @@
+# An app of the user's whose links open a site (`apps` flag): the dialog with both kinds, its hover once allowed, a click on a
+# link (a pane beside), and on the next one (the same pane).
+{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"apps"}}
+{"write":"home/apps/board/app.json","text":"{\"name\": \"Review board\", \"uses\": {\"network\": {\"api.github.com\": {\"login\": \"gh\", \"access\": \"read\"}}, \"links\": [\"example.com\"]}}","first":true}
+{"write":"home/apps/board/index.html","text":"<body style='padding:400px 32px 0'><h1>Review board</h1><p>Two to read.</p><a class=taloplex-row href='https://example.com/one'>Move the docks <small>+10 -5</small></a><a class=taloplex-row href='https://example.com/two'>Count the boats <small>+84 -12</small></a><script type=module>taloplex.ready()</script>","first":true}
+{"section":"apps"}
+{"until":"apps_bar.rows","len":1}
+{"cmd":"key","keys":"enter","as":"user"}
+{"sleep_ms":1500}
+{"sleep_ms":1500}
+{"shot":"asks"}
+{"click":"applet-allow:1"}
+{"until":"apps_bar.cards","len":0}
+{"section":"apps"}
+{"settle":500}
+{"hover":"applet-menu:0","at":[-4,0.5]}
+{"sleep_ms":1200}
+{"shot":"hover"}
+{"section":"apps"}
+{"cmd":"mouse","action":"down","x":500,"y":565,"as":"user"}
+{"cmd":"mouse","action":"up","x":500,"y":565,"as":"user"}
+{"sleep_ms":3000}
+{"shot":"opened"}
+{"cmd":"mouse","action":"down","x":300,"y":585,"as":"user"}
+{"cmd":"mouse","action":"up","x":300,"y":585,"as":"user"}
+{"sleep_ms":3000}
+{"shot":"next"}

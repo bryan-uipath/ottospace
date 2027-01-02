@@ -10,8 +10,8 @@ export type Failure = Error & {
   code:
     | "bad_input" // Not as the call takes it: a key that is empty or over 200 bytes of UTF-8, a value that holds itself, an event there is none of; `log`: text.
     | "too_big" // A value over 1 MB as JSON, or 16 MB kept in all; what `fetch` sends over 1 MB, or is answered over 5 MB; `repo.read` of over 16 MB; a `log` line over 1 KB.
-    | "unavailable" // It could not be read or written now; the host did not answer, or the user put the question off (ask again after their next click, not in a loop); in `config.ts`, or asked at its top level, not in a command.
-    | "not_approved" // `fetch`: `app.json` does not list the host, or lists it only to read, or the user blocked it; in a repository's own `config.ts`, all but its `store` and its files: no command either.
+    | "unavailable" // It could not be read or written now; the host did not answer; `open`: not by the user's click, or in a draft; or the user put the question off (ask again after their next click, not in a loop); in `config.ts`, or asked at its top level, not in a command.
+    | "not_approved" // `fetch`, `open`: `app.json` does not list the host or site, or lists the host only to read, or the user blocked it; in a repository's own `config.ts`, all but its `store` and its files: no command either.
     | "busy" // `fetch`: too many at once; in a repository's own `config.ts`, `store.set` over 100 times in a run.
     | "changed" // `files.write` alone, in `config.ts`: the file is not as you read it.
     | "unsaved" // `files.write` alone: the file has text in Taloplex that is not saved.
@@ -516,6 +516,12 @@ export type App = {
   store: Store;
   /** Asks a host that `uses` of `app.json` lists and the user allowed, over `https:`. No redirect is followed. */
   fetch(url: string, how?: Request): Promise<{ status: number; body: string }>;
+  /**
+   * Opens a page of a site that `links` in `uses` of `app.json` lists and the user allowed, `https:` only: in the one pane
+   * beside the app that its links share, or with ⌘ in their browser. Only as the user clicks or presses ↵ in the app, one
+   * page each time. A plain `<a href>` to such a site does the same; any other link opens nothing.
+   */
+  open(url: string): Promise<void>;
   /** A line in the user's log, for work that is slow or fails: a fixed snake_case name, at most 8 fields, never text. */
   log(name: string, fields?: Record<string, number | boolean>): Promise<void>;
   theme: { readonly kind: "light" | "dark" };

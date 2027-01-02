@@ -2648,7 +2648,7 @@ Apps (the `apps` flag) lists your own small web pages: each folder of `~/.ottosp
 `app.json` (`{"name": "Wheel"}`; with no name, its page's `<title>` is the name; `model`, the Claude model that changes it, `sonnet` with none) and an `index.html`. The folder's name is the app's id: lower case
 letters, digits and `-`. A click or ↵ opens it in a pane beside; one that cannot open says why in its hover.
 Only you open an app. It is one file: scripts and styles inline, pictures as `data:`. It reaches no
-file but one you pick or drop in it, no network but the hosts you allow it (below), and its links open nothing. It asks Taloplex through `taloplex`:
+file but one you pick or drop in it, no network but the hosts you allow it (below), and its links open only the sites you allow it. It asks Taloplex through `taloplex`:
 
 | Call | Does |
 |---|---|
@@ -2656,6 +2656,7 @@ file but one you pick or drop in it, no network but the hosts you allow it (belo
 | `await taloplex.store.get(key)` | What it kept at `key`, else `null` |
 | `await taloplex.store.set(key, value)` | Keeps a JSON value (at most 1 MB, 16 MB an app), on disk once it answers; `null` takes it out |
 | `await taloplex.fetch(url, { method, headers, body })` | `{ status, body }` from a host you allowed: [the network](#an-apps-network) |
+| `await taloplex.open(url)` | Opens a page of a site you allowed, as you click: [its links](#an-apps-links) |
 | `await taloplex.log(name, fields)` | A line in [the log](#an-apps-log): `taloplex.log("refresh", { ms: 5200, full: true })` |
 | `taloplex.theme.kind`, `taloplex.on("theme", fn)` | `dark`; `fn` runs when the theme changes |
 
@@ -2686,7 +2687,7 @@ pane's (design: [apps/plan.md](ai/apps/plan.md)).
 {"access": "read"}}}`; `read` is `GET` and `HEAD`, `write` every method. A list with a word it does not know makes the app say so
 and stay shut. Listing only asks: as the app opens, one dialog over it lists every line you have not answered, whether or not a call needs it yet, each with a switch:
 **Allow selected**, or **Block all**; a line switched off is blocked. A single line has no switch: **Allow** or **Block**. What changes things on GitHub as you starts
-switched off, the rest on. The dialog also says where what the app has, and anything it saves, could go (a repository's app: in any worktree), and how long a yes holds. The page draws behind it, and a call for a line not answered waits.
+switched off, the rest on. The dialog also says where what the app has, and anything it saves, could go (a repository's app: in any worktree), and how long a yes holds. The page draws behind it, and a fetch for a line not answered waits.
 **Allow** works once every line was whole on show (with more than fit, `Scroll to see all 7`); **Block all** and × always. A pane with no room for a line and the buttons asks for a larger one instead.
 Only your click answers, never a key, a sneak label, a client or an agent, half a second after the dialog came or changed, and for Allow after the last line was seen, at the earliest. The answer is kept in `~/.ottospace/apps.json` (0600), outside the
 app's folder; the ⋯ of its row and of its pane lists each (**Take back**, or **Ask again** for a no), at once: a call on its way ends.
@@ -2702,6 +2703,18 @@ shows each line it lists: allowed, blocked or not asked yet.
 | Redirects | Not followed: a 3xx is the answer |
 | Limits | 1 MB out, 5 MB back (`too_big`), 30 s, 4 at a time, only while the app shows |
 | A draft in Design | Reads by the app's answers and may ask for a line of its own; it writes nowhere (`unavailable`) |
+
+<a id="an-apps-links"></a>**An app's links.** An app lists each site it opens: `"uses": {"links": ["github.com"]}`, whole names, no `*`. Each is a line of the same dialog
+(`Open github.com`, switched on), kept, shown in the hover and taken back as a host is; a host's line opens nothing, nor does a site's line fetch. An address can carry data out,
+so a site counts in the dialog's line on where what the app has could go.
+
+| | |
+|---|---|
+| A click | A pane already on that very address is shown as it is, whatever its tab or profile. Otherwise the page opens in a web pane beside the app, in your default profile. The app can't read it, nor learn which pane it is |
+| The next click | The app's links share that pane: the page takes the place of the one there. It gets a pane of its own once you closed the first or made it yours: typed, clicked, pasted or dropped a file in it, went elsewhere there, gave it another profile, opened DevTools on it, or moved it away from the app, to another workspace or the second display. A task's act in it counts as yours; a page's own redirect (a sign-in) does not. |
+| ⌘click | In your browser |
+| What opens it | `taloplex.open(url)`, or a plain `<a href>`, as you click or press ↵ in the app: one page for each, within 2 s. Never the app by itself, nor an agent's click, nor a double click that began on the dialog. A click on a site you have not answered for asks; if you allow it, click again. After ×, open the app again to be asked |
+| Opens nothing | A site not listed or that you blocked (`not_approved`); `http:`, another port, a login in the address (`bad_input`); no click of yours, or a draft in Design (`unavailable`). After a click of yours on an `https:` link a toast says why |
 
 **GitHub, as you.** `"api.github.com": {"login": "gh", "access": "read"}` asks with your `gh` login; the login is its own line, and for
 that host alone. `gh` makes the call (`gh api`, fixed arguments, the words on its standard input): neither the page nor Taloplex sees the token, and
@@ -3703,7 +3716,8 @@ Only you can read it (0600). At 1 MB it becomes `log.1` and the one before goes:
 | `city_gpu_lost` | The code city's GPU device was lost: wgpu's `error`. The next picture opens a new one |
 | `app_error` | An error in one of [your apps](#an-apps-log): `kind` (`error`, `rejection`: a promise's nobody caught, `load`: a part that did not, `refused`: one its policy stopped), `class` (JavaScript's own, `TypeError`; else `other`), `code` (a refusal of Taloplex's), `line` and `col` in its file (0: not known). As each of these: `app`, `draft`, `repo` (a repository's), and `n` on a second line, once the hour is over: how many in all |
 | `app_fetch` | An app's request that failed (`status` 400 or more), was refused or did not go through (`code`; `unavailable` also when the app was hidden, or closed after 5 s of it) or took 5 s: `host` (null: none its `app.json` lists), `gh` (with your login), `ms`, `bytes` of its answer. Never the rest of its address, or a word sent or read |
-| `app_permission` | A card was shown, you answered, or took an answer back: `host`, `access` (`read`, `write`), `gh`, `did` (`asked`, `allowed`, `refused`, `later`: its ×, `taken_back`) |
+| `app_open` | A page an app asked to open and that was not: `host` (null: none its `app.json` lists), `code` |
+| `app_permission` | A card was shown, you answered, or took an answer back: `host`, `access` (`read`, `write`; `open`: a site's page), `gh`, `did` (`asked`, `allowed`, `refused`, `later`: its ×, `taken_back`) |
 | `app_store` | A `get` or `set` (`op`) refused: `code`. Never its key |
 | `app_not_ready` | An app showed for `ms` and did not call `taloplex.ready()` |
 | `app_log` | The app's own (`taloplex.log`): its `name`, and its `fields`, kept inside that one |

@@ -2935,6 +2935,7 @@ pub(super) mod tests {
         m.ask_bar = Some(crate::model::ask_bar::AskBar { proposal, ..Default::default() });
         assert!(m.ask_keys().escape && m.mode() == Mode::List, "{:?}", m.ask_bar);
         assert!(!m.pairing_keys() && !pairs_at(&mut m, 1_000), "Ask's card");
+        assert!(m.pairing_types(), "a code's letters are still typed under it");
         m.ask_bar = None;
         // The Curtain too.
         m.update(Action::CurtainDraw { now: 1_000, seed: 7 });
