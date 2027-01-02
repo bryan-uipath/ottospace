@@ -8737,6 +8737,15 @@ fn the_agents_section_lists_each_agent_what_it_runs_and_its_tasks() {
     let colours: Vec<&Value> = rows.iter().map(|r| &r["colour"]).collect();
     assert_eq!(colours, [&json!(0), &json!(1), &json!(2), &json!(3)]);
     let row = at(rect(&rows[3]["row"]), 0.3, 0.5);
+    // A right click opens the same menu as his ⋯.
+    for action in ["down", "up"] {
+        let (x, y) = (row[0], row[1]);
+        otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": x, "y": y, "as": "user"}));
+    }
+    otto.wait_for("its colours by a right click", |o| {
+        (o.drawn()["row_menu"]["items"][7]["label"] == "teal").then_some(())
+    });
+    otto.call(json!({"cmd": "key", "keys": "escape", "as": "user"}));
     otto.call(json!({"cmd": "mouse", "action": "move", "x": row[0], "y": row[1], "as": "user"}));
     otto.user_click(at(otto.control("agent-menu:@bob"), 0.5, 0.5));
     let item = otto.wait_for("its colours", |o| {
@@ -43431,6 +43440,15 @@ fn apps_section_lists_a_repositorys_apps_first_and_keeps_their_data_out_of_it() 
     rows("the user's alone", 1);
     otto.call(json!({"cmd": "open_repo", "path": repo_s}));
     let both = rows("the repository's too", 2);
+    // A right click opens the menu its ⋯ does.
+    let [x, y] = at(rect(&both[0]["row"]), 0.3, 0.5);
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": x, "y": y, "as": "user"}));
+    }
+    otto.wait_for("its menu by a right click", |o| {
+        (o.drawn()["row_menu"]["items"][0]["label"] == "Discuss").then_some(())
+    });
+    otto.call(json!({"cmd": "key", "keys": "escape", "as": "user"}));
     otto.user_click(at(rect(&both[0]["row"]), 0.3, 0.5));
     let kept = otto.wait_for("the first, the repository's, kept what it says", |_| {
         let all = std::fs::read_dir(home.join("app-data")).ok()?.flatten();
@@ -46478,6 +46496,21 @@ fn an_agents_machine_is_a_chip_the_user_picks_and_then_it_runs_there() {
     otto.wait_for("the prompt on the worker", |_| Some(rig.stdin()).filter(|s| s.contains("say hi")));
 }
 
+/// A worker's agent at rest when the app quits is at rest after it: the worker, still running, replays only what was
+/// not heard, so nothing would end a turn begun by the relaunch.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_workers_task_at_rest_needs_the_user_still_after_a_relaunch() {
+    let mut rig = Rig::new("machines-rests", &[("turn1.jsonl", vec![rig_init(), rig_text("Done."), rig_result()])]);
+    rig.file("r e s t s space % a t l a s space > a p p");
+    let is = |rig: &Rig, state: &str| (rig.tasks()[0]["state"] == state).then_some(());
+    rig.otto().wait_for("its turn over", |_| is(&rig, "needs_you"));
+    rig.relaunch();
+    let online = |o: &Otto| (o.drawn()["machines"]["workers"][0]["state"] == "busy").then_some(());
+    rig.otto().wait_for("the worker back, its job there", online);
+    assert_eq!(rig.tasks()[0]["state"], "needs_you");
+}
+
 /// A worker's task filed while it is offline waits for it: its `Start` is kept with the task, so
 /// it survives a quit, and *Run here* is offered, as the worker cannot have it. Run here, it never
 /// reaches the worker; the other goes out once the worker connects, and then Run here is not
@@ -48873,6 +48906,48 @@ fn a_routine_lists_five_open_runs_and_a_click_unfolds_the_rest() {
 }
 
 #[test]
+#[ignore = "opens a window; run with cargo e2e"]
+fn a_routines_row_almost_scrolled_away_opens_its_menu_by_a_right_click() {
+    // Only the last points of a row show, its ⋯ above the list's edge: the menu is drawn all the same.
+    let settings = json!({"repos": [], "restore_layout": false, "sessions": false});
+    let home = user_folder("routine-edge", &settings.to_string());
+    let dir = home.join("routines");
+    std::fs::create_dir_all(&dir).unwrap();
+    for n in 10..50 {
+        let file = format!("---\nname: made-up-{n}\ntrigger:\n  cron: \"0 7 * * *\"\n---\n\nMade up.\n");
+        std::fs::write(dir.join(format!("made-up-{n}.md")), file).unwrap();
+    }
+    let otto = Otto::launch_with("routine-edge", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "section", "section": "routines"}));
+    // The first row that shows, as far as it shows, once it rests.
+    let first = || {
+        let last = std::cell::Cell::new(None);
+        otto.wait_for("the first row at rest", |o| {
+            let now = (0..40).find_map(|n| o.control_opt(&format!("routine-row:{n}")))?;
+            (last.replace(Some(now)) == Some(now)).then_some(now)
+        })
+    };
+    let wheel = |dy: f64| {
+        let p = at(otto.control("routine-row:12"), 0.3, 0.5);
+        otto.call(
+            json!({"cmd": "mouse", "action": "wheel", "x": p[0], "y": p[1], "dy": dy, "precise": true, "as": "user"}),
+        );
+    };
+    first();
+    wheel(-150.0);
+    let row = first();
+    wheel(4.0 - row[3]);
+    let row = first();
+    assert!(row[3] < 6.0, "a sliver of a row: {row:?}");
+    let [x, y] = at(row, 0.3, 0.5);
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": x, "y": y, "as": "user"}));
+    }
+    otto.wait_for("its menu, drawn", |o| o.drawn()["row_menu"]["items"][0]["rect"].is_array().then_some(()));
+}
+
+#[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_routines_row_folds_its_last_five_runs_and_its_menu_opens_or_deletes_its_file() {
     // Seven done runs of a made-up routine, kept from a run before: a click on its row lists the
@@ -48924,6 +48999,19 @@ fn a_routines_row_folds_its_last_five_runs_and_its_menu_opens_or_deletes_its_fil
         assert_eq!(labels, ["Open file", "Delete routine…"]);
         state
     };
+    // A right click on the row, or on a run's, opens the menu its ⋯ does.
+    let run = at(steady("routine-runrow:7"), 0.5, 0.5);
+    for (p, labels) in [([play[0] - 80.0, play[1] + play[3] / 2.0], "Open file, Delete routine…"), (run, "Discuss")] {
+        for action in ["down", "up"] {
+            let (x, y) = (p[0], p[1]);
+            otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": x, "y": y, "as": "user"}));
+        }
+        otto.wait_for(labels, |o| {
+            let items = o.drawn()["row_menu"]["items"].as_array()?.clone();
+            (items.iter().filter_map(|i| i["label"].as_str()).collect::<Vec<_>>().join(", ") == labels).then_some(())
+        });
+        otto.call(json!({"cmd": "key", "keys": "escape", "as": "user"}));
+    }
     let state = hover();
     otto.user_click(at(rect(&state["row_menu"]["items"][0]["rect"]), 0.5, 0.5));
     let viewed = otto.wait_for("its file in a viewer", |o| {

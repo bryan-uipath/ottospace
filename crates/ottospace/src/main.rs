@@ -3136,6 +3136,7 @@ impl Workspace {
             self.diff_reread(pane);
         }
         let mut effects = self.model.update(action.sent_by(origin));
+        self.model.pair_seen(loop_ms());
         self.sync_draft();
         // Long lines broken again as they are typed, before they are drawn.
         let again = self.wraps_due(window, cx);

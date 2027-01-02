@@ -769,7 +769,8 @@ impl Workspace {
                 let name = cut_text(app.name.clone()).flex_1();
                 let card = this.applet_hover(app);
                 // ⋯ on hover (always while sneak labels, or its menu open): Discuss.
-                let menu = MenuOf::Row(ListRow::Applet(app.id.clone()));
+                let row_of = ListRow::Applet(app.id.clone());
+                let menu = MenuOf::Row(row_of.clone());
                 let menu_open = this.model.row_menu_of() == Some(&menu);
                 let dots = this.row_dots(("applet-menu", at), format!("applet-menu:{at}"), menu, cx);
                 let dots = crate::words::words("applet-row", this.model.sneak.is_some() || menu_open)
@@ -785,6 +786,8 @@ impl Workspace {
                     .child(if app.why.is_some() { name.text_color(rgb(theme::ERROR)) } else { name })
                     .children(app.why.as_ref().map(|_| row_meta("can't open")))
                     .child(dots)
+                    .child(this.controls.mark(format!("applet-row:{at}")))
+                    .on_mouse_down(gpui::MouseButton::Right, Self::right_click_menu(row_of, cx))
                     // None while its menu is open: it would cover the menu.
                     .when(!menu_open, |row| row.tooltip(move |_, cx| AnyView::from(cx.new(|_| card.clone()))))
                     .on_click(cx.listener(move |this, _, window, cx| {
