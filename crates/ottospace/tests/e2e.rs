@@ -43426,6 +43426,43 @@ fn config_ts_keeps_a_service_up_until_it_is_off() {
     assert!(!late.exists(), "nobody let it run");
 }
 
+/// A service that follows the tasks hears of one as it is filed, with no call of its own, and of its conversation.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn config_ts_tells_a_service_what_is_new() {
+    let home = user_folder("config-ts-follow", r#"{"restore_layout": false}"#);
+    let seen = home.join("seen");
+    let text = format!(
+        "import {{ appendFileSync }} from \"node:fs\";\nimport {{ events, service }} from \"taloplex\";\n\
+         service(\"Push\", {{ id: \"push\", run: async () => {{\n  \
+         for await (const batch of events.follow({{ tasks: \"open\" }})) appendFileSync(\"{}\", `${{JSON.stringify(batch)}}\\n`);\n}} }});\n",
+        seen.display()
+    );
+    std::fs::write(home.join("config.ts"), text).unwrap();
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "config_ts")];
+    let otto = Otto::launch_with("config-ts-follow", &env);
+    let batches = || -> Vec<Value> {
+        let text = std::fs::read_to_string(&seen).unwrap_or_default();
+        text.lines().filter_map(|line| serde_json::from_str(line).ok()).collect()
+    };
+    otto.wait_for("the question", |o| {
+        o.user_key("escape");
+        o.user_key("cmd-shift-p c o n f i g . t s enter");
+        (o.call(json!({"cmd": "state"}))["state"]["confirm"]["config_ts"] == true).then_some(())
+    });
+    otto.user_key("cmd-enter");
+    let first = otto.wait_for("all there is", |_| batches().into_iter().next());
+    let lists: Vec<&str> = first.as_array().unwrap().iter().filter_map(|event| event["list"].as_str()).collect();
+    assert_eq!(lists, ["tasks", "agents", "cards", "prs", "repos"]);
+    otto.call(json!({"cmd": "task_new", "line": "Made-up one"}));
+    let new = otto.wait_for("the new task", |_| {
+        let all = batches().split_off(1).into_iter().flat_map(|batch| batch.as_array().cloned().unwrap_or_default());
+        let all: Vec<Value> = all.collect();
+        all.iter().any(|event| event["type"] == "rows").then_some(all)
+    });
+    assert!(new.iter().any(|event| event["list"] == "tasks" && event["rows"][0]["title"] == "Made-up one"), "{new:?}");
+}
+
 /// A city layer of `config.ts`: off until the user picks it in the layers menu, then its pins are over the city, one whose
 /// file is not there counted; a failure keeps them, a client may not pick, and no word of it is in the state. A stand-in for bun.
 #[test]

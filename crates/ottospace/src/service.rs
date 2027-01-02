@@ -1,11 +1,12 @@
 //! Keeps one service of `config.ts` (`ottospace_core::model::own_service`) in the shell: a thread that runs it in a bun of its own,
 //! answers what it asks, and runs it again once it ends. The bun side: `assets/config-ts/service.ts`.
 
+use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -13,6 +14,7 @@ use std::time::{Duration, Instant};
 use ottospace_core::applets::Refused;
 use ottospace_core::live::MOST_BYTES;
 use ottospace_core::model::config_ts::{Ask, ask};
+use ottospace_core::model::follow::Whose;
 use ottospace_core::model::own_service::{End, Runs};
 use ottospace_core::model::what_runs::Last;
 use serde::Deserialize;
@@ -21,6 +23,7 @@ use serde_json::{Value, json};
 use crate::child::Group;
 use crate::config;
 use crate::config_ts::{Answers, RunDir};
+use crate::follows::Asked;
 
 /// How often its thread looks whether to end it, and at what it holds.
 const LOOK: Duration = Duration::from_millis(100);
@@ -100,6 +103,20 @@ impl Service {
         self.over
     }
 }
+
+/// What the thread that answers is handed, in turn.
+enum Turn {
+    /// May it begin?
+    Begin,
+    Ask(Result<Ask, Refused>),
+    /// It asks what is new for a `follow` of this run, or ends it.
+    Follow((u64, u32), Option<Whose>, Sender<Turn>),
+    /// What is new for its `follow` of this number.
+    New(u32, Vec<Value>),
+}
+
+/// The most `follow`s of one run.
+const FOLLOWS: usize = 4;
 
 /// Says that its thread is over, however it ended.
 struct Ends(Over);
@@ -241,10 +258,13 @@ fn left(leads: i32) {
 }
 
 /// Hears what it says until its process is gone, and hands on what it asks.
-fn hear(pipe: &UnixStream, asks: &Sender<Option<Result<Ask, Refused>>>, tell: &Sender<Heard>) {
+fn hear(pipe: &UnixStream, asks: &Sender<Turn>, tell: &Sender<Heard>) {
+    static RUNS: AtomicU64 = AtomicU64::new(0);
+    let run = RUNS.fetch_add(1, Relaxed);
     for line in BufReader::new(pipe).lines().map_while(Result::ok) {
         let asked = match ask(&line) {
-            Ok(ask) => Some(Ok(ask)),
+            Ok(Ask::Follow(n, whose)) => Turn::Follow((run, n), whose, asks.clone()),
+            Ok(ask) => Turn::Ask(Ok(ask)),
             Err(refused) => match serde_json::from_str(&line) {
                 Ok(Line::Ended { error, line }) => {
                     let error = error.map(|error| error.chars().take(MOST_WHY).collect::<String>());
@@ -259,8 +279,8 @@ fn hear(pipe: &UnixStream, asks: &Sender<Option<Result<Ask, Refused>>>, tell: &S
                     let _ = tell.send(Heard::Lives);
                     continue;
                 }
-                Ok(Line::Begin) => None,
-                Err(_) => Some(Err(refused)),
+                Ok(Line::Begin) => Turn::Begin,
+                Err(_) => Turn::Ask(Err(refused)),
             },
         };
         let _ = tell.send(Heard::Lives);
@@ -268,27 +288,43 @@ fn hear(pipe: &UnixStream, asks: &Sender<Option<Result<Ask, Refused>>>, tell: &S
     }
 }
 
-/// Answers each thing it asks, in turn; none: whether it may begin. Once it is `gone`, nothing is kept or told.
+/// Answers each thing it asks, in turn, and hands on what is new where it follows. Once it is `gone`, nothing is kept or told.
 fn answer(
     mut to: &UnixStream,
-    asked: &Receiver<Option<Result<Ask, Refused>>>,
+    asked: &Receiver<Turn>,
     kept: &Mutex<Answers>,
     (fresh, there): (impl Fn(&Ask) -> Option<Answers>, impl Fn() -> bool),
-    gone: impl Fn() -> bool,
+    gone: impl Fn() -> bool + Clone + Send + 'static,
 ) {
+    let mut follows = BTreeSet::new();
     for asked in asked {
         // Nobody pressed it: it writes and opens nothing.
         let answer = match asked {
             _ if gone() => return,
-            None => {
+            Turn::Begin => {
                 // Its file was deleted as it started: it waits to be ended, or for an editor that puts it back.
                 while !there() && !gone() {
                     std::thread::sleep(LOOK);
                 }
                 json!({ "value": "null" })
             }
+            Turn::New(n, new) => json!({ "follow": n, "new": new }),
+            Turn::Follow((_, n), Some(_), _) if !follows.contains(&n) && follows.len() == FOLLOWS => {
+                json!({ "code": Refused::Unavailable.code() })
+            }
+            Turn::Follow(of, whose, turns) => {
+                if whose.is_some() {
+                    follows.insert(of.1)
+                } else {
+                    follows.remove(&of.1)
+                };
+                let tell = Box::new(move |new| drop(turns.send(Turn::New(of.1, new))));
+                let asked = Asked { of, whose, tell, gone: Box::new(gone.clone()) };
+                let sent = kept.lock().unwrap_or_else(|held| held.into_inner()).follow(asked);
+                if sent { json!({ "value": "null" }) } else { json!({ "code": Refused::Unavailable.code() }) }
+            }
             // What `kept` has is as it was when the service started.
-            Some(Ok(
+            Turn::Ask(Ok(
                 ask @ (Ask::Windows
                 | Ask::Runners
                 | Ask::Skills
@@ -300,7 +336,7 @@ fn answer(
                 Some(now) => now.answer(Ok(ask), false, &gone),
                 None => json!({ "code": Refused::Unavailable.code() }),
             },
-            Some(asked) => kept.lock().unwrap_or_else(|held| held.into_inner()).answer(asked, false, &gone),
+            Turn::Ask(asked) => kept.lock().unwrap_or_else(|held| held.into_inner()).answer(asked, false, &gone),
         };
         // Gone while it waited: it may have said why, in a line after this.
         if gone() || writeln!(to, "{answer}").is_err() {
@@ -583,6 +619,43 @@ mod tests {
         assert_eq!(runs.join().unwrap(), None);
     }
 
+    /// Through the pipe and back: all, then what changed, with another call asked while it waits.
+    #[test]
+    fn one_that_follows_is_told_what_is_new() {
+        let Ok(bun) = bun() else { return };
+        let dir = Scratch::dir("service-follows");
+        let (mut follows, mut m) = (crate::follows::Follows::default(), ottospace_core::model::Model::default());
+        let kept = Answers { follows: Some(follows.asks()), ..Answers::kept_in(dir.to_path_buf()) };
+        let said = dir.join("said");
+        let run = format!(
+            "const {{ events }} = await import(\"taloplex\");\nconst {{ appendFileSync }} = await import(\"node:fs\");\n\
+             const say = (what) => appendFileSync(\"{}\", `${{what}}\\n`);\nlet n = 0;\n\
+             for await (const batch of events.follow({{ tasks: \"open\" }})) {{\n  \
+             const tasks = batch.find((event) => event.list === \"tasks\");\n  \
+             say(`${{batch.length}} ${{tasks.rows.map((task) => task.title)}}`);\n  \
+             if (!n++) setTimeout(async () => {{ await store.set(\"n\", 1); say(\"kept\"); }}, 1);\n  else break;\n}}\n\
+             for await (const batch of events.follow()) {{ say(`anew ${{batch.length}}`); break; }}\nawait new Promise(() => {{}});",
+            said.display()
+        );
+        let quits = Arc::new(AtomicBool::new(false));
+        let (quit, run) = (quits.clone(), text(&run));
+        let runs = std::thread::spawn(move || {
+            once(&bun, &run, "push", (Arc::new(Mutex::new(kept)), |_: &Ask| None, || true), &quit)
+        });
+        let mut heard = |m: &ottospace_core::model::Model, lines: usize| {
+            until("it said", || {
+                follows.step(m, &|_| (), Instant::now());
+                let said = std::fs::read_to_string(&said).unwrap_or_default();
+                (said.lines().count() == lines).then_some(said)
+            })
+        };
+        assert_eq!(heard(&m, 2), "5 \nkept\n", "the store answers while it waits for what is new");
+        m.tasks.add("Made up".into(), 1, ottospace_core::tasks::State::Captured);
+        assert_eq!(heard(&m, 4), "5 \nkept\n2 Made up\nanew 5\n", "the list, and its conversation");
+        quits.store(true, Relaxed);
+        assert_eq!(runs.join().unwrap(), None);
+    }
+
     /// Deleted as it started: nothing of it runs until it is back.
     #[test]
     fn one_whose_file_went_does_not_begin() {
@@ -596,7 +669,7 @@ mod tests {
         };
         let kept = Mutex::new(Answers::kept_in(dir.to_path_buf()));
         std::thread::spawn(move || answer(&ours, &asked, &kept, (|_: &Ask| None, there), || false));
-        asks.send(None).unwrap();
+        asks.send(Turn::Begin).unwrap();
         theirs.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
         let mut said = BufReader::new(theirs);
         assert!(said.read_line(&mut String::new()).is_err(), "not yet");

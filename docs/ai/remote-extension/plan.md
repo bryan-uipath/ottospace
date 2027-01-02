@@ -281,7 +281,7 @@ Each is one pull request, or says how many.
 | 3 | **Permissions**, checked at each call; their question; a changed file; Allow every change (two; on #2039's dialog) | A changed file, or one new permission, asks; a call with no yes is refused |
 | 4 | `tasks.conversation`: one shape of row, with its id; no draft, no queue | Core tests; a pass in a row is hidden |
 | 5 | **The stream in the core** | Property test: from any point, through a cut, a reset and a return, at any speed, what a follower holds is what `conversation` says; no pass in it. Its cost on the main loop, measured |
-| 6 | **The keeper and `service({ run })`; then a numbered pipe and `events.follow`** (two; the first is built, its yes the file's until 3) | **Push, above, to a server of yours; a night with the screen locked** |
+| 6 | **The keeper and `service({ run })`; then a numbered pipe and `events.follow`** (two; built, the yes the file's until 3) | **Push, above, to a server of yours; a night with the screen locked** |
 | 7 | `tasks.start`, `Origin::Extension` | Chat, above; property test of each rule |
 | 8 | `tasks.message`, `stop`, `snooze`; `cards.answer` (two) | The same property test; a stale answer does nothing |
 | 9 | `terminals.list`, `screen`, `type` | Without the permission, nothing typed |
