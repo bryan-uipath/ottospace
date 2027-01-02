@@ -293,6 +293,8 @@ pub struct Card {
     pub n: u64,
     pub pane: PaneId,
     pub app: String,
+    /// The app's own word for itself, as the dialog says it.
+    pub name: String,
     pub lines: Vec<Asked>,
     stamp: String,
     /// What the user lets it do already: what it reads can leave by those too.
@@ -308,9 +310,9 @@ pub struct Card {
 }
 
 impl Card {
-    /// `name`: the app's own word, so it ends no quote.
-    pub fn title(&self, name: &str) -> String {
-        let name = name.replace(['“', '”'], "'");
+    /// Its name ends no quote.
+    pub fn title(&self) -> String {
+        let name = self.name.replace(['“', '”'], "'");
         let of = self.repo.as_ref().map_or(String::new(), |repo| format!(" from {repo}"));
         match &self.lines[..] {
             [one] => format!("Let “{name}”{of} {}?", one.line.lets()),
@@ -467,6 +469,7 @@ impl Model {
         let mut card = Card {
             n: 0,
             pane: asks.pane,
+            name: self.applets.name(&asks.app).into(),
             app: asks.app,
             lines,
             stamp: asks.stamp,
@@ -633,6 +636,7 @@ impl Model {
         let mut cards = std::mem::take(&mut self.applets.cards);
         for card in cards.iter_mut().filter(|card| card.app == app.id) {
             let was = card.clone();
+            card.name.clone_from(&app.name);
             if card.draft {
                 card.apps = uses.iter().map(|line| line.host.clone()).collect();
             } else {
@@ -720,14 +724,15 @@ impl Model {
         }
     }
 
-    /// Whether web pane `web` is still beside the app in `app`: both open, in one workspace, in the default profile, and
-    /// not sent to the second display.
+    /// Whether web pane `web` is still beside the app in `app`: both open, in one workspace, in the default profile, not
+    /// sent to the second display, and no DevTools opened on it: what the user changes there is in no record of ours.
     fn applet_beside(&self, app: PaneId, web: PaneId, tabs: &[Vec<PaneId>]) -> bool {
         let is_app = self.pane(app).is_some_and(|pane| matches!(&pane.kind, Kind::Page { page: Page::App { .. } }));
         let is_web = self.pane(web).is_some_and(|pane| matches!(&pane.kind, Kind::Web { profile: None, .. }));
         let away = self.stage().is_some_and(|stage| [app, web].contains(&stage));
         let space = |pane| tabs.iter().position(|panes| panes.contains(&pane)).map(|at| &self.tabs[at].space);
-        is_app && is_web && !away && space(app) == space(web)
+        let tools = self.panes.iter().any(|pane| matches!(&pane.kind, Kind::WebTools { of } if *of == web));
+        is_app && is_web && !away && !tools && space(app) == space(web)
     }
 
     /// Another document is in `pane`: the calls of the one before are nobody's.
@@ -884,7 +889,7 @@ mod tests {
 
         let (mut m, pane) = open(vec![site.clone()]);
         opens(&mut m, pane, &[site.clone()]);
-        assert_eq!(m.applets.cards[0].title("Wheel"), "Let “Wheel” open a.example.com?");
+        assert_eq!(m.applets.cards[0].title(), "Let “Wheel” open a.example.com?");
         answer(&mut m, pane, true);
         let kept = serde_json::to_string(&m.applets.kept).unwrap();
         assert_eq!(serde_json::from_str::<Kept>(&kept).unwrap(), m.applets.kept);
@@ -948,12 +953,20 @@ mod tests {
             m.update(Action::SideRail(go).sent_by(Origin::User));
         }
         assert!(m.stage().is_none() && m.applets.beside.is_empty());
+        // DevTools opened on it, closed again too.
+        assert!(!link(&mut m, "7", false));
+        let inspected = m.focused.unwrap();
+        assert_eq!(m.applets.beside.get(&app), Some(&inspected));
+        m.update(Action::WebTools { axis: crate::Axis::Right }.sent_by(Origin::User));
+        let tools = m.panes.iter().find(|p| p.kind == Kind::WebTools { of: inspected }).unwrap().id;
+        m.update(Action::Close { pane: Some(tools) }.sent_by(Origin::User));
+        assert!(m.pane(inspected).is_some() && m.applets.beside.is_empty());
         // By the user's click alone, and from an app's pane.
-        let url = || "https://a.example.com/7".to_string();
+        let url = || "https://a.example.com/8".to_string();
         let go = |pane, browser| Action::AppletLink { pane, url: url(), browser, theirs: false };
         m.update(go(app, false).sent_by(Origin::Socket));
         m.update(go(first, false).sent_by(Origin::User));
-        assert_eq!(webs(&m).len(), 3);
+        assert_eq!(webs(&m).len(), 4);
         assert_eq!(m.update(go(app, true).sent_by(Origin::User)), [Effect::OpenWeb { url: url() }]);
     }
 
@@ -1146,7 +1159,7 @@ mod tests {
             m.applets.cards.clear();
             ask(&mut m, asks);
             let card = m.applets.cards[0].clone();
-            [card.title("Wheel"), card.goes(), card.until()]
+            [card.title(), card.goes(), card.until()]
         };
         let plain = |_: &mut Use| {};
         let until = "Allowed until you take it back.";
@@ -1178,10 +1191,8 @@ mod tests {
             answer(&mut m, pane, yes);
             opens(&mut m, pane, &[a.clone(), b.clone()]);
             assert_eq!(m.applets.cards[0].goes(), goes);
-            assert_eq!(
-                m.applets.cards[0].title("A” read nothing “B"),
-                "Let “A' read nothing 'B” read from a.example.com?"
-            );
+            m.applets.cards[0].name = "A” read nothing “B".into();
+            assert_eq!(m.applets.cards[0].title(), "Let “A' read nothing 'B” read from a.example.com?");
         }
     }
 
@@ -1243,6 +1254,13 @@ mod tests {
         assert_eq!(may(&listed(&mut m, vec![b.clone()])), [(1, NO)]);
         assert_eq!(up(&m, pane), [("read b.example.com".to_string(), true)]);
         assert!(m.applets.cards[0].n != was && !m.applets.cards[0].seen());
+        // Its name is part of what it says.
+        let was = m.applets.cards[0].n;
+        let about = About { uses: vec![b.clone()], stamp: Some("one".into()), ..Default::default() };
+        let named = App { id: "wheel".into(), name: "Another name".into(), why: None, about };
+        m.update(Action::SetApplets { on: true, listed: vec![named] }.sent_by(Origin::System));
+        let card = &m.applets.cards[0];
+        assert!(card.title().contains("“Another name”") && card.n != was && !card.seen());
         listed(&mut m, vec![]);
         assert!(m.applets.cards.is_empty());
 

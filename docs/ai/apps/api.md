@@ -184,7 +184,7 @@ call that would write over the network, open a link, propose a task or raise a p
 pane beside the app, a ⌘click in your browser (decided 2026-12-30), in your default profile.
 
 - **An app's links share one web pane** (`Apps.beside`, by the app's pane): a click goes there, in place of the page it showed,
-  until you close it or make it yours (`web::used`: typed, clicked, pasted, dropped a file, went elsewhere; or moved it, or
+  until you close it or make it yours (`web::used`: typed, clicked, pasted, dropped a file, went elsewhere; or moved it, opened DevTools on it, or
   changed its profile). Then the next gets its own. A page's own redirect is not yours. A pane already on that very address is
   shown as it is. The page can't name a pane, nor learn what is in one.
 

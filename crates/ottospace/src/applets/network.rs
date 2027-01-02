@@ -698,10 +698,9 @@ impl Workspace {
         let foot = div().flex_none().relative().flex().flex_col().gap(px(theme::SPACE_1_5)).child(goes);
         let foot = foot.child(muted(card.until())).child(lays(&laid, None));
         let body = div().min_h_0().child(rows).child(foot);
-        let name = self.model.applets.name(&card.app);
         let shown = ui::dialog::frame(
             ui::dialog::QUESTION,
-            card.title(name),
+            card.title(),
             card.why().map(Into::into),
             close,
             Some(body),
@@ -710,8 +709,10 @@ impl Workspace {
         let shown = shown.relative().max_w_full().max_h_full().child(lays(&laid, None));
         let shown = if fits == Fits::Yes { shown.occlude() } else { shown.invisible() };
         let small = (fits == Fits::No).then(|| {
-            let says =
-                format!("“{}” needs your answer. Make this pane larger to see what it asks.", name.replace('”', "'"));
+            let says = format!(
+                "“{}” needs your answer. Make this pane larger to see what it asks.",
+                card.name.replace('”', "'")
+            );
             let says = crate::dialog::floating(ui::dialog::QUESTION).p(px(theme::SPACE_2)).child(muted(says));
             div().absolute().top_0().left_0().w_full().p(px(theme::SPACE_2)).child(says.max_w_full().occlude())
         });

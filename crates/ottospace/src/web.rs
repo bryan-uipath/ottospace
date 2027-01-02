@@ -555,6 +555,9 @@ mod cef_pages {
         clicked: Option<super::Click>,
         /// Where the user's left button went down in an app's page, in which document: a click once it is let go there.
         pressed: Option<(Point<Pixels>, String)>,
+        /// The first press of a double click was in this page, as it is now: one on the dialog over it makes the second
+        /// no click of the page's.
+        began: bool,
         /// Goes up as the page loads anew, and as its dialog is answered: a click before is for nothing after.
         turn: u64,
         /// Its main page loads another: the one on show can still be clicked until that one is there.
@@ -567,7 +570,7 @@ mod cef_pages {
         /// A click before now is for nothing after.
         fn turned(&mut self) {
             self.turn += 1;
-            (self.clicked, self.pressed) = (None, None);
+            (self.clicked, self.pressed, self.began) = (None, None, false);
         }
     }
 
@@ -2753,10 +2756,12 @@ mod cef_pages {
             // Another version loads under the last picture: a click on what is seen is not for it.
             if let Some(page) = pages.get(&pane).filter(|page| !page.frame.borrow().held) {
                 match pointer {
-                    Pointer::Press { button, .. } => {
+                    Pointer::Press { button, clicks } => {
                         let left = button == MouseButton::Left && !modifiers.control;
                         let doc = self.applet_doc_of(pane).filter(|_| left);
                         let mut frame = page.frame.borrow_mut();
+                        frame.began |= clicks <= 1;
+                        let doc = doc.filter(|_| frame.began);
                         (frame.clicked, frame.pressed) = (None, doc.map(|doc| (at, doc)));
                     }
                     Pointer::Release { button: MouseButton::Left, .. } => {
@@ -4654,6 +4659,7 @@ mod cef_pages {
             presses: Default::default(),
             clicked: None,
             pressed: None,
+            began: false,
             turn: 0,
             loads: false,
             guard: Guard {

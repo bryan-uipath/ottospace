@@ -44319,6 +44319,19 @@ fn apps_section_opens_an_allowed_site_by_the_users_click_alone() {
     otto.user_click(band(1.));
     otto.wait_for("it asks again", |o| (bar(o)["cards"].as_array()?.len() == 1).then_some(()));
     assert_eq!(opened(&otto), (vec![], 1));
+
+    // A double click that began on Allow is none of the page's: the next one is.
+    std::thread::sleep(Duration::from_millis(700));
+    otto.user_click(at(otto.control(&format!("applet-allow:{pane}")), 0.5, 0.5));
+    otto.wait_for("its dialog gone", |o| (bar(o)["cards"] == json!([])).then_some(()));
+    let p = band(1.);
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "x": p[0], "y": p[1], "clicks": 2, "as": "user"}));
+    }
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(opened(&otto), (vec![], 1), "the end of a double click on the dialog");
+    otto.user_click(p);
+    beside("a click once allowed");
 }
 
 /// A repository's app (`apps` flag): any of its files changed, the page that shows reaches nothing and the next is asked
