@@ -182,7 +182,7 @@ impl Model {
     /// over the panes: it may cover the ask, and a client opens either without taking the keyboard.
     pub fn copy_key(&self) -> Option<(PaneId, u64)> {
         let floats = self.on_left.is_some() && !self.sidebar_pinned || !self.drawer_collapsed();
-        if floats || self.curtain.is_some() || self.slot_dialog.is_some() {
+        if floats || self.rail_over() || self.curtain.is_some() || self.slot_dialog.is_some() {
             return None;
         }
         let pane =
@@ -210,7 +210,12 @@ impl Model {
     /// Pair shows, allowed on the worker, in the Machines list the user opened, with nothing over it.
     pub fn pair_shows(&self) -> bool {
         let allowed = matches!(self.pairing, Some(crate::workers::Pairing::Compare { allowed: true, .. }));
-        allowed && self.pairing_keys() && self.list_is_users()
+        allowed && self.pairing_keys() && self.list_is_users() && !self.rail_over()
+    }
+
+    /// The side rail, out on the only display, may cover a button in our window: its apps, its box, its edge.
+    fn rail_over(&self) -> bool {
+        self.side_rail().is_some_and(|rail| rail.alone && rail.out)
     }
 
     /// ⌘↵ is Pair.

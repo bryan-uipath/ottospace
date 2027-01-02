@@ -1534,7 +1534,8 @@ impl Workspace {
         if !compares || !self.model.pairing_keys() {
             return false;
         }
-        if self.input == Origin::User && self.model.pair_key(crate::loop_ms()) {
+        let shows = self.controls.shows("machines:pair");
+        if self.input == Origin::User && shows && self.model.pair_key(crate::loop_ms()) {
             drop(self.dispatch(Action::MachinesPairConfirm, Origin::User, window, cx));
             cx.notify();
         }

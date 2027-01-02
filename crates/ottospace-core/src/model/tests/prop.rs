@@ -3394,6 +3394,7 @@ const MAKERS: &[Make] = &[
                 r#"{"theme": "Dracula"}"#,
                 r#"{"theme": {"file": "~/a.json"}}"#,
                 r#"{"rail_apps": ["Slack", "Notes"]}"#,
+                r#"{"rail_one_display": true}"#,
                 r#"{"editor": {"vim": true, "relative_numbers": true, "ignore_whitespace": true}}"#,
                 r#"{"summarize": {"task_names": false, "suggested_reply": false}}"#,
                 r#"{"summarize": {"task_summaries": false}}"#,
@@ -3990,7 +3991,7 @@ const MAKERS: &[Make] = &[
                     _ => Act::Forget { app, bundle },
                 }
             }
-            _ => Act::Pointer { x, y, now: g.rng.below(2000) as u64 },
+            _ => Act::Pointer { x, y, now: g.rng.below(2000) as u64, held: g.rng.one_in(4) },
         })
     },
     |g| g.desktop_windows(),
@@ -6054,9 +6055,11 @@ fn check(m: &Model) -> Result<(), String> {
         ensure!(rows == listed && rows.len() == places.len(), "the rail lists {rows:?} of {listed:?}");
         ensure!(places.is_sorted_by_key(|place| place.part), "the rail's list is out of order: {places:?}");
     }
-    // The side rail is never on ottospace's display, and pinned it is out.
+    // The side rail is on ottospace's display only if that is the only one, and pinned it is out.
     if let Some(rail) = m.side_rail() {
-        ensure!(Some(rail.display) != m.main_display(), "the side rail is on Taloplex's display");
+        let shared = Some(rail.display) == m.main_display();
+        ensure!(!shared || rail.alone && m.displays.len() == 1, "the side rail is on Taloplex's display");
+        ensure!(!rail.alone || !rail.code && rail.stage.is_none(), "a backdrop under a side rail alone");
         ensure!(rail.out || !rail.pinned, "a pinned side rail is in");
         let read = m.rail_lines().iter().filter(|l| matches!(l, rail_review::Line::File { done: true, .. })).count();
         ensure!(read <= m.rail_done(), "more files drawn read than are");
