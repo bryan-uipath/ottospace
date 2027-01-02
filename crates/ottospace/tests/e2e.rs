@@ -19961,6 +19961,61 @@ fn a_tasks_web_steps_hover_shows_what_is_under_the_pointer_in_chromium() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// One `web_steps` chooses an option of a native `<select>` by its label, on show or behind, and the page
+/// reacts; none or several that fit name the options; a late option is waited for.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_web_steps_select_chooses_an_option_by_its_label_in_chromium() {
+    let (otto, page, pass, root) = tasks_page(
+        "web-select",
+        "<h1>Made-up form</h1><select aria-label='Made-up city'><option disabled selected hidden>Pick one</option><option value=1>Lisbon</option>\
+         <option value=2>Porto</option><option value=3>Porto Santo</option><option disabled>Faro</option></select>\
+         <select aria-label='Made-up late'><option>None yet</option></select>\
+         <select aria-label='Made-up shifty'><option>Alpha</option><option>Beta</option></select>\
+         <select aria-label='Made-up empty'></select>\
+         <button aria-label='Made-up button'>Lisbon</button><p id=log>log:</p><script>\
+         const log = t => document.getElementById('log').textContent += ' ' + t;\
+         const [city, late, shifty] = document.querySelectorAll('select');\
+         for (const kind of ['input', 'change']) document.body.addEventListener(kind, e => log(kind + '=' + e.target.value));\
+         late.onfocus = () => log('focus');\
+         shifty.onfocus = () => { if (shifty.length === 2) shifty.add(new Option('First'), 0); };\
+         city.addEventListener('change', () => setTimeout(() => late.add(new Option('Arrived', 'late')), 600));</script>",
+    );
+    let run =
+        |steps: Value| otto.raw(&json!({"cmd": "web_steps", "pane": page, "pass": pass, "steps": steps}).to_string());
+    let choose = |name: &str, option: &str, ms: u64| json!({"do": "select", "target": {"name": name}, "option": option, "timeout_ms": ms});
+    let log = json!({"do": "read", "target": {"name": "log:"}});
+    let ran = run(json!([
+        choose("city", "porto", 20000),
+        choose("late", "Arrived", 5000),
+        choose("city", "Porto", 5000),
+        log,
+    ]));
+    assert_eq!((&ran["ok"], &ran["failed"]), (&json!(true), &Value::Null), "{ran}");
+    let steps = &ran["captured"]["steps"];
+    assert!(steps[3]["tree"].to_string().contains("log: input=2 change=2 focus input=late change=late"), "{ran}");
+    assert!(!steps[3]["tree"].to_string().contains("change=late input"), "the same again is no change: {ran}");
+    assert!(steps[2]["note"].as_str().is_some_and(|note| note.contains("already")), "{ran}");
+    for (option, why) in [("Madrid", "no option fits"), ("port", "2 options fit"), ("Faro", "disabled")] {
+        let failed = run(json!([choose("city", option, 600)]));
+        assert!(failed["failed"]["why"].as_str().is_some_and(|said| said.contains(why)), "{option}: {failed}");
+        assert_eq!(failed["captured"]["options"], json!(["Lisbon", "Porto", "Porto Santo"]), "{failed}");
+    }
+    let empty = run(json!([choose("empty", "Porto", 600)]));
+    assert_eq!(empty["captured"]["options"], json!([]), "{empty}");
+    // Given the keys, its options move: never the one now at the old place.
+    let ran = run(json!([choose("shifty", "Beta", 5000), log]));
+    assert!(ran["captured"]["steps"][1]["tree"].to_string().contains("input=Beta change=Beta"), "{ran}");
+    let other = run(json!([choose("Made-up button", "Lisbon", 600)]));
+    assert!(other["failed"]["why"].as_str().is_some_and(|why| why.contains("no native <select>")), "{other}");
+    leave_page(&otto, page);
+    let ran = run(json!([choose("city", "Lisbon", 5000), log]));
+    assert_eq!((&ran["ok"], &ran["failed"]), (&json!(true), &Value::Null), "behind: {ran}");
+    assert!(ran["captured"]["steps"][1]["tree"].to_string().contains("input=1 change=1"), "{ran}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A task's right-click on a page with no menu of its own opens none, and its result says so
 /// (`web_steps`, `web_click`); the user's own right-click there still asks for the browser's.
 #[test]

@@ -61,8 +61,8 @@ acts (`agent-mode.md`, "Web panes: See").
 ### `web_steps`
 
 Single calls miss short-lived UI: a fresh `app_read` for each click's `ref`, at one read a second.
-A list is declared, never script (`web_eval`'s limits stand): `click`, `hover`, `type`, `key`, `wait`,
-`read`, `snapshot`, `requests` (`ottospace_core::web_steps`).
+A list is declared, never script (`web_eval`'s limits stand): `click`, `hover`, `type`, `select`, `key`,
+`wait`, `read`, `snapshot`, `requests` (`ottospace_core::web_steps`).
 
 - **Grant**: each step is its single tool's use (`Model::app_may`), all asked before the first runs, each
   again as it runs and all again before the reply: gone meanwhile, nothing read is given. Each is
@@ -81,6 +81,10 @@ A list is declared, never script (`web_eval`'s limits stand): `click`, `hover`, 
 - **Hover** (`hover`): the click's move alone, left there; a disabled node too (its tooltip). The user's pointer wins:
   any event of theirs on the page (`Frame::hover`) ends it, and the hover, or a later step of the list that
   fails, says so. Theirs is never held back: a list may run a minute.
+- **Select** (`select`): a native `<select>`'s option by label (`web_steps::choose`), set in the page with `input` and
+  `change` (`isTrusted` false), as Playwright does. Not by clicks: its options are in the
+  accessibility tree, the list closed too, but the list is a popup of its own (`on_popup_show`): none has a node a
+  click finds. The choice counts as the task's act: a navigation it makes is checked.
 - **Requests**: never a body: one is forgotten on a navigation or a change of Develop, and a list may run on
   after either.
 - **Caps**: 20 steps, 5 pictures, 500 nodes read, 5 s a step unless named, 30 s in all (60 at most).

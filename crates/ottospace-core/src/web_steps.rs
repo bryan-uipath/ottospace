@@ -105,6 +105,13 @@ pub enum Step {
         #[serde(default)]
         timeout_ms: Option<u64>,
     },
+    /// An option of a native `<select>`, by the label it shows (`choose`).
+    Select {
+        target: Target,
+        option: String,
+        #[serde(default)]
+        timeout_ms: Option<u64>,
+    },
     Key {
         key: String,
     },
@@ -156,6 +163,7 @@ impl Step {
             Step::Click { .. } => "click",
             Step::Hover { .. } => "hover",
             Step::Type { .. } => "type",
+            Step::Select { .. } => "select",
             Step::Key { .. } => "key",
             Step::Wait { .. } => "wait",
             Step::Read { .. } => "read",
@@ -170,6 +178,7 @@ impl Step {
             Step::Click { .. } => AppUse::Click,
             Step::Hover { .. } => AppUse::Hover,
             Step::Type { .. } => AppUse::Type,
+            Step::Select { .. } => AppUse::Select,
             Step::Key { .. } => AppUse::Key,
             Step::Wait { .. } => AppUse::Wait,
             Step::Read { .. } => AppUse::Read,
@@ -183,6 +192,7 @@ impl Step {
             Step::Click { target, .. }
             | Step::Hover { target, .. }
             | Step::Type { target, .. }
+            | Step::Select { target, .. }
             | Step::Wait { target, .. } => Some(target),
             Step::Read { target, .. } => target.as_ref(),
             Step::Key { .. } | Step::Snapshot | Step::Requests { .. } => None,
@@ -195,6 +205,7 @@ impl Step {
             Step::Click { timeout_ms, .. }
             | Step::Hover { timeout_ms, .. }
             | Step::Type { timeout_ms, .. }
+            | Step::Select { timeout_ms, .. }
             | Step::Wait { timeout_ms, .. }
             | Step::Read { timeout_ms, .. } => timeout_ms.unwrap_or(STEP_MS),
             Step::Key { .. } | Step::Snapshot | Step::Requests { .. } => STEP_MS,
@@ -205,6 +216,7 @@ impl Step {
         self.target().map_or(Ok(()), |target| target.check(NESTED_MOST))?;
         match self {
             Step::Type { text, .. } => crate::ax_web::typed(text),
+            Step::Select { option, .. } if option.trim().is_empty() => Err("an empty option".into()),
             Step::Key { key } if crate::ax_web::key(key).is_none() => Err(crate::ax_web::no_key(key)),
             _ => Ok(()),
         }
@@ -275,6 +287,36 @@ impl Target {
         }
         wanted.is_none()
     }
+}
+
+/// A `<select>`'s option as its page gives it; `off`: one no hand can choose (disabled, hidden).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Choice {
+    pub label: String,
+    pub off: bool,
+}
+
+/// Which of `options` `wanted` names: its whole label as written, else in any case, else a part. Never
+/// one of two, nor one that is off. e.g. `Port` is `Port`, not `Portugal`.
+pub fn choose(options: &[Choice], wanted: &str) -> Result<usize, String> {
+    let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let wanted = words(wanted);
+    let folded = crate::ax::folded(&wanted);
+    let fits: [&dyn Fn(&str) -> bool; 3] =
+        [&|label| label == wanted, &|label| crate::ax::folded(label) == folded, &|label| {
+            crate::ax::folded(label).contains(&folded)
+        }];
+    for fit in fits {
+        let named: Vec<usize> = (0..options.len()).filter(|at| fit(&words(&options[*at].label))).collect();
+        let open: Vec<usize> = named.iter().copied().filter(|at| !options[*at].off).collect();
+        match (open.as_slice(), named.is_empty()) {
+            ([], true) => {}
+            ([], false) => return Err("that option is disabled".into()),
+            ([at], _) => return Ok(*at),
+            (many, _) => return Err(format!("{} options fit: give one's whole label", many.len())),
+        }
+    }
+    Err("no option fits".into())
 }
 
 /// The nodes of the page `target` names, in reading order.
@@ -359,6 +401,26 @@ mod tests {
     }
 
     #[test]
+    fn an_option_is_chosen_by_its_label_and_never_guessed() {
+        let options = |labels: &[&str]| -> Vec<Choice> {
+            let choice =
+                |label: &&str| Choice { label: label.trim_start_matches('!').into(), off: label.starts_with('!') };
+            labels.iter().map(choice).collect()
+        };
+        let countries = options(&["!Pick one", "Portugal", "Port", "port", "Spain  (north)", "!Peru", "Spain (south)"]);
+        assert_eq!(choose(&countries, "Port"), Ok(2), "the whole label, over a part or another case");
+        assert_eq!(choose(&countries, "portugal"), Ok(1));
+        assert_eq!(choose(&countries, "  Spain (north) "), Ok(4), "spaces as drawn");
+        assert_eq!(choose(&countries, "south"), Ok(6));
+        for (wanted, why) in
+            [("PORT", "2 options"), ("spain", "2 options"), ("Peru", "disabled"), ("Chile", "no option")]
+        {
+            assert!(choose(&countries, wanted).is_err_and(|said| said.contains(why)), "{wanted}");
+        }
+        assert_eq!(choose(&options(&["!Made-up", "Made-up"]), "Made-up"), Ok(1), "the one a hand could");
+    }
+
+    #[test]
     fn a_click_is_left_unless_it_says_right() {
         let button = |json: &str| match step(json) {
             Step::Click { button, .. } => button,
@@ -410,6 +472,7 @@ mod tests {
         for (bad, why) in [
             (r#"{"do":"click","target":{}}"#, "needs a role"),
             (r#"{"do":"hover","target":{}}"#, "needs a role"),
+            (r#"{"do":"select","target":{"ref":3},"option":" "}"#, "empty option"),
             (r#"{"do":"click","target":{"name":" "}}"#, "empty"),
             (r#"{"do":"click","target":{"ref":3,"name":"Run"}}"#, "by ref"),
             (r#"{"do":"wait","target":{"role":"dialog","exact":true}}"#, "exact"),

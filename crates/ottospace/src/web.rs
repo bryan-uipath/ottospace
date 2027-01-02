@@ -3500,7 +3500,8 @@ mod cef_pages {
             let page = pages.get_mut(&pane)?;
             let host = page.browser.host()?;
             // A task's act: a navigation after it is the task's, checked (`Guard::step`).
-            if method.starts_with("Input.") || method == "Page.navigate" {
+            // (`userGesture`: a `select` step's choice.)
+            if method.starts_with("Input.") || method == "Page.navigate" || params["userGesture"] == true {
                 let mut frame = page.frame.borrow_mut();
                 frame.guard.task_at = Some(std::time::Instant::now());
                 frame.guard.users = false;

@@ -615,9 +615,9 @@ fn tools() -> Vec<Value> {
                     "any" => json!({}),
                     // `ottospace_core::web_steps::Step`; which takes what, the guide says.
                     "steps" => json!({"type":"array", "items":{"type":"object", "required":["do"], "properties":{
-                        "do":{"enum":["click", "hover", "type", "key", "wait", "read", "snapshot", "requests"]},
+                        "do":{"enum":["click", "hover", "type", "select", "key", "wait", "read", "snapshot", "requests"]},
                         "target":{"type":"object", "description":"{role, name (part), exact, within: target} or {ref}"},
-                        "text":{"type":"string"}, "replace":{"type":"boolean"}, "button":{"enum":["left", "right"]}, "key":{"type":"string"},
+                        "text":{"type":"string"}, "replace":{"type":"boolean"}, "option":{"type":"string"}, "button":{"enum":["left", "right"]}, "key":{"type":"string"},
                         "gone":{"type":"boolean"}, "pattern":{"type":"string"}, "timeout_ms":{"type":"integer"},
                     }}}),
                     // `ottospace_core::factory_log::Finding`.
