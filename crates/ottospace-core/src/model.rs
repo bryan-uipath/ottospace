@@ -14454,11 +14454,9 @@ impl Model {
                     }
                     // A new session: the task runs, and follows the session if its id is known.
                     if let Some(runner) = runner {
-                        // A machine's job taken up again at rest is no new one: it waits for the user still.
-                        if !rests {
+                        // A machine's job taken up again at rest stays as it was, unless a reply in its queue went.
+                        if !rests || self.chat(&subject).is_some_and(|chat| chat.transcript.turn.is_some()) {
                             self.tasks.set_state(task, State::Running);
-                        } else if self.tasks.get(task).is_some_and(|task| task.group().is_some()) {
-                            self.chat_state(&subject);
                         }
                         let id = session.filter(|id| runner.spec().chooses_session() && agents::is_uuid(id));
                         if let Some(id) = id {
