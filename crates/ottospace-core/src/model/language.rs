@@ -148,6 +148,11 @@ pub enum Step {
         uses: Vec<Use>,
         utf16: bool,
     },
+    /// As `Used`, to a `Want::Leads`: how many places elsewhere define it.
+    Leads {
+        ask: u64,
+        places: usize,
+    },
     /// As `Used`, to a `Want::Problems`, or why it failed.
     Faults {
         ask: u64,
@@ -214,6 +219,8 @@ pub enum Want {
     Call,
     /// Where else its file uses it: asked by itself, once the caret rests there.
     Uses,
+    /// How many other places define it: asked with `Uses`.
+    Leads,
     /// Of its whole file: what is wrong in it, asked by itself too.
     Problems,
 }
@@ -396,6 +403,9 @@ struct Uses {
     asked: Option<u64>,
     /// By line, the bytes in it.
     found: BTreeMap<usize, Vec<Range<usize>>>,
+    /// The question of where else it is defined, then in how many places.
+    leads_asked: Option<u64>,
+    leads: usize,
 }
 
 /// Said of a diff's removed row.
@@ -712,6 +722,10 @@ impl Model {
             Step::Faults { ask, faults, utf16 } => self.problems_found(ask, faults, utf16),
             Step::Again { repo } => self.problems_again(&repo),
             Step::Used { ask, uses, utf16 } => self.uses_found(ask, &uses, utf16),
+            Step::Leads { ask, places } => {
+                let asked = self.language.uses.as_mut().filter(|uses| uses.leads_asked == Some(ask));
+                asked.into_iter().for_each(|uses| uses.leads = places);
+            }
             Step::Found { ask, said } => {
                 let asked = |hover: &&mut Hover| hover.ask == ask && hover.shows == Shows::Waiting;
                 let Some(hover) = self.language.hover.as_mut().filter(asked) else { return };
@@ -1053,7 +1067,8 @@ impl Model {
     fn settle_uses(&mut self, pane: Option<PaneId>) {
         let of = pane.and_then(|pane| self.rests(pane));
         if self.language.uses.as_ref().map(|uses| &uses.of) != of.as_ref() {
-            self.language.uses = of.map(|of| Uses { of, since: None, asked: None, found: BTreeMap::new() });
+            self.language.uses =
+                of.map(|of| Uses { of, since: None, asked: None, found: BTreeMap::new(), leads_asked: None, leads: 0 });
         }
     }
 
@@ -1077,9 +1092,11 @@ impl Model {
         let Language { uses: Some(uses), places, asks, .. } = &mut self.language else { return };
         let file = uses.of.file.clone();
         let Some(Some(Some(Place { repo, .. }))) = places.get(&file) else { return };
-        *asks += 1;
-        uses.asked = Some(*asks);
-        effects.push(Effect::LanguageAsk { ask: *asks, want: Want::Uses, repo: repo.clone(), file, byte });
+        *asks += 2;
+        (uses.asked, uses.leads_asked) = (Some(*asks - 1), Some(*asks));
+        for (ask, want) in [(*asks - 1, Want::Uses), (*asks, Want::Leads)] {
+            effects.push(Effect::LanguageAsk { ask, want, repo: repo.clone(), file: file.clone(), byte });
+        }
     }
 
     fn uses_found(&mut self, ask: u64, used: &[Use], utf16: bool) {
@@ -1115,6 +1132,15 @@ impl Model {
             Self::row_is(shown, row, now, line).then_some(found.as_slice())
         };
         found().unwrap_or_default()
+    }
+
+    /// The word viewer `pane`'s caret rests on, if F12 leads elsewhere from it and row `row` shows it: its bytes in the
+    /// row, and how many places it leads to.
+    pub fn language_leads(&self, pane: PaneId, row: usize) -> Option<(Range<usize>, usize)> {
+        let uses = self.language.uses.as_ref().filter(|uses| uses.of.pane == pane && uses.leads > 0)?;
+        let (buffer, word) = (&self.doc(pane)?.buffer, &uses.of.word);
+        let start = (buffer.line_of(word.start) == row).then(|| buffer.line_start(row))?;
+        Some((word.start - start..word.end - start, uses.leads))
     }
 
     /// When `uses_rest` has something to do: at once, for a caret that just came.
@@ -2479,7 +2505,7 @@ mod tests {
         referred(&mut m, ask, &[(A, 0, "tide;")]);
         assert!(m.palette.is_none());
         // Another question's answer.
-        key(&mut m, "f12", Origin::User);
+        key(&mut m, "cmd-y", Origin::User);
         let ask = m.language_hover().unwrap().ask;
         referred(&mut m, ask, &[(A, 0, "tide;")]);
         assert_eq!((shows(&m), m.palette.is_some()), (Some(&Shows::Waiting), false));
@@ -2921,6 +2947,46 @@ mod tests {
         key(&mut m, "shift-right", Origin::User);
         key(&mut m, "shift-right", Origin::User);
         assert_eq!(m.uses_due(), None);
+    }
+
+    #[test]
+    fn a_word_defined_elsewhere_says_so_once_the_caret_rests_on_it() {
+        let mut m = with(&[APP]);
+        let (pane, _) = open(&mut m, A);
+        read_text(&mut m, pane, A, "let a\n  é = tide(1)\n", 2);
+        placed(&mut m, A, APP, APP);
+        step(&mut m, Step::At { repo: APP.into(), at: Doing::Ready }, Origin::System);
+        key(&mut m, "down", Origin::User);
+        (0..8).for_each(|_| drop(key(&mut m, "right", Origin::User)));
+        rest(&mut m, 1000);
+        let effects = rest(&mut m, 1000 + REST_MS);
+        let (ask, byte) = ask_in(&effects, Want::Leads).unwrap();
+        assert_eq!(byte, "let a\n  é = ".len());
+        let leads = |m: &Model| m.language_leads(pane, 1);
+        for (ask, places, want) in [(ask + 1, 2, None), (ask, 0, None), (ask, 2, Some((7..11, 2)))] {
+            step(&mut m, Step::Leads { ask, places }, Origin::System);
+            assert_eq!((leads(&m), m.language_leads(pane, 0)), (want, None));
+        }
+        // Along the word it stays; off it, it goes.
+        key(&mut m, "left", Origin::User);
+        assert!(leads(&m).is_some());
+        (0..4).for_each(|_| drop(key(&mut m, "left", Origin::User)));
+        assert_eq!(leads(&m), None);
+    }
+
+    /// Several: listed as its uses are, and gone to from there.
+    #[test]
+    fn a_word_defined_in_several_places_lists_them() {
+        let mut m = with(&[APP]);
+        let (pane, _) = open(&mut m, A);
+        read_text(&mut m, pane, A, "tide;\nlet b\n", 2);
+        placed(&mut m, A, APP, APP);
+        step(&mut m, Step::At { repo: APP.into(), at: Doing::Ready }, Origin::System);
+        key(&mut m, "f12", Origin::User);
+        let ask = m.language_hover().unwrap().ask;
+        referred(&mut m, ask, &[(FAR, 0, "type tide"), (FAR, 4, "const tide")]);
+        let list = m.palette.as_ref().and_then(|palette| palette.references.as_ref()).unwrap();
+        assert!(list.defined && list.rows.len() == 2);
     }
 
     fn problems_asked(effects: &[Effect]) -> Vec<(u64, &str)> {

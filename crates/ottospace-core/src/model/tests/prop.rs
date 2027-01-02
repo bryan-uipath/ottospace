@@ -4248,6 +4248,7 @@ const MAKERS: &[Make] = &[
                 let revision = g.m.revision_now(&file).unwrap_or_default();
                 Step::Added { ask, revision, said: Ok(edits) }
             }
+            17 if g.rng.coin() => Step::Leads { ask, places: g.rng.below(3) },
             17 => {
                 let used = Use { line: g.rng.below(6), columns: [g.rng.below(9), g.rng.below(9)] };
                 Step::Used { ask, uses: vec![used; 2], utf16: g.rng.coin() }

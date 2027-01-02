@@ -28,7 +28,8 @@ use ottospace_core::transcript::clean;
 use ottospace_core::{Action, Effect, PaneId, theme};
 use ottospace_lsp::client::{
     Completion, Diagnostic, Event, Signature, additions, address, completion_item, completions, definition,
-    diagnostics, highlights, hover_text, is_source, references, renamed, renames, renames_only, renames_too, signature,
+    definitions, diagnostics, highlights, hover_text, is_source, references, renamed, renames, renames_only,
+    renames_too, signature,
 };
 use ottospace_lsp::known::TYPESCRIPT;
 use ottospace_lsp::position::{Encoding, Position, position};
@@ -98,7 +99,7 @@ enum About {
 /// Question `was` stays beside a new one of `want`: one asked by itself takes only its own's place, a file's problems
 /// the same file's, never the user's. An offer taken, and a rename, is always answered.
 fn apart(was: &Question, want: Want, file: &str) -> bool {
-    let own = |want: Want| matches!(want, Want::Uses | Want::Problems | Want::Call).then_some(want);
+    let own = |want: Want| matches!(want, Want::Uses | Want::Leads | Want::Problems | Want::Call).then_some(want);
     match was.about {
         About::Word(of) => own(of) != own(want) || want == Want::Problems && was.file != file,
         About::Item(_) | About::Rename(_) | About::Defined { .. } | About::Wider { .. } => true,
@@ -168,6 +169,10 @@ fn place(file: &str) -> Option<Place> {
 /// The place a definition's answer names.
 fn spot(answer: &serde_json::Value, utf16: bool) -> Option<Spot> {
     let (file, at) = definition(answer)?;
+    spot_in(file, at, utf16)
+}
+
+fn spot_in(file: PathBuf, at: Position, utf16: bool) -> Option<Spot> {
     // As a viewer's: one through a link is of the same file.
     let file = file.canonicalize().unwrap_or(file);
     Some(spot_of(file.to_str()?, at, utf16))
@@ -325,7 +330,7 @@ impl Running {
         });
         let (method, params) = match &question.about {
             About::Word(Want::Hover) => ("textDocument/hover", params),
-            About::Word(Want::Definition) => ("textDocument/definition", params),
+            About::Word(Want::Definition | Want::Leads) => ("textDocument/definition", params),
             About::Word(Want::References) => {
                 params["context"] = json!({ "includeDeclaration": true });
                 ("textDocument/references", params)
@@ -514,9 +519,26 @@ impl Workspace {
                                 continue;
                             }
                         };
+                        // Defined in several places: listed, as its uses are.
+                        let several = result.as_ref().ok().filter(|_| want == Want::Definition);
+                        let several = several.map(|said| definitions(said, Path::new(&question.file), at));
+                        let several = several.filter(|places| places.len() > 1);
                         steps.push(match want {
                             Want::Hover => Step::Answer { ask, said: result.map(|said| hover_text(&said)) },
-                            Want::Definition => Step::Found { ask, said: result.map(|said| spot(&said, utf16)) },
+                            Want::Definition if several.is_none() => {
+                                let (file, at) = (Path::new(&question.file), at);
+                                // Asked where it is defined too: the other place.
+                                let said = result.map(|said| {
+                                    let other = definitions(&said, file, at).pop();
+                                    let other = other.and_then(|(path, [from, _])| spot_in(path, from, utf16));
+                                    other.or_else(|| spot(&said, utf16))
+                                });
+                                Step::Found { ask, said }
+                            }
+                            Want::Leads => {
+                                let places = result.map(|said| definitions(&said, Path::new(&question.file), at).len());
+                                Step::Leads { ask, places: places.unwrap_or_default() }
+                            }
                             Want::Call => {
                                 let call = |of: Signature| {
                                     let [before, part, after] = of.words.map(|words| clean(&words));
@@ -530,8 +552,9 @@ impl Workspace {
                                 });
                                 Step::Renames { ask, said }
                             }
-                            Want::References => {
+                            Want::References | Want::Definition => {
                                 let found = match result {
+                                    Ok(_) if several.is_some() => several.unwrap_or_default(),
                                     Ok(said) => first_references(references(&said), &question.file),
                                     Err(why) => {
                                         steps.push(Step::Referred { ask, said: Err(why) });
@@ -867,6 +890,9 @@ impl Workspace {
                 self.model.language_uses(id, row, line).iter().map(move |at| [row, at.start, at.end])
             })
             .collect();
+        let leads = shown.into_iter().flat_map(rows).find_map(|(id, row, _)| {
+            self.model.language_leads(id, row).map(|(at, places)| json!([row, at.start, at.end, places]))
+        });
         let call = shown.and_then(|id| self.model.language_call(id)).map(|(call, _)| {
             let rect = self.marks.borrow().get(&crate::Mark::LanguageHint).copied();
             json!({ "words": [call.before, call.part, call.after], "about": call.about, "rect": rect.map(crate::rect) })
@@ -877,7 +903,7 @@ impl Workspace {
             Some(json!({ "rows": rows }))
         });
         Some(
-            json!({ "call": call, "references": list, "uses": uses, "stops": stops, "problems": problems, "wrong": wrong, "hover": shows, "rect": rect.map(crate::rect), "servers": servers }),
+            json!({ "call": call, "references": list, "uses": uses, "leads": leads, "stops": stops, "problems": problems, "wrong": wrong, "hover": shows, "rect": rect.map(crate::rect), "servers": servers }),
         )
     }
 }

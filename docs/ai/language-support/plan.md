@@ -155,7 +155,7 @@ Each ships alone, behind a `language` flag (A), `debug` (B) or `extensions` (C).
 | A0 | Done: the spike above | |
 | A1 | `ottospace-lsp`: start, sync, stop. Several folders to one server. Built | a fake server: late, crashed, wrong, UTF-16 |
 | A2 | **Hover, for TypeScript**: the server's path in settings, trust, the memory limit. Built: ⌘Y and `K`; ⌘ held over a word is not | e2e with the fake; pictures |
-| A3 | **Go to definition**: F12, `gd`, ⌘-click; back by ⌃- and ⌃O. Built. No way forward again; the first place where several are named | e2e with the fake; pictures |
+| A3 | **Go to definition**: F12, `gd`, ⌘-click; back by ⌃- and ⌃O. Built. No way forward again. Underlined as the caret rests on it (asked with its uses), with a count where several are named, which F12 lists | e2e with the fake; pictures |
 | A3b | **Rust**, on the same: one server for a repository's worktrees | memory with two worktrees |
 | A4 | **Completion** on ⌃Space or ⌥Esc: filter, accept, undo. Built, for TypeScript | core property test; typing latency unchanged |
 | A4b | **Status bar**: the focused file's server, off, starting, working, ready or stopped. Built | core test; e2e |

@@ -2641,6 +2641,7 @@ impl Workspace {
                                 let mut lit = lit_row(b, c, row.clone(), goes_on, visual.as_ref());
                                 let uses = this.model.language_uses(id, at, Some(at as u32));
                                 lit.uses = uses_on(uses, from_line, row.len());
+                                lit.leads = leads_on(this.model.language_leads(id, at), from_line, row.len());
                                 let stops = this.model.language_stops(id, at);
                                 lit.stops = uses_on(&stops, from_line, row.len());
                                 // An empty one at the end of a row that goes on is the next one's.
@@ -3834,6 +3835,8 @@ struct Lit {
     visual: Option<Visual>,
     /// The uses on it of the word the caret rests on (`language`).
     uses: Vec<std::ops::Range<usize>>,
+    /// The word the caret rests on, if it is defined elsewhere, and in how many places.
+    leads: Option<(std::ops::Range<usize>, usize)>,
     /// A snippet's stops on it: one with nothing in it yet is a bar.
     stops: Vec<std::ops::Range<usize>>,
     /// What a server finds wrong on it, the worst last.
@@ -3888,6 +3891,7 @@ fn lit_row(
             Visual { selected, broken, lines: *lines }
         }),
         uses: Vec::new(),
+        leads: None,
         stops: Vec::new(),
         problems: Vec::new(),
     }
@@ -3912,6 +3916,15 @@ fn problems_on(
 fn uses_on(uses: &[std::ops::Range<usize>], from: usize, len: usize) -> Vec<std::ops::Range<usize>> {
     let on = uses.iter().map(|at| at.start.saturating_sub(from)..at.end.saturating_sub(from).min(len));
     on.filter(|at| at.start < at.end).collect()
+}
+
+/// As `uses_on`, of a line's word that `leads` elsewhere.
+fn leads_on(
+    leads: Option<(std::ops::Range<usize>, usize)>,
+    from: usize,
+    len: usize,
+) -> Option<(std::ops::Range<usize>, usize)> {
+    leads.and_then(|(at, places)| Some((uses_on(&[at], from, len).pop()?, places)))
 }
 
 impl FileView {
@@ -3957,7 +3970,7 @@ fn lit_canvas(
     m: Rc<Motion>,
     list: ScrollHandle,
 ) -> impl IntoElement {
-    let paint = move |row: Bounds<Pixels>, _: (), window: &mut Window, _: &mut gpui::App| {
+    let paint = move |row: Bounds<Pixels>, _: (), window: &mut Window, cx: &mut gpui::App| {
         let len = layout.len();
         let x = |at: usize| layout.position_for_index(at.min(len)).map(|p| p.x);
         let Some(start) = x(0) else { return };
@@ -4030,6 +4043,31 @@ fn lit_canvas(
         if let Some(end) = x(len).filter(|_| lit.broken && high < low && !(under && lit.forward)) {
             let nub = Bounds::from_corners(point(end, high), point(end + px(6.), low));
             window.paint_quad(gpui::fill(nub, colour));
+        }
+        // As a link: F12 leads from it. What is wrong there is said first.
+        if let Some((at, places)) = &lit.leads
+            && let Some((from, to)) = x(at.start).zip(x(at.end))
+        {
+            let wrong = lit.problems.iter().any(|(wrong, _)| wrong.start < at.end && at.start < wrong.end);
+            let colour = gpui::Hsla::from(rgb(theme::PRIMARY));
+            if !wrong {
+                let style = gpui::UnderlineStyle { color: Some(colour), thickness: px(1.), wavy: false };
+                window.paint_underline(point(from, row.bottom() - px(3.)), to - from, &style);
+            }
+            if *places > 1 {
+                // Within the row, which cuts what is over it, and above the next letter.
+                let text: SharedString = if *places > 9 { "9+".into() } else { places.to_string().into() };
+                let run = gpui::TextRun {
+                    len: text.len(),
+                    font: window.text_style().font(),
+                    color: colour,
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                let number = window.text_system().shape_line(text, px(7.), &[run], None);
+                let _ = number.paint(point(to + px(0.5), row.top() - px(1.)), px(7.), window, cx);
+            }
         }
         for (at, level) in &lit.problems {
             let Some((from, to)) = x(at.start).zip(x(at.end)) else { continue };
@@ -5057,6 +5095,7 @@ impl DiffCaret {
         let line = this.read(cx).diff_line(id, at as u32);
         let from = row.start - buffer.line_start(at);
         lit.uses = uses_on(model.language_uses(id, at, line), from, row.len());
+        lit.leads = leads_on(model.language_leads(id, at), from, row.len());
         lit.problems = problems_on(model.language_problems(id, at, line), from, row.len(), goes_on);
         let y = (insets.insets.shown(at as u32) + part) as f32 * LINE + insets.shift(at as u32);
         let rides = insets.shift(self.motion.line.get());

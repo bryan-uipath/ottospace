@@ -23,19 +23,20 @@ sub answer {
     print 'Content-Length: ' . length($body) . "\r\n\r\n$body";
 }
 
-# The first `const`, `function` or `type` of that name in the folder of `$file`.
+# Each `const`, `function` or `type` of that name in the folder of `$file`.
 sub defined_at {
     my ($file, $word) = @_;
-    my $dir = dirname($file) =~ s{^file://}{}r;
+    my ($dir, @found) = (dirname($file) =~ s{^file://}{}r);
     for my $path (glob "$dir/*.ts") {
         open(my $lines, '<', $path) or next;
         while (<$lines>) {
             next unless /\b(?:const|function|type) (?=$word\b)/;
             my $start = {line => $. - 1, character => $+[0]};
-            return {uri => "file://$path", range => {start => $start, end => $start}};
+            push @found, {uri => "file://$path", range => {start => $start, end => {%$start, character => $+[0] + length($word)}}};
         }
+        close($lines);
     }
-    return undef;
+    return \@found;
 }
 
 while (defined(my $header = <STDIN>)) {

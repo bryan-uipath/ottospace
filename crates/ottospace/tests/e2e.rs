@@ -35209,9 +35209,17 @@ fn a_words_definition_is_gone_to_and_back_from() {
     };
     assert_eq!(otto.raw(&json!({"cmd": "key", "keys": "f12"}).to_string())["ok"], false, "a client's");
     otto.user_key("f12");
+    // Once its server runs, the word it leads from is underlined; where it is defined, none.
+    let leads = |o: &Otto, want: Value| (o.call(json!({"cmd": "state"}))["language"]["leads"] == want).then_some(());
     otto.wait_for("the caret at `sail`", |o| (caret(o) == (2, Some(21))).then_some(()));
+    otto.wait_for("the caret at rest", |o| {
+        let uses = o.call(json!({"cmd": "state"}))["language"]["uses"].as_array().map(Vec::len);
+        (uses == Some(2)).then_some(())
+    });
+    leads(&otto, Value::Null).expect("no underline where it is defined");
     otto.user_key("ctrl--");
     assert_eq!(caret(&otto), (2, Some(0)));
+    otto.wait_for("its underline", |o| leads(o, json!([0, 0, 4, 1])));
     // A ⌘-click on `tide`, in another file, far down it.
     let drawn = otto.drawn();
     let (lines, first) = (rect(&drawn["viewers"]["2"]["lines_rect"]), rect(&drawn["viewers"]["2"]["caret_rect"]));
@@ -35247,6 +35255,17 @@ fn a_words_definition_is_gone_to_and_back_from() {
     otto.wait_for("the other file's `tide` again", |o| (caret(o) == (there.0, Some(at))).then_some(()));
     otto.user_key("ctrl--");
     assert_eq!(caret(&otto), (2, Some(6)));
+    // Defined twice: counted, listed, and gone to from there.
+    std::fs::write(repo.join("moon.ts"), "type tide = number;\n").unwrap();
+    otto.user_key("left left");
+    otto.user_key("right right");
+    otto.wait_for("the count", |o| leads(o, json!([0, 5, 9, 2])));
+    otto.user_key("f12");
+    let both =
+        json!([["moon.ts:1", "type tide = number;", [5, 6, 7, 8]], ["tides.ts:201", "const tide = 1;", [6, 7, 8, 9]]]);
+    otto.wait_for("where it is defined", |o| (rows(o) == both).then_some(()));
+    otto.user_key("down enter");
+    otto.wait_for("the second", |o| (caret(o) == (there.0, Some(at))).then_some(()));
 }
 
 /// F2 (`language`) names a word again in every file that uses it: one open, and one no pane shows, written on disk.

@@ -627,8 +627,9 @@ impl Workspace {
         let most = if list.more { " or more" } else { "" };
         let count = if shown < all { format!("first {shown} of {all}{most}") } else { format!("{all}{most}") };
         let foot = finder_foot([("↵", "open")], Some(("", count)));
+        let word = if list.word.is_empty() { "it" } else { &list.word };
         let field = self.finder_field(
-            Some(format!("Where {} is used", if list.word.is_empty() { "it" } else { &list.word }).into()),
+            Some(format!("Where {word} is {}", if list.defined { "defined" } else { "used" }).into()),
             "Find a file or code",
             cx,
         );

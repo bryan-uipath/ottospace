@@ -2,7 +2,7 @@
 //! message read means. Before the server is ready nothing is written but its opening: files opened by
 //! then follow at once when it is. A question waits for `Ready`: only then is a place's count known.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use ottospace_agents::Untrusted;
@@ -142,13 +142,29 @@ pub fn definition(answer: &Value) -> Option<(PathBuf, Position)> {
     Some((path(first["uri"].as_str()?)?, place(&first["range"]["start"])?))
 }
 
+/// The most other places a name is defined in that are kept.
+const DEFINED: usize = 100;
+
+/// Each place a `textDocument/definition` answer names once, but the one asked from: `at` of `file`. The first `DEFINED`.
+pub fn definitions(answer: &Value, file: &Path, at: Position) -> Vec<(PathBuf, [Position; 2])> {
+    let all = answer.as_array().map_or(std::slice::from_ref(answer), Vec::as_slice).iter();
+    let on = |place: Position| (place.line, place.character);
+    let mut seen = HashSet::new();
+    all.filter_map(located)
+        .filter(|(path, [from, to])| path != file || on(*from) > on(at) || on(at) > on(*to))
+        .filter(|(path, [from, _])| seen.insert((path.clone(), on(*from))))
+        .take(DEFINED)
+        .collect()
+}
+
+fn located(of: &Value) -> Option<(PathBuf, [Position; 2])> {
+    let range = &of["range"];
+    Some((path(of["uri"].as_str()?)?, [place(&range["start"])?, place(&range["end"])?]))
+}
+
 /// The places a `textDocument/references` answer names, the name's end with each.
 pub fn references(answer: &Value) -> Vec<(PathBuf, [Position; 2])> {
-    let named = |of: &Value| {
-        let range = &of["range"];
-        Some((path(of["uri"].as_str()?)?, [place(&range["start"])?, place(&range["end"])?]))
-    };
-    answer.as_array().into_iter().flatten().filter_map(named).collect()
+    answer.as_array().into_iter().flatten().filter_map(located).collect()
 }
 
 /// The most of a highlight's answer that is kept.
@@ -870,6 +886,26 @@ mod tests {
             references(&answer).into_iter().map(|(path, [from, to])| (path, from.line, from.character, to.character));
         assert_eq!(found.collect::<Vec<_>>(), [("/a b.ts".into(), 1, 2, 5), ("/e.ts".into(), 3, 2, 5)]);
         assert!(references(&Value::Null).is_empty());
+    }
+
+    #[test]
+    fn a_names_other_definitions_are_each_named_once() {
+        let at = |line, [from, to]: [usize; 2]| {
+            let place = |character| json!({ "line": line, "character": character });
+            json!({ "uri": "file:///a.ts", "range": { "start": place(from), "end": place(to) } })
+        };
+        let found = |answer: Value, file: &str, line, character| {
+            let found = definitions(&answer, Path::new(file), Position { line, character });
+            found.into_iter().map(|(_, [from, _])| from.line).collect::<Vec<_>>()
+        };
+        let all = json!([at(1, [6, 10]), at(4, [5, 9]), at(4, [5, 9])]);
+        assert_eq!(found(all.clone(), "/b.ts", 1, 7), [1, 4]);
+        assert_eq!(found(all.clone(), "/a.ts", 1, 7), [4], "asked at one");
+        assert_eq!(found(all, "/a.ts", 1, 11), [1, 4]);
+        assert_eq!(found(at(1, [6, 10]), "/b.ts", 0, 0), [1], "one, in no list");
+        let many = Value::Array((0..DEFINED + 9).map(|line| at(line, [0, 4])).collect());
+        assert_eq!(found(many, "/b.ts", 0, 0).len(), DEFINED);
+        assert!(found(at(1, [6, 10]), "/a.ts", 1, 6).is_empty() && found(Value::Null, "/a.ts", 0, 0).is_empty());
     }
 
     #[test]

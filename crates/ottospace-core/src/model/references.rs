@@ -43,6 +43,8 @@ pub struct Row {
 #[derive(Clone, Debug, PartialEq)]
 pub struct References {
     pub word: String,
+    /// Where it is defined (F12, if that is several places), not used.
+    pub defined: bool,
     from: Asked,
     pub rows: Vec<Row>,
     /// The server named more than `MOST`.
@@ -99,15 +101,15 @@ fn cut(line: &str, names: &[[u32; 2]], utf16: bool) -> (String, String, Vec<usiz
 }
 
 impl Model {
-    /// The answer to a `Want::References`: listed in the palette, if the user is still where they asked.
+    /// The answer to a `Want::References`, or to a `Want::Definition` of several places: listed in the palette, if the user is still where they asked.
     pub(super) fn references_found(
         &mut self,
         ask: u64,
         said: Result<Vec<Reference>, String>,
         effects: &mut Vec<Effect>,
     ) {
-        let asked =
-            |hover: &&mut Hover| (hover.ask, hover.want) == (ask, Want::References) && hover.shows == Shows::Waiting;
+        let listed = |want| matches!(want, Want::References | Want::Definition);
+        let asked = |hover: &&mut Hover| hover.ask == ask && listed(hover.want) && hover.shows == Shows::Waiting;
         let Some(hover) = self.language.hover.as_mut().filter(asked) else { return };
         let mut found = match said {
             Ok(found) if found.is_empty() => return hover.shows = Shows::Nothing,
@@ -156,7 +158,7 @@ impl Model {
         }
         self.act(Action::PaletteOpen, effects);
         if let Some(palette) = &mut self.palette {
-            palette.references = Some(References { word, from, rows, more });
+            palette.references = Some(References { word, defined: hover.want == Want::Definition, from, rows, more });
         }
     }
 

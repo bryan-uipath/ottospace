@@ -1609,7 +1609,9 @@ else the first pane there showing a file or page. An agent's several summaries s
   five minutes after the last closes, and two run at most. The status bar says what it is at. In a diff too, in a pane or the
   code view, `gh` and `K` with vim off as well: on a line that is in the file as it is now, not one removed, on the page before (`gb`), or of a
   change that is not checked out. Design: `docs/ai/language-support/plan.md`.
-- **Where a word is defined** (the same flag and server): F12, vim's `gd`, or a ⌘-click on it. In another file, that opens as
+- **Where a word is defined** (the same flag and server): F12, vim's `gd`, or a ⌘-click on it. It is underlined once the caret has rested on it a moment, if it is defined
+  elsewhere, with how many places at its end if that is more than one: F12 then lists them, each gone to as one of a word's uses is. Only from a server that already runs; not under an error's line.
+  In another file, that opens as
   a tab in this one's place, or is gone to if this tab shows it already. ⌃- comes back while you are in the file it led to;
   vim's ⌃O too, from the line it led to or with no jump left in the file. The answer moves nothing once the caret has moved. In a diff too, on the lines a hover
   reads: the file itself opens, not its diff, and coming back is to the diff's line; from the code view the panes come
