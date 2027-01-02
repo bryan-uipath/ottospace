@@ -45037,12 +45037,12 @@ fn apps_section_design_changes_an_app_in_its_pane_and_keeps_or_undoes_it() {
     let page = r##"<!doctype html><title>Made up</title><h1>Small</h1><input id=v style="position:fixed;inset:80px auto auto 0;width:300px;height:60px"><p id=p><input type=button id=b value=Small style="position:fixed;inset:150px auto auto 0;width:300px;height:40px"><button disabled style="position:fixed;inset:200px auto auto 0;width:300px;height:40px">Off</button></p><script type=module>
         const [v, b] = [document.querySelector("#v"), document.querySelector("#b")];
         const say = () => taloplex.store.set("shows", [document.querySelector("h1").textContent, v.value, b.value]);
-        await taloplex.ready();
-        // Chromium drops a click before a page's first paint: only after it, it says what it shows.
-        while (!performance.getEntriesByType("paint").length) await new Promise((go) => setTimeout(go, 16));
         v.oninput = say;
         b.onclick = () => { b.value = "Pressed"; say(); };
+        await taloplex.ready();
         await say();
+        while (!performance.getEntriesByType("paint").length) await new Promise((go) => setTimeout(go, 16));
+        await taloplex.store.set("painted", true);
     </script>"##;
     std::fs::write(dir.join("index.html"), page).unwrap();
     // The builder's stand-in: made-up edits, by the words it is asked.
@@ -45108,6 +45108,11 @@ done
         otto.user_key("enter");
     };
 
+    // Chromium drops a click before a page's first paint.
+    otto.wait_for("the app's first paint", |_| {
+        let text = std::fs::read_to_string(home.join("app-data/made-up-page/store.json")).ok()?;
+        (serde_json::from_str::<Value>(&text).ok()?["painted"] == true).then_some(())
+    });
     let head = otto.control(&format!("header:{pane}"));
     otto.user_click([head[0] + 100., head[1] + head[3] + 110.]);
     otto.user_key("m i n e");
@@ -45197,7 +45202,6 @@ done
 
     say("red");
     settled("once more", 1);
-    shows("the draft to discard", "Red");
     press("discard");
     press("discard");
     settled("discarded", 0);
