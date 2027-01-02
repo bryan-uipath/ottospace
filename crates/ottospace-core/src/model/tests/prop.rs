@@ -6891,6 +6891,7 @@ fn check(m: &Model) -> Result<(), String> {
             None if let Some(id) = &confirm.applet => m.applets.owns(id),
             None if let Some(id) = confirm.audit => m.audited(id),
             None if let Some(hash) = &confirm.config_ts => m.config_ts_asks(hash),
+            None if confirm.checkout.is_some() => m.features.on(Feature::ConfigTs),
             None if let Some(ids) = &confirm.config_ts_items => !ids.is_empty() && m.items_ask(ids),
             None if !confirm.review.is_empty() => confirm.review.iter().all(|on| m.review_stands(on)),
             None => !confirm.running.is_empty() || !confirm.agents.is_empty() || !confirm.unsent.is_empty(),
