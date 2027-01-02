@@ -412,7 +412,7 @@ impl Model {
     pub(super) fn items_settle_yes(&mut self, effects: &mut Vec<Effect>) {
         if self.config_ts.items == Allowed::All {
             let ids = self.config_ts_statuses().iter().map(|own| own.id.clone());
-            let ids: Vec<String> = ids.chain(self.tag_ids()).collect();
+            let ids: Vec<String> = ids.chain(self.tag_ids()).chain(self.service_yeses()).collect();
             self.config_ts.items = Allowed::These(ids.clone());
             effects.push(Effect::ConfigTsItems { ids });
         }

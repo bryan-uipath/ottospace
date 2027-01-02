@@ -500,9 +500,12 @@ impl Workspace {
             View::Tasks => (Some("Move tab to"), "Find a task", "No task matches", "move"),
             View::Features => (Some("Features"), "Find a feature", "No feature matches", "turn on or off"),
             View::Themes => (Some("Color theme"), "Find a theme", "No theme matches", "keep"),
-            View::Runs => {
-                (Some("What runs"), "Find a command, section, item or layer", "Nothing here runs", "open its source")
-            }
+            View::Runs => (
+                Some("What runs"),
+                "Find a command, section, item, layer or service",
+                "Nothing here runs",
+                "open its source",
+            ),
             _ => (None, "Find a command", "No command matches", "run"),
         };
         let back = palette.goto.is_some().then_some(("⌫", "tasks"));

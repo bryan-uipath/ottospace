@@ -224,7 +224,7 @@ phone's own digest walks every open task ten times a second while a device waits
 **Hidden in Rust, before any cut.** `pass::hide` finds whole passes alone, so unfinished hex at a row's end is held back. It hides Taloplex's passes and today's remote token, **not your secrets**: a `GH_TOKEN` an agent prints goes out, as it
 does to the phone today. The core is handed the hiding, as it has no access to the live passes. A terminal's screen is hidden as today's is, across its lines and its edge, before it is cut into runs (`terminal.rs:1258`).
 
-**A process for each file with a service**, on #2031's keeper but not its rules: that one rests at screen lock. Memory limit, started again, and off after three *crashes*. A lost network is none.
+**A process for each service** (`model/own_service.rs` its rules, `service.rs` its keeper), not one for a file: run again in the same process, a port or a socket of the run before would still be held. Memory limit, started again, and off after three *crashes*. A lost network is none. The live items' process (#2031) is apart: it rests at screen lock.
 
 **What the runners give**: replies as written, and calls and MCP calls as they start and end, for Claude Code, Codex and workers. A session in a terminal gives whole messages. None gives a call's output as it runs.
 
@@ -281,7 +281,7 @@ Each is one pull request, or says how many.
 | 3 | **Permissions**, checked at each call; their question; a changed file; Allow every change (two; on #2039's dialog) | A changed file, or one new permission, asks; a call with no yes is refused |
 | 4 | `tasks.conversation`: one shape of row, with its id; no draft, no queue | Core tests; a pass in a row is hidden |
 | 5 | **The stream in the core** | Property test: from any point, through a cut, a reset and a return, at any speed, what a follower holds is what `conversation` says; no pass in it. Its cost on the main loop, measured |
-| 6 | **The keeper and a numbered pipe; `service({ run })` and `events.follow`** (two) | **Push, above, to a server of yours; a night with the screen locked** |
+| 6 | **The keeper and `service({ run })`; then a numbered pipe and `events.follow`** (two; the first is built, its yes the file's until 3) | **Push, above, to a server of yours; a night with the screen locked** |
 | 7 | `tasks.start`, `Origin::Extension` | Chat, above; property test of each rule |
 | 8 | `tasks.message`, `stop`, `snooze`; `cards.answer` (two) | The same property test; a stale answer does nothing |
 | 9 | `terminals.list`, `screen`, `type` | Without the permission, nothing typed |

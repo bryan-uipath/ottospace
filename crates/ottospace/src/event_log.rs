@@ -216,6 +216,9 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "live_end" => &["locked"],
         "live_gone" => &[],
         "live_froze" | "live_off" => &["file"],
+        // A service's runs (`service.rs`): never its id or words.
+        "service_start" => &[],
+        "service_end" => &["ms", "crashed"],
         // The main thread not answering the watchdog's ping (`watchdog`); `stall_sampled`: a
         // `stall-<secs>.txt`; `main_waits`: each hour, the pings' waits past 50, 100, 250, 750 ms.
         "main_stalled" | "main_resumed" => &["ms", "n"],
@@ -651,6 +654,7 @@ mod tests {
             ("live_woke", json!({ "slept_s": 300 })),
             ("live_end", json!({ "locked": 1 })),
             ("live_froze", json!({ "file": "ours" })),
+            ("service_end", json!({ "ms": 310, "crashed": 1 })),
             ("host_failed", json!({ "window": 77 })),
             ("give_back_failed", json!({ "window": 77 })),
             ("window_move_failed", json!({ "window": 77, "why": "the app would not move it" })),

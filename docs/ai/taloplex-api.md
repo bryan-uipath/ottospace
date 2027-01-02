@@ -17,8 +17,8 @@ The types of what is built: [api.ts](../../crates/ottospace-core/assets/api.ts),
 
 ## Who has what
 
-`config.ts` here is a command you ran, an offered action you pressed, the `rows` of a section that is open, the `item` of a status item, the `list` of `tags`, the `context` of a tag as a task with it starts, or the `pins`, `heat` or a pressed button (`actions`) of a city layer that is on, or what a pressed row of a section runs (`press`): all but the first two and a pressed row have what a command has but `open.file` and `files.write`. A rule (`when`) has `windows.list` alone.
-The file's top level has `command`, `section`, `status`, `tags`, `cityLayer`, `forRepo` and `shell.cmd` alone: it also runs where no command was chosen, by a client's `ottospace config check` too.
+`config.ts` here is a command you ran, an offered action you pressed, the `rows` of a section that is open, the `item` of a status item, the `list` of `tags`, the `context` of a tag as a task with it starts, or the `pins`, `heat` or a pressed button (`actions`) of a city layer that is on, what a pressed row of a section runs (`press`), or the `run` of a service that is up: all but the first two and a pressed row have what a command has but `open.file` and `files.write`. A rule (`when`) has `windows.list` alone.
+The file's top level has `command`, `section`, `status`, `tags`, `cityLayer`, `service`, `forRepo` and `shell.cmd` alone: it also runs where no command was chosen, by a client's `ottospace config check` too.
 
 | Call | An app | `config.ts` | Built |
 |---|---|---|---|
@@ -48,6 +48,7 @@ The file's top level has `command`, `section`, `status`, `tags`, `cityLayer`, `f
 | `status`, on a timer ([status.md](config-ts/status.md)); live: a plan | no: it shows only in its pane | yes | `config.ts` |
 | `tags`, for `#` and `^` | no: it is closed as you type, and its names would be an agent's to read | yes | `config.ts` |
 | `cityLayer` ([design](code-city/layers/plan.md)) | no: as `section` | yes | `pins`, `heat`, `actions` |
+| `service` ([design](remote-extension/plan.md)) | no: an app runs while its pane is open | yes | `config.ts` |
 | `review.tour(folder)` (proposed there) | not yet: once allowed, as its paths and words are yours | yes | no |
 | `open.file` | not yet: `editor.open` has its own files | yes, in a command or what a row's `press` runs | `config.ts` |
 | `tasks.new`, by name in a row's `press` | not yet: `tasks.propose` is its | yes: the new-task box opens with a project and text, and you start it | `config.ts` |

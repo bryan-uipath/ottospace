@@ -102,7 +102,7 @@ export function command(title: string, run: () => unknown, { key }: CommandOptio
 }
 
 /** Where one is registered, for What Runs…: a status item by its id. */
-export type Placed = { of: "command" | "section" | "status" | "layer"; id: string; line: number; file?: string };
+export type Placed = { of: "command" | "section" | "status" | "layer" | "service"; id: string; line: number; file?: string };
 
 export const lines: Placed[] = [];
 
@@ -571,6 +571,31 @@ export function pinned(all: unknown, heat = false): Pin[] {
   });
 }
 
+export type Service = {
+  title: string;
+  /** What it is known by. */
+  id: string;
+  run: () => unknown;
+};
+
+/** The services registered so far: `host.ts` and `service.ts` read them. */
+export const services: Service[] = [];
+
+/**
+ * Adds a service: a process of its own, up while `config.ts` is on, the window hidden or the screen locked too. `run` is what it
+ * does: once it throws or is done, it is run again in a new process, 1 second later, then 2, 4, a minute at most. One that stays
+ * up never ends its `run`, e.g. `await new Promise(() => {})`. 4 at most.
+ */
+export function service(title: string, { id, run }: { id: string; run: () => unknown }): void {
+  title = titled("service", title);
+  id = titled("service, by id", id);
+  if (typeof run !== "function") throw new Error(`service "${title}": its run is not a function`);
+  if (services.some((known) => known.id === id)) throw new Error(`service "${title}": its id ${id} is there twice`);
+  if (services.length === 4) throw new Error(`service "${title}": there are 4 already`);
+  services.push({ title, id, run });
+  placed("service", id);
+}
+
 /** In the live process, whose items say how a value looks and ask nothing: `live-thread.ts` says so. */
 let stays = false;
 export const stay = () => void (stays = true);
@@ -690,7 +715,7 @@ function ask<T>(call: string, line: () => object): Promise<T> {
   const answered = async (): Promise<T> => {
     if (stays) fail("unavailable", STAYS);
     // The file is only read yet, which any client may ask for: `ottospace config check`.
-    if (!runs) fail("unavailable", "only in a command, a section's rows, a status item, a list of tags, its context or a city layer's pins or heat, as they run");
+    if (!runs) fail("unavailable", "only in a command, a section's rows, a status item, a list of tags, its context, a city layer's pins or heat, or a service, as they run");
     let said: string;
     try {
       said = JSON.stringify(line());
@@ -705,6 +730,10 @@ function ask<T>(call: string, line: () => object): Promise<T> {
   running++;
   return answered().finally(() => running--);
 }
+
+/** Of a service's process, `service.ts`: waits until Taloplex lets it read the file; then says, with no answer, that it still runs. */
+export const mayBegin = () => exchange(JSON.stringify({ op: "begin" }));
+export const alive = () => writeFileSync(PIPE, `${JSON.stringify({ op: "alive" })}\n`);
 
 /** Keeps JSON from one run to the next, for `config.ts` alone. */
 export const store: Store = {

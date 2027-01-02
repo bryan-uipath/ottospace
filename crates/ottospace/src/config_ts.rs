@@ -22,6 +22,7 @@ use ottospace_core::model::config_ts::{Ask, Own, Registered, Setting, Status, St
 use ottospace_core::model::desktop::Listed;
 use ottospace_core::model::own_layers::Pin;
 use ottospace_core::model::own_sections::Row;
+use ottospace_core::model::own_service;
 use ottospace_core::model::own_status::{self, Allowed, Item, Looks, OwnStatus};
 use ottospace_core::model::own_tags::{Kept, Mark, Tag, tags_title};
 use ottospace_core::model::tag_context::{Context as TagContext, context_title};
@@ -34,6 +35,7 @@ use serde::Deserialize;
 
 use crate::config::Stamp;
 use crate::live::{Live, Said as LiveSaid};
+use crate::service::{Over, Service};
 use crate::{Workspace, applets, child, commands, config};
 use ottospace_core::live::OURS;
 
@@ -54,6 +56,7 @@ const ITEMS: &str = "items.json";
 /// And what its lists of tags last gave, as JSON: `{"hash":"<text>","lists":[["<title>","#",[…]]]}`.
 const TAGS: &str = "tags.json";
 const HOST: &str = include_str!("../assets/config-ts/host.ts");
+const SERVICE: &str = include_str!("../assets/config-ts/service.ts");
 const LIVE: [(&str, &str); 2] = [
     ("live.ts", include_str!("../assets/config-ts/live.ts")),
     ("live-thread.ts", include_str!("../assets/config-ts/live-thread.ts")),
@@ -121,6 +124,11 @@ pub(crate) struct ConfigTs {
     contexts: Vec<(u64, std::time::Instant, Vec<String>)>,
     /// The repositories' own files, of those whose city is on show.
     repos: repos::Looks,
+    /// The services that run, and what they ask with: as all is at each question, as they stay up.
+    services: Vec<Service>,
+    /// Those told to end that may not have yet: the next starts once they have.
+    ending: Vec<Over>,
+    fresh: (Sender<(Ask, Sender<Answers>)>, Receiver<(Ask, Sender<Answers>)>),
     /// What stays up for the live items, once there is one.
     pub(crate) live: Option<Live>,
     /// What the save now heard of was: what is kept is what ran, not the file as it is by then.
@@ -172,6 +180,9 @@ impl Default for ConfigTs {
             tags_read: None,
             contexts: Vec::new(),
             repos: Default::default(),
+            services: Vec::new(),
+            ending: Vec::new(),
+            fresh: channel(),
             live: None,
             saved: Default::default(),
         }
@@ -185,10 +196,21 @@ impl ConfigTs {
         (!all.is_empty()).then(|| all.join(" · "))
     }
 
+    /// Tells each service to end, without a wait.
+    fn end_services(&mut self) {
+        self.ending.extend(self.services.drain(..).map(Service::end));
+    }
+
     /// Ends each run with all it started, and its folder.
     pub(crate) fn quit(&mut self) {
         self.quits.store(true, Relaxed);
         self.live = None;
+        self.end_services();
+        // A moment, for their folders: none waits for this loop, and what closes with Taloplex ends them too.
+        let until = Instant::now() + Duration::from_secs(1);
+        while !self.ending.iter().all(|over| over.load(Relaxed)) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         self.runs.drain(..).for_each(|run| drop(run.join()));
     }
 }
@@ -213,6 +235,11 @@ fn text(dir: &Path) -> Option<String> {
 /// The text of `config.ts` in `dir`, if it is that of `asked`.
 fn text_of(dir: &Path, asked: &str) -> Option<String> {
     text(dir).filter(|text| hash(text) == asked)
+}
+
+/// Whether the user's file still is that of `asked`, or one saved since that is to be reloaded.
+fn still(home: &Path, asked: &str) -> bool {
+    text_of(home, asked).is_some() || on_dir(home).join(RELOAD).is_file() && home.join(FILE).exists()
 }
 
 /// Keeps the file's text as the one turned on, if it still is that of `asked`, and whether each save after it is.
@@ -325,6 +352,13 @@ impl RunDir {
         Ok(dir)
     }
 
+    /// A service's, of the file's `text`.
+    pub(crate) fn service(text: &str) -> std::io::Result<Self> {
+        let dir = Self::of(&[("service.ts", SERVICE)])?;
+        dir.write("", text)?;
+        Ok(dir)
+    }
+
     /// The live process's: a file's text comes as its thread starts (`put`).
     pub(crate) fn live() -> std::io::Result<Self> {
         Self::of(&LIVE)
@@ -428,6 +462,9 @@ fn taken(commands: &[Own]) -> Vec<(String, String)> {
     commands.iter().filter_map(why).collect()
 }
 
+/// The most asks of each kind a step answers: one that asks without end holds no key.
+const ANSWERS: usize = 8;
+
 /// What a command that runs may ask of Taloplex (`store`, `windows`, `projects`… in `taloplex.ts`), and where from.
 pub(crate) struct Answers {
     /// The folder of what it keeps.
@@ -448,7 +485,9 @@ pub(crate) struct Answers {
     pub(crate) projects: (Vec<Named>, Arc<AtomicBool>),
     /// The notes folder, and `todo_note` as the settings have it.
     pub(crate) notes: (Option<String>, Option<String>),
-    /// Opens a file in the viewer; none while a section's rows, a status item, a list of tags or its context is read, which nobody pressed.
+    /// The remote's, hidden in what it is told, as live passes are. Read off the main loop: it may be in a file.
+    pub(crate) token: Box<dyn Fn() -> String + Send>,
+    /// Opens a file in the viewer; none while a section, a status item, a list of tags or its context is read, which nobody pressed.
     pub(crate) open: Option<Box<dyn Fn(String) + Send>>,
 }
 
@@ -468,6 +507,7 @@ impl Answers {
             checkout: None,
             projects: Default::default(),
             notes: (None, None),
+            token: Box::new(String::new),
             open: None,
         }
     }
@@ -476,67 +516,81 @@ impl Answers {
     /// control socket: bun gives what it starts its own stdio alone. `acts`: the user pressed what runs, so it may write.
     fn serve(&self, pipe: UnixStream, acts: bool) {
         for line in BufReader::new(&pipe).lines().map_while(Result::ok) {
-            let answer = ask(&line).and_then(|ask| match ask {
-                Ask::Store(call) => {
-                    static KEEPS: Mutex<()> = Mutex::new(());
-                    store(&KEEPS, &self.data, call)
-                }
-                Ask::RepoFiles => self.checkout.as_ref().ok_or(Refused::Unavailable)?.files(),
-                Ask::RepoRead(paths) => self.checkout.as_ref().ok_or(Refused::Unavailable)?.read(&paths),
-                Ask::Windows => Ok(serde_json::json!((self.windows)()).to_string()),
-                Ask::Runners => Ok(serde_json::json!(self.runners).to_string()),
-                Ask::Projects => {
-                    self.projects.1.store(true, Relaxed);
-                    Ok(serde_json::json!(self.projects.0).to_string())
-                }
-                Ask::Setting(Setting::NotesDir) => Ok(serde_json::json!(self.notes.0).to_string()),
-                Ask::Setting(Setting::TodoNote) => Ok(serde_json::json!(self.notes.1).to_string()),
-                Ask::Workspace => {
-                    let named = self.workspace.as_ref().zip(self.skills.1.as_ref());
-                    let now = named.map(|(name, folder)| serde_json::json!({ "name": name, "folder": folder }));
-                    Ok(serde_json::json!(now).to_string())
-                }
-                ask @ (Ask::Tasks
-                | Ask::Repos
-                | Ask::Agents
-                | Ask::Cards
-                | Ask::Machines
-                | Ask::Prs
-                | Ask::Conversation(_)) => (self.model)(ask),
-                // Taloplex reads them only while something shows them: read here, where the run waits for it.
-                Ask::Routines(_) => match &self.routines {
-                    (Some(dir), repos) => {
-                        (self.model)(Ask::Routines(ottospace_routines::read(dir, repos, crate::now_ms()).0))
-                    }
-                    (None, _) => Err(Refused::Unavailable),
-                },
-                // On the main loop, which knows what is not saved, and saves.
-                ask @ Ask::Write { .. } if acts => (self.model)(ask),
-                Ask::Write { .. } => Err(Refused::Unavailable),
-                Ask::Open(path) => match &self.open {
-                    Some(open) => {
-                        open(path);
-                        Ok("null".into())
-                    }
-                    None => Err(Refused::Unavailable),
-                },
-                Ask::Skills => {
-                    let (globals, dir) = &self.skills;
-                    let read =
-                        globals.as_ref().map(|globals| ottospace_routines::skills::read(globals, dir.as_deref()));
-                    Ok(serde_json::json!(skills::listed(read.unwrap_or_default())).to_string())
-                }
-            });
-            if writeln!(&pipe, "{}", told(answer)).is_err() {
+            if writeln!(&pipe, "{}", self.answer(ask(&line), acts, &|| false)).is_err() {
                 return;
             }
         }
     }
+
+    /// The answer to a line of the pipe. `gone`: who asked may not any more, so nothing is kept.
+    pub(crate) fn answer(&self, asked: Result<Ask, Refused>, acts: bool, gone: &dyn Fn() -> bool) -> serde_json::Value {
+        static KEEPS: Mutex<()> = Mutex::new(());
+        let hidden = |mut said: serde_json::Value| {
+            hide(&mut said, &(self.token)());
+            Ok(said.to_string())
+        };
+        let answer = asked.and_then(|ask| match ask {
+            Ask::Store(call) => store(&KEEPS, &self.data, call, gone),
+            Ask::RepoFiles => self.checkout.as_ref().ok_or(Refused::Unavailable)?.files(),
+            Ask::RepoRead(paths) => self.checkout.as_ref().ok_or(Refused::Unavailable)?.read(&paths),
+            Ask::Windows => hidden(serde_json::json!((self.windows)())),
+            Ask::Runners => hidden(serde_json::json!(self.runners)),
+            Ask::Projects => {
+                self.projects.1.store(true, Relaxed);
+                hidden(serde_json::json!(self.projects.0))
+            }
+            Ask::Setting(Setting::NotesDir) => hidden(serde_json::json!(self.notes.0)),
+            Ask::Setting(Setting::TodoNote) => hidden(serde_json::json!(self.notes.1)),
+            Ask::Workspace => {
+                let named = self.workspace.as_ref().zip(self.skills.1.as_ref());
+                let now = named.map(|(name, folder)| serde_json::json!({ "name": name, "folder": folder }));
+                hidden(serde_json::json!(now))
+            }
+            ask @ (Ask::Tasks
+            | Ask::Repos
+            | Ask::Agents
+            | Ask::Cards
+            | Ask::Machines
+            | Ask::Prs
+            | Ask::Conversation(_)) => (self.model)(ask),
+            // Taloplex reads them only while something shows them: read here, where the run waits for it.
+            Ask::Routines(_) => match &self.routines {
+                (Some(dir), repos) => {
+                    (self.model)(Ask::Routines(ottospace_routines::read(dir, repos, crate::now_ms()).0))
+                }
+                (None, _) => Err(Refused::Unavailable),
+            },
+            // On the main loop, which knows what is not saved, and saves.
+            ask @ Ask::Write { .. } if acts => (self.model)(ask),
+            Ask::Write { .. } => Err(Refused::Unavailable),
+            Ask::Open(path) => match &self.open {
+                Some(open) => {
+                    open(path);
+                    Ok("null".into())
+                }
+                None => Err(Refused::Unavailable),
+            },
+            Ask::Skills => {
+                let (globals, dir) = &self.skills;
+                let read = globals.as_ref().map(|globals| ottospace_routines::skills::read(globals, dir.as_deref()));
+                hidden(serde_json::json!(skills::listed(read.unwrap_or_default())))
+            }
+        });
+        told(answer)
+    }
 }
 
-/// Answers a call of `store`, of what is kept in `dir`; `keeps`, as two runs at once keep in one file.
-fn store(keeps: &Mutex<()>, dir: &Path, call: ottospace_core::applets::Call) -> Result<String, Refused> {
+/// Answers a call of `store`, of what is kept in `dir`; `keeps`, as two runs at once keep in one file. `gone`: who asked may not any more.
+fn store(
+    keeps: &Mutex<()>,
+    dir: &Path,
+    call: ottospace_core::applets::Call,
+    gone: &dyn Fn() -> bool,
+) -> Result<String, Refused> {
     let _one = keeps.lock().unwrap_or_else(|held| held.into_inner());
+    if gone() {
+        return Err(Refused::Unavailable);
+    }
     applets::answered(dir, call)
 }
 
@@ -862,7 +916,9 @@ fn check_file(file: Option<&String>) -> Result<String, String> {
             format!("\n  {} (a city layer{only})", own.title)
         })
         .collect();
-    Ok(format!("{}: {}{rows}{sections}{statuses}{tags}{layers}", file.display(), counted(&all)))
+    let services: String =
+        all.services.iter().map(|own| format!("\n  {} (a service, all the time)", own.title)).collect();
+    Ok(format!("{}: {}{rows}{sections}{statuses}{tags}{layers}{services}", file.display(), counted(&all)))
 }
 
 impl Workspace {
@@ -877,6 +933,12 @@ impl Workspace {
             }),
         );
         for (step, saved) in steps {
+            // Saved over or taken away while it was tried: nothing of it runs, as the next look finds. One that failed says so.
+            if let Step::Tried { hash, said: Ok(_), .. } = &step
+                && config::settings_dir().is_none_or(|home| text_of(&home, hash).is_none())
+            {
+                continue;
+            }
             self.config_ts.saved = saved;
             // Skills is one of its sections: a Mac too busy as Taloplex starts must not leave it out until the next start.
             if let Step::BuiltIn { said } = &step {
@@ -907,6 +969,7 @@ impl Workspace {
             cx.notify();
         }
         self.bind_config_ts(cx);
+        self.sync_services();
         let Some(home) = config::settings_dir() else { return };
         // Not in a test run with the app's bun: one of these sets the Mac's Dock.
         let stands_in = std::env::var_os("OTTOSPACE_E2E").is_none() || std::env::var_os("OTTOSPACE_BUN").is_some();
@@ -953,6 +1016,7 @@ impl Workspace {
 
     /// A quit waits for what the user pressed in a section: a box ticked is written, 3 s at most. No window is there.
     pub(crate) fn config_ts_pressed(&mut self) {
+        self.config_ts.end_services();
         let until = std::time::Instant::now() + Duration::from_secs(3);
         while self.model.own_presses() && std::time::Instant::now() < until {
             self.answer_config_ts();
@@ -970,7 +1034,16 @@ impl Workspace {
 
     /// Answers what runs ask of the model, as it is now. Each step: a run waits for it.
     pub(crate) fn answer_config_ts(&self) {
-        for (ask, answer, until) in self.config_ts.asked.1.try_iter() {
+        for (ask, answer) in self.config_ts.fresh.1.try_iter().take(ANSWERS) {
+            let data = config::settings_dir().unwrap_or_default().join("config-data");
+            let folder = self.model.workspace_folder();
+            let workspace = folder.filter(|_| ask == Ask::Workspace).map(|dir| self.repo_named(dir));
+            if ask == Ask::Windows {
+                self.config_ts_hosted();
+            }
+            let _ = answer.send(Answers { workspace, ..self.answers(data, folder, Some(&ask)) });
+        }
+        for (ask, answer, until) in self.config_ts.asked.1.try_iter().take(ANSWERS) {
             let said = match ask {
                 _ if Instant::now() > until => Err(Refused::Unavailable),
                 Ask::Write { file, within, text, was } => {
@@ -1017,6 +1090,7 @@ impl Workspace {
             Effect::ConfigTsOn { hash, reloads } => turn_on(&home, hash, *reloads),
             Effect::ConfigTsOff => {
                 self.config_ts.failed.retain(|(of, _)| of.is_some());
+                self.services_change();
                 turn_off(&home)
             }
             Effect::ConfigTsReloaded { before } => {
@@ -1026,16 +1100,22 @@ impl Workspace {
                     let on = before.clone().and_then(|of| Some((of.clone(), text_of(&on_dir(&home), &of)?)));
                     self.config_ts.before = on;
                 }
-                keep(&home, &self.config_ts.saved)
+                let done = keep(&home, &self.config_ts.saved);
+                // Now that its text is there to run.
+                self.services_change();
+                done
             }
             Effect::ConfigTsUndo => {
                 // None: a second click, before the file was read again.
                 let Some((_, before)) = &self.config_ts.before else { return };
                 let done = undo(&home, before);
                 if done.is_ok() {
+                    self.services_change();
                     self.config_ts.before = None;
                     let text = "Undone. What you undid is in ~/.ottospace/config-on/undone.ts".to_string();
                     self.told = Some((text, std::time::Instant::now()));
+                } else {
+                    let _ = self.config_ts.ran.0.send((Step::NotUndone, String::new()));
                 }
                 done
             }
@@ -1130,6 +1210,75 @@ impl Workspace {
         }))
     }
 
+    /// What a run may ask, as it is now: kept in `data`, in the workspace at `folder`. `only`: what it asked; else anything.
+    fn answers(&self, data: PathBuf, folder: Option<&str>, only: Option<&Ask>) -> Answers {
+        let asks = |what: fn(&Ask) -> bool| only.is_none_or(what);
+        let repos = self.model.repos.iter().filter(|_| asks(|ask| matches!(ask, Ask::Routines(_))));
+        Answers {
+            data,
+            open: None,
+            workspace: None,
+            windows: self.windows_lister(),
+            model: of_model(self.config_ts.asked.0.clone(), ottospace_mac::wake::post, MODEL_TIMEOUT),
+            runners: if asks(|ask| *ask == Ask::Runners) { self.model.models().listed() } else { Vec::new() },
+            skills: (config::skills_globals(), folder.map(PathBuf::from)),
+            routines: (config::routine_files(), repos.map(|repo| repo.path.clone()).collect()),
+            projects: (
+                if asks(|ask| *ask == Ask::Projects) { self.model.names_listed() } else { Vec::new() },
+                Arc::default(),
+            ),
+            checkout: None,
+            token: self.remote.secret_later(config::get().home.clone()),
+            notes: (config::notes_dir().map(|(dir, _)| dir.to_string_lossy().into_owned()), config::todo_pattern()),
+        }
+    }
+
+    fn repo_named(&self, dir: &str) -> String {
+        self.model.where_at(dir, None).repo.unwrap_or_else(|| ottospace_core::repos::name_of(dir))
+    }
+
+    /// The text that is on changed, or none is: what a service of the one before said goes, and it is told nothing more.
+    pub(crate) fn services_change(&mut self) {
+        self.config_ts.failed.retain(|(of, _)| of.as_deref().is_none_or(|of| !own_service::card(of)));
+        self.sync_services();
+    }
+
+    /// Ends the services that are not to run any more, and starts those that are.
+    fn sync_services(&mut self) {
+        let want = self.model.services_run();
+        let (stay, go): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.config_ts.services).into_iter().partition(|service| want.contains(&service.of));
+        self.config_ts.services = stay;
+        self.config_ts.ending.retain(|over| !over.load(Relaxed));
+        self.config_ts.ending.extend(go.into_iter().map(Service::end));
+        let Some(home) = config::settings_dir() else { return };
+        for of in want {
+            if self.config_ts.services.iter().any(|service| service.of == of) {
+                continue;
+            }
+            let (dir, asked) = (on_dir(&home), of.0.clone());
+            let there = {
+                let (home, asked) = (home.clone(), asked.clone());
+                move || still(&home, &asked)
+            };
+            let text = move || text_of(&dir, &asked).ok_or("its text is gone".to_string());
+            let (asks, tx) = (self.config_ts.fresh.0.clone(), self.config_ts.ran.0.clone());
+            let fresh = move |ask: &Ask| {
+                let (answer, answered) = channel();
+                asks.send((ask.clone(), answer)).ok()?;
+                ottospace_mac::wake::post();
+                answered.recv_timeout(MODEL_TIMEOUT).ok()
+            };
+            let say = move |(hash, id): (String, String), last, stops| {
+                let _ = tx.send((Step::ServiceEnded { hash, id, last, stops }, String::new()));
+                ottospace_mac::wake::post();
+            };
+            let (after, kept) =
+                (self.config_ts.ending.clone(), self.answers(home.join("config-data"), None, Some(&Ask::Tasks)));
+            self.config_ts.services.push(Service::start(of, after, bun, (text, there), kept, fresh, say));
+        }
+    }
+
     /// Runs a text for `what`, off the main thread, if it still is that of its hash. A failure it said before is over.
     fn run_config_ts(&mut self, home: PathBuf, what: For) {
         let title = if let For::Call(_, title) = &what { Some(title.clone()) } else { None };
@@ -1158,12 +1307,10 @@ impl Workspace {
             For::Press(.., folder) => folder.as_deref(),
             _ => self.model.workspace_folder(),
         };
-        let named =
-            |dir: &str| self.model.where_at(dir, None).repo.unwrap_or_else(|| ottospace_core::repos::name_of(dir));
-        let workspace = folder.map(named);
+        let workspace = folder.map(|dir| self.repo_named(dir));
         let (repo, only) = if let For::Pins(_, title, _, dir, _) = &what {
             let own = self.model.own_layers_at(dir).into_iter().find(|own| own.layer.title == *title);
-            (named(dir), own.and_then(|own| own.layer.repo.clone()).unwrap_or_default())
+            (self.repo_named(dir), own.and_then(|own| own.layer.repo.clone()).unwrap_or_default())
         } else {
             Default::default()
         };
@@ -1175,19 +1322,8 @@ impl Workspace {
                 ottospace_mac::wake::post();
             }) as Box<dyn Fn(String) + Send>
         });
-        let answers = Answers {
-            data,
-            open,
-            workspace,
-            windows: self.windows_lister(),
-            model: of_model(self.config_ts.asked.0.clone(), ottospace_mac::wake::post, MODEL_TIMEOUT),
-            checkout: if let For::Pins(.., dir, _) = &what { Some(Checkout::at(dir)) } else { None },
-            runners: self.model.models().listed(),
-            skills: (config::skills_globals(), folder.map(PathBuf::from)),
-            routines: (config::routine_files(), self.model.repos.iter().map(|repo| repo.path.clone()).collect()),
-            projects: (self.model.names_listed(), Arc::default()),
-            notes: (config::notes_dir().map(|(dir, _)| dir.to_string_lossy().into_owned()), config::todo_pattern()),
-        };
+        let checkout = if let For::Pins(.., dir, _) = &what { Some(Checkout::at(dir)) } else { None };
+        let answers = Answers { open, workspace, checkout, ..self.answers(data, folder, None) };
         self.config_ts.runs.retain(|run| !run.is_finished());
         self.config_ts.runs.push(std::thread::spawn(move || {
             // Saved over before it was read: the next look runs that one.
@@ -1299,6 +1435,7 @@ impl Workspace {
             "sections": self.own_sections_json(),
             "items": self.status_items_json(),
             "tags": self.tag_lists_json(),
+            "services": self.model.services_stand().iter().map(|own| serde_json::json!({ "waits": own.waits, "failed": own.failed, "stopped": own.stopped })).collect::<Vec<_>>(),
             "layers": self.model.own_layers().iter().map(|own| serde_json::json!({ "layer": own.id, "built_in": own.built_in })).collect::<Vec<_>>() })
     }
 }
@@ -1635,6 +1772,33 @@ command(\"Codes\", async () => {{
     }
 
     /// In a text at any depth, the token alone: not half an escape of its JSON (a backspace is `\\b`).
+    #[test]
+    fn a_windows_title_and_a_setting_hide_the_token_too() {
+        let dir = Scratch::dir("config-ts-hides");
+        let one = Listed {
+            id: 7,
+            identifier: None,
+            app: "Made Up".into(),
+            title: "http://mac:7878/made-up-token/ a \"b\"".into(),
+            frame: ottospace_core::ax::Frame { x: 0., y: 0., w: 9., h: 9. },
+            front: true,
+        };
+        let answers = Answers {
+            windows: Box::new(move || vec![one.clone()]),
+            token: Box::new(|| "made-up-token".into()),
+            notes: (Some("/notes/made-up-token".into()), Some("made-up-token.md".into())),
+            ..Answers::kept_in(dir.to_path_buf())
+        };
+        let said = answers.answer(Ok(Ask::Windows), false, &|| false)["value"].as_str().expect("a list").to_string();
+        let said: serde_json::Value = serde_json::from_str(&said).expect("JSON");
+        let title = said[0]["title"].as_str().expect("a title");
+        assert!(title.starts_with("http://mac:7878/") && !title.contains("made-up") && title.ends_with("a \"b\""));
+        for setting in [Setting::NotesDir, Setting::TodoNote] {
+            let said = answers.answer(Ok(Ask::Setting(setting)), false, &|| false).to_string();
+            assert!(said.contains("value") && !said.contains("made-up"), "{said}");
+        }
+    }
+
     #[test]
     fn a_list_hides_the_token_and_stays_json() {
         let token = format!("b{}", "a".repeat(63));
@@ -2159,7 +2323,7 @@ is(await Bun.$`/bin/sh -c ${\"echo x >&3 && echo asked\"}`.nothrow().quiet().tex
         let top = "import { windows } from \"taloplex\";\nawait windows.list();";
         assert_eq!(
             run(&bun, top, None, None),
-            Err("line 2: windows.list: only in a command, a section's rows, a status item, a list of tags, its context or a city layer's pins or heat, as they run".into())
+            Err("line 2: windows.list: only in a command, a section's rows, a status item, a list of tags, its context, a city layer's pins or heat, or a service, as they run".into())
         );
     }
 }

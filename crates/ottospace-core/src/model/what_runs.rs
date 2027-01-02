@@ -1,4 +1,4 @@
-//! What Runs…: every command, section, status item and city layer that `config.ts` and `config.builtins.ts` give, each with what sets it
+//! What Runs…: every command, section, status item, city layer and service that `config.ts` and `config.builtins.ts` give, each with what sets it
 //! off, its last run and its line, to look at from the palette. A row's ↵ opens its source. Titles and errors are the
 //! user's words: never in the state. Design: `docs/ai/config-ts/foundation.md`.
 
@@ -21,6 +21,7 @@ pub enum Of {
     Section,
     Status,
     Layer,
+    Service,
 }
 
 /// One that runs: an item by its id, the others by title.
@@ -58,6 +59,10 @@ pub enum State {
     Live,
     /// A status item the user has not let run yet.
     Waits,
+    /// A service: on all the time, one that waits for a yes, or that crashed too often.
+    Serves,
+    NotLet,
+    Stopped,
     /// One of ours whose title the user's own has.
     Replaced,
 }
@@ -83,6 +88,7 @@ impl Row {
             Of::Section => "Section",
             Of::Status => "Status bar item",
             Of::Layer => "City layer",
+            Of::Service => "Service",
         };
         let file = self.file();
         let line = self.line.map(|line| format!(":{line}")).unwrap_or_default();
@@ -97,13 +103,21 @@ impl Row {
 
     /// Why its last run failed, for one that still runs.
     pub fn failed(&self) -> Option<&str> {
-        self.last.as_ref().filter(|_| matches!(self.state, State::On | State::Live))?.failed.as_deref()
+        self.last
+            .as_ref()
+            .filter(|_| matches!(self.state, State::On | State::Live | State::Serves | State::Stopped))?
+            .failed
+            .as_deref()
     }
 
     /// At its end: how it stands, `at` saying a time of day, e.g. "12:04, 0.4 s".
     pub fn note(&self, at: impl Fn(u64) -> String) -> String {
         match (self.state, &self.last) {
             (State::Waits, _) => "waits for your click in the bar".into(),
+            (State::NotLet, _) => "turn config.ts off and on to let it".into(),
+            (State::Stopped, _) => "stopped".into(),
+            (State::Serves, None) => "on".into(),
+            (State::Serves, Some(last)) => format!("on, last ended {}", at(last.at)),
             (State::Replaced, _) => "replaced by yours".into(),
             (State::Live, Some(Last { failed: Some(_), .. })) => "live, failed".into(),
             (State::Live, _) => "live".into(),
@@ -145,6 +159,15 @@ impl Model {
             for own in &all.layers {
                 let state = replaced(self.config_ts_layers().iter().any(|theirs| theirs.title == own.title));
                 add(Of::Layer, &own.title, &own.title, "while you have it on in a city".into(), state);
+            }
+            for own in all.services.iter().filter(|_| !built_in) {
+                let stands = self.service_stands(own);
+                let state = match (stands.waits, stands.stopped) {
+                    (true, _) => State::NotLet,
+                    (_, true) => State::Stopped,
+                    _ => State::Serves,
+                };
+                add(Of::Service, &own.id, &own.title, "all the time".into(), state);
             }
             for own in &all.statuses {
                 let state = match !built_in && self.item_waits(own) {
