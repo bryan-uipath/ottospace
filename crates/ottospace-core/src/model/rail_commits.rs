@@ -45,6 +45,19 @@ impl Model {
         self.rail_past().or_else(|| self.rail_change_commits().iter().find(|commit| commit.id == *id))
     }
 
+    /// The one the city lights: under the pointer, else the keyboard's in the history, else the one picked.
+    pub fn rail_lit_commit(&self) -> Option<&Commit> {
+        let (root, pointed) = (self.empty_folder(At::Rail)?, self.side_rail.reading.pointed.as_ref());
+        let over = pointed.filter(|(at, _)| at == root);
+        let over = over.and_then(|(_, id)| self.rail_commits().iter().find(|commit| commit.id == *id));
+        over.or_else(|| self.rail_commits().get(self.rail_history_row()?)).or_else(|| self.rail_commit())
+    }
+
+    /// Whether the pointer's commit is `id`, as last said.
+    pub fn rail_points_at(&self, id: Option<&str>) -> bool {
+        self.side_rail.reading.pointed.as_ref().map(|(_, at)| at.as_str()) == id
+    }
+
     /// Their list is open.
     pub fn rail_commits_open(&self) -> bool {
         !self.side_rail.reading.commits_shut
@@ -136,6 +149,8 @@ impl Model {
             return;
         }
         self.rail_write_end(effects);
+        // Its row may be gone from under the pointer.
+        self.side_rail.reading.pointed = None;
         // Back to the history: on the one that was read, its page closed.
         if let (Some(past), None) = (self.rail_past().map(|commit| commit.id.clone()), &id) {
             let reading = &mut self.side_rail.reading;

@@ -1745,9 +1745,9 @@ says so. A project's **Open in a workspace** ([Projects](#projects), on `config.
   answer in it stays a draft.
 - **History** in the code view (⌃⌘C, `side_rail` flag): while the checkout has no change, committed or not, its
   files' place has the branch's name, `No changes · 6 behind main` (as of your last fetch, counted again each
-  minute) and its commits, the newest first: title, pull request (from the subject: nothing is asked of GitHub), area,
-  author where there is more than one, files, age. A merge is one row, with what it brought. 50 are read at a time, more as you
-  scroll. A click, or `j` `k` and ↵, opens one on its message, its files listed and lit in the city; each shows what that commit
+  minute) and its commits, the newest first: title, short hash, pull request (from the subject: nothing is asked of GitHub), area,
+  author where there is more than one, lines added and removed, age. A merge is one row, with what it brought. 50 are read at a time, more as you
+  scroll. The city lights the files of the one under the pointer, or the keyboard's. A click, or `j` `k` and ↵, opens one on its message, its files listed and lit in the city; each shows what that commit
   alone changed. Nothing there is ticked. Esc, or **History** over the files, is back to the list. A file changed meanwhile leaves the commit
   you read open. Not for a task on a machine. Read only.
 - **Review changes** on a Repos row's right click (or **Review Changes**

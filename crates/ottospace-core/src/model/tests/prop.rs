@@ -3949,7 +3949,10 @@ const MAKERS: &[Make] = &[
                 let of = |line: Line| if let Line::Folder { path, .. } = line { Some(path) } else { None };
                 let folders: Vec<String> = g.m.rail_lines().into_iter().filter_map(of).collect();
                 let path = g.one_of(&folders, |g| g.rng.pick(&["src/a.rs", "src", "", "x"]).to_string());
-                Act::Review(match g.rng.below(21) {
+                Act::Review(match g.rng.below(22) {
+                    21 => Step::Point {
+                        id: g.rng.pick(&[None, Some(1), Some(2), Some(9)]).map(|n: u32| n.to_string().repeat(40)),
+                    },
                     18 => Step::RowDone,
                     19 => Step::Brief,
                     20 => Step::BriefDone,

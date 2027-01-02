@@ -48024,6 +48024,22 @@ fn the_code_view_has_the_history_while_there_is_no_change() {
     let stands = json!({"branch": "look", "says": "No changes · 1 behind main"});
     let listed = |s: &Value| s["history"] == stands && s["commits"] == 3 && s["page"] == "city";
     until("the history", &listed);
+    // The one pointed at lights its file in the city: the first commit's is new, the next one's edited.
+    let point = |id: &str, kind: &str| {
+        let (_, at) = otto.wait_for(id, |o| o.controls().into_iter().find(|(control, _)| control == id));
+        let p = centre(&json!(at));
+        otto.call(json!({"cmd": "mouse", "action": "move", "x": p[0], "y": p[1], "as": "user"}));
+        otto.wait_for(kind, |o| (o.call(json!({"cmd": "state"}))["city"]["changes"]["lit"][kind] == 1).then_some(()));
+    };
+    point("side-rail:commit-2", "modified");
+    point("side-rail:commit-3", "added");
+    // Scrolled, its row may be gone: the keyboard's, the newest, is lit until the pointer moves.
+    let (_, at) = otto.wait_for("a row", |o| o.controls().into_iter().find(|(id, _)| id == "side-rail:commit-3"));
+    let p = centre(&json!(at));
+    otto.call(json!({"cmd": "mouse", "action": "wheel", "x": p[0], "y": p[1], "dy": -3, "as": "user"}));
+    otto.wait_for("the keyboard's lit", |o| {
+        (o.call(json!({"cmd": "state"}))["city"]["changes"]["lit"]["modified"] == 1).then_some(())
+    });
     press("side-rail:commit-1");
     until("the commit's message", &|s| s["past"] == true && s["brief"] == true && s["page"] == "map");
     otto.user_key("] f");
