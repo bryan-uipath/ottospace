@@ -311,15 +311,19 @@ impl Running {
     }
 
     /// A rename's answer `said`, or none yet: one of its own file alone is asked again where the name is defined, and that
-    /// taken if it changes the word too (`renames_too`).
+    /// taken if it changes the word too (`renames_too`). None of a file typed in meanwhile: the word may be another's now.
     fn wider(
         &mut self,
         mut question: Question,
         at: Position,
+        revision: Option<Revision>,
         said: Result<Value, String>,
     ) -> Option<Result<Value, String>> {
         let place = |file: &Path, at: Position| json!({ "textDocument": { "uri": address(file) }, "position": { "line": at.line, "character": at.character } });
         let file = PathBuf::from(&question.file);
+        if said.is_ok() && revision != self.files.get(&question.file).copied() {
+            return Some(Err("the file changed meanwhile: rename it again".into()));
+        }
         let (method, params, about, first) = match (question.about, said) {
             (About::Rename(to), Ok(first)) if renames_only(&first, &file) => {
                 let about = About::Defined { to, first: first.clone() };
@@ -341,7 +345,7 @@ impl Running {
         };
         let Some(id) = self.server.ask(method, params) else { return Some(Ok(first)) };
         question.about = about;
-        self.asked.push((id, question, at, None));
+        self.asked.push((id, question, at, revision));
         None
     }
 }
@@ -437,7 +441,7 @@ impl Workspace {
                         let want = match question.about {
                             About::Word(want) => want,
                             About::Rename(_) | About::Defined { .. } | About::Wider { .. } => {
-                                let Some(result) = running.wider(question, at, result) else { continue };
+                                let Some(result) = running.wider(question, at, revision, result) else { continue };
                                 let open = self.model.texts_open().map(str::to_string).collect();
                                 let tx = languages.placed.0.clone();
                                 std::thread::spawn(move || {
