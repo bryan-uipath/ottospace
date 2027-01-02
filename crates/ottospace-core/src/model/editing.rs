@@ -164,6 +164,11 @@ impl Model {
         self.viewers.iter().filter(|(_, view)| view.file.as_deref() == Some(file)).map(|(id, _)| *id).collect()
     }
 
+    /// Save `save` on its way is of the text `file`'s panes have.
+    pub fn saves_as(&self, file: &str, save: u64) -> bool {
+        self.buffers.get(file).and_then(|doc| doc.saving).is_some_and(|(id, _)| id == save)
+    }
+
     /// True if viewer `pane`'s file's text has unsaved changes.
     pub fn viewer_dirty(&self, pane: PaneId) -> bool {
         self.doc(pane).is_some_and(|doc| doc.buffer.dirty())

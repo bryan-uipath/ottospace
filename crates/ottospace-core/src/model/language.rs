@@ -2209,6 +2209,13 @@ mod tests {
         assert!(m.keyboard_viewer() == Some(pane));
         key(&mut m, "cmd-z", Origin::User);
         assert_eq!(m.language_text(A), Some("tide;\nlet b\ntide;\n"));
+        // The other opened before it is written: that save is not of its pane's text.
+        let mut m = with(&[APP]);
+        let (_, ask) = named(&mut m, "swell");
+        renamed(&mut m, ask, vec![changes(A, &[0], None), changes(FAR, &[0], Some("tide()\n"))]);
+        let (far, own) = (m.saves, m.buffers[A].saving.unwrap().0);
+        open(&mut m, FAR);
+        assert!(m.saves_as(A, own) && !m.saves_as(FAR, far));
     }
 
     #[test]
