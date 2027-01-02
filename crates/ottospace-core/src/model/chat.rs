@@ -11,7 +11,7 @@ use crate::agents;
 use crate::ask::{self, Act, Form};
 use crate::drafts::Status as DraftStatus;
 use crate::edit::Field;
-use crate::runner::{RunnerId, Status, Support};
+use crate::runner::{RunnerId, SetMode, Status, Support};
 use crate::talk::{self, Chip, Subject};
 use crate::tasks::{Group, Pasted, Queued, State};
 use crate::transcript::{Event, Transcript, View};
@@ -806,18 +806,12 @@ impl Model {
         self.tasks.set_agent(id, tag.clone());
         // A level picked for the outgoing agent is not the next one's.
         self.tasks.set_effort(id, None);
-        // Nor a permission mode; a call's is every agent's of it, its new mediator's too.
+        // Nor a permission mode; a call's is every agent's of it, its new mediator's too, said if it acts unasked.
         let mode = self.tasks.get(id).and_then(|task| task.board.as_ref()?.mode);
-        let takes = mode.filter(|_| self.takes_mode(&tag));
-        self.tasks.set_permission(id, takes);
-        let said = match (mode, takes) {
-            (Some(_), None) => Some(format!("{tag} has no permission modes: it keeps its own rules")),
-            (_, Some(mode)) if !freely(mode).is_empty() => {
-                Some(format!("{tag} starts in {}{}", mode.label(), freely(mode)))
-            }
-            _ => None,
-        };
-        effects.extend(said.map(|text| Effect::Notice { text }));
+        self.tasks.set_permission(id, mode);
+        if let Some(mode) = mode.filter(|mode| !freely(*mode).is_empty()) {
+            effects.push(Effect::Notice { text: format!("{tag} starts in {}{}", mode.label(), freely(mode)) });
+        }
         self.file_persona(id, tag);
     }
 
@@ -889,15 +883,22 @@ impl Model {
         }
     }
 
-    /// True if `subject`'s agent can go on in another permission mode now (`structured.set_mode`): it
+    /// True if `subject`'s agent can go on in another permission mode (`structured.set_mode`): it
     /// runs in a native view here and is not on its way out. Never a worker's: its policy says what it may do; nor one
     /// that only reads (`agents::reader_args`).
     pub fn talk_modes(&self, subject: &Subject) -> bool {
         let live = self.chat(subject).is_some_and(|chat| chat.transcript.live) && self.agent_runs(subject);
         let live = live && !self.is_ending(subject) && !self.is_switching(subject);
-        let runner = self.runner_of(subject).filter(|_| live && !self.on_worker(subject));
         let reads = subject.task().is_some_and(|id| self.task_reads(id));
-        !reads && runner.is_some_and(|runner| runner.spec().structured.set_mode)
+        live && !reads && !self.on_worker(subject) && self.runner_of(subject).is_some()
+    }
+
+    /// The mode picked that waits for `subject`'s turn to end (`SetMode::NextTurn`).
+    pub(crate) fn mode_next(&self, subject: &Subject) -> Option<agents::Permission> {
+        let waits = self.runner_of(subject)?.spec().structured.set_mode == SetMode::NextTurn;
+        let chat = self.chat(subject).filter(|chat| waits && chat.transcript.busy())?;
+        chat.mode_asked
+            .filter(|next| self.talk_mode(subject).and_then(|on| agents::Permission::named(&on)) != Some(*next))
     }
 
     /// The permission mode `subject`'s agent is in, as its CLI names it; not said yet, the one picked.
@@ -906,12 +907,17 @@ impl Model {
         said.or_else(|| self.picked_permission(subject).map(|mode| mode.id().into()))
     }
 
-    /// The permission mode's chip, while it opens a menu (`talk_modes`): `auto`, `manual`, `mode` (not known yet).
+    /// The permission mode's chip, while it opens a menu (`talk_modes`): `auto`, `manual`, `mode` (not known yet),
+    /// `auto → plan` (`mode_next`).
     pub fn mode_chip(&self, subject: &Subject) -> Option<String> {
         self.talk_modes(subject).then(|| {
-            let Some(mode) = self.talk_mode(subject) else { return "mode".into() };
+            let mode = self.talk_mode(subject).unwrap_or_else(|| "mode".into());
             let known = agents::Permission::named(&mode).map(agents::Permission::label);
-            known.or_else(|| crate::talk::unasked(&mode)).map_or(mode.clone(), str::to_string)
+            let on = known.or_else(|| crate::talk::unasked(&mode)).map_or(mode.clone(), str::to_string);
+            match self.mode_next(subject) {
+                Some(next) => format!("{on} → {}", next.label()),
+                None => on,
+            }
         })
     }
 
@@ -5293,6 +5299,36 @@ pub(in crate::model) mod tests {
         // Its agent ended: nothing to switch.
         m.update(Action::AgentExited { task: one.clone() }.sent_by(Origin::System));
         assert_eq!((m.mode_chip(&one), m.update(Action::TalkPermission { mode: Permission::Auto })), (None, vec![]));
+    }
+
+    /// A Codex turn ends in the mode it began in: the chip says what waits, and the pick is kept once it is in it.
+    #[test]
+    fn a_codex_agents_mode_picked_mid_turn_waits_for_its_next() {
+        use crate::agents::Permission::{Auto, Plan};
+        let mut m = two_live();
+        let (one, id) = (first(&m), m.tasks.list[0].id);
+        m.tasks.link(id, crate::sessions::Link { runner: "codex".into(), id: "s".into(), state: None });
+        assert_eq!(m.runner_of(&one), Some(crate::runner::RunnerId::Codex));
+        let says = |m: &mut Model, mode: &str| {
+            events(m, &one, vec![Event::Started { session: None, model: None, mode: Some(mode.into()) }]);
+        };
+        says(&mut m, "auto");
+        events(&mut m, &one, vec![Event::TurnStarted]);
+        let set = |mode| vec![Effect::AgentSetPermission { task: one.clone(), mode }];
+        assert_eq!(m.update(Action::TalkPermission { mode: Plan }), set(Plan));
+        assert_eq!((m.mode_chip(&one).as_deref(), m.tasks.get(id).unwrap().permission), (Some("auto → plan"), None));
+        m.update(Action::RowMenu { row: crate::row_menu::MenuOf::Permission(one.clone()), dots: None, keys: true });
+        let page = crate::chat_page::model_menu(&m, &one).expect("the page's menu");
+        let marks: Vec<_> = page.rows.iter().map(|row| (row.on, row.next)).collect();
+        assert_eq!(marks, [(false, false), (false, false), (false, true), (true, false)]);
+        assert_eq!(page.foot, "From its next turn");
+        // Taken back: nothing waits.
+        assert_eq!(m.update(Action::TalkPermission { mode: Auto }), set(Auto));
+        assert_eq!(m.mode_chip(&one).as_deref(), Some("auto"));
+        m.update(Action::TalkPermission { mode: Plan });
+        says(&mut m, "plan");
+        events(&mut m, &one, vec![Event::TurnFinished { outcome: Outcome::Completed }]);
+        assert_eq!((m.mode_chip(&one).as_deref(), m.tasks.get(id).unwrap().permission), (Some("plan"), Some(Plan)));
     }
 
     /// The owner: "specify effort in ottospace". The effort menu beside the model's: the task keeps

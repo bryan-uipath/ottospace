@@ -176,7 +176,7 @@ its question as the placeholder; inside its field one row: + (a file, a snapshot
 anything in any window: below), what it will point at (a folder taken from a path's dropdown, snapshots,
 the quick note's pills), and Start ↵. Two of those show; "+2" opens the list of all, each with × to
 leave it out. Under the field, the pickers, each saying what ↵ will use: where (a branch with a plus and the repository: a new worktree on a new branch; a branch and "app · main": the checkout on that branch, or at that commit; a folder: no repository),
-who (a dot in its colour; `worker` is the default agent), effort, permission mode (Claude Code only), when, the machine (once a worker is paired:
+who (a dot in its colour; `worker` is the default agent), effort, permission mode, when, the machine (once a worker is paired:
 "this Mac"), and the project (once a task has one). What you chose is white, a default grey. With no
 room for all, the last go into "…", yours last of all; its rows open their lists. (Where Chromium
 cannot start, or its page stopped, the box says why, with Relaunch or Reload; what you wrote is kept until Taloplex quits, also when you close it.) A click on one, or Tab with no tag to
@@ -886,10 +886,13 @@ review the export PR >canvas-app @codex $code-review /src/export
   agent's `effort:`, else `default_effort` (only on the worker's runner), else none: the CLI's own.
   In a conversation the chip beside the model's changes it: an idle agent on its session goes on at
   it at once, a running one from its next start (`low → high` until then; picked again once idle, at once).
-- **A permission mode.** Claude Code's `manual`, `accept edits`, `plan` or `auto`, from the picker after
-  the effort's (`mode`: your own Claude Code default); never `bypass`. In a conversation the mode's chip
-  changes it at once, also mid-turn, and a resume keeps it. Yours alone to pick: no client can. In a call (`calls`) it is every agent's that has modes, and the box
-  says who acts unasked and who keeps its own rules; changed later on a tab, that agent's alone. Codex has none; a task on a machine (`%`) has the machine's levels there in their place (**One task's own**, below).
+- **A permission mode.** `manual`, `accept edits`, `plan` or `auto`, from the picker after
+  the effort's (`mode`: your own Claude Code or Codex default); never `bypass`. On Codex: `manual` writes nothing unasked,
+  `accept edits` writes in its folder, `plan` is its plan mode, and in `auto` its own reviewer answers in your place. In a
+  conversation the mode's chip changes it, and a resume keeps it: Claude Code at once, also mid-turn; Codex from its next
+  turn (`auto → plan` until then). In Terminal, Codex's `plan` is read-only and asks (⇧⇥ there for its plan mode). Yours
+  alone to pick: no client can. In a call (`calls`) it is every agent's, and the box says if they act unasked; changed later
+  on a tab, that agent's alone. A task on a machine (`%`) has the machine's levels there in their place (**One task's own**, below).
 - **A saved agent.** `~/.ottospace/agents/<name>.md`: its frontmatter's `runner:` (`claude` or
   `codex`), `model:` (`gpt-6-astra`, or ottobot's `codex/gpt-6-astra@high`, its effort kept;
   alone, `codex` or `codex-gpt-6-astra` names the runner too; an alias is its runner's `--model`:

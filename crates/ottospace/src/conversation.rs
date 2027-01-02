@@ -682,8 +682,9 @@ impl Workspace {
         };
         let home = std::env::var("HOME").ok().filter(|home| !home.is_empty());
         let dir = cwd.or(home.as_deref()).filter(|dir| Path::new(dir).is_dir());
+        let mode = start.permission().filter(|_| !reads);
         let (argv, wire) =
-            ottospace_agents::structured(runner, Path::new(dir.unwrap_or("/")), model.as_deref(), &begin, added)
+            ottospace_agents::structured(runner, Path::new(dir.unwrap_or("/")), model.as_deref(), &begin, mode, added)
                 .ok_or("no structured command for this agent")?;
         let (script, argv, path) = crate::talk::shell_run(argv.program, &argv.args, command_text)?;
         // As the terminal runs it: the user's login shell finds the program, which gets its

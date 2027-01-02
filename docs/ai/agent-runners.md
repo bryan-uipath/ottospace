@@ -106,8 +106,8 @@ session: the drawer stops its structured process first.
   (`control_cancel_request`, `serverRequest/resolved`) disappears. Granting more than one call
   stays a TUI or settings act until the stage below.
 - Neither CLI times out a prompt: the task shows "Needs you" while one waits.
-- The permission mode and approval policy are the user's own settings, as in the TUI. Taloplex
-  does not pass `--dangerously-skip-permissions`, `--permission-mode` or `approvalPolicy`.
+- The permission mode and approval policy are the user's own settings, as in the TUI, until they pick a mode
+  (see "Permission modes").
 
 ### Later: session grants ("always allow")
 
@@ -219,7 +219,7 @@ The table, written by a test from the specs (`runner::tests`): every capability 
 | asks the user | Some("AskUserQuestion") | Some("async questions") |
 | side question (btw) | true | false |
 | model set mid-flight | true | false |
-| permission mode set mid-flight | true | false |
+| permission mode set mid-flight | Now | NextTurn |
 | effort | Some(Flag("--effort")) | Some(Config { flag: "-c", key: "model_reasoning_effort" }) |
 | held (live holder on disk) | true | false |
 | cwd on disk | true | true |
@@ -724,6 +724,31 @@ alone, as the menu is) → `Effect::AgentSetModel` → `Input::SetModel`.
   model when it was filed resumes on it too.
 
 **Codex**: `turn/start` takes a `model` for its turn; not sent yet.
+
+## Permission modes
+
+`agents::Permission`, picked by the user alone (the box's picker, a conversation's chip). Claude Code's are its own
+`--permission-mode`. Codex's (`Terminal::modes`; each `approval_policy="on-request"`):
+
+| Mode | Sandbox | Who answers what it stops |
+| --- | --- | --- |
+| manual | read-only | the user |
+| accept edits | workspace-write | the user |
+| plan | read-only, in Codex's plan mode | the user |
+| auto | workspace-write | Codex's reviewer (`approvals_reviewer="auto_review"`); what it refuses is a row |
+
+Probed 2027-01-01 (codex-cli 0.179.0-alpha.3, real turns):
+
+- `thread/resume` ignores `-c`: a thread stays in the mode it was left in, plan mode too. So the mode goes in
+  `thread/start`'s and `thread/resume`'s own fields, and in each `turn/start` with `collaborationMode` (`plan` or
+  `default`, its model and effort the thread's; `experimentalApi`). A saved agent's `developer_instructions` stand in both.
+- Set mid-turn, that turn ends as it began. The chip says `auto → plan` until then (`SetMode::NextTurn`).
+- A plan is an item of its own (`plan`), drawn as the reply. To carry it out, pick another mode and say so.
+- `sandboxPolicy` replaces the user's `sandbox_workspace_write` (folders, network): read from the thread's answer, or
+  `config/read` as a mode is picked.
+- No config key starts the TUI in plan mode: in Terminal, `plan` is read-only and asks; ⇧⇥ there for Plan.
+
+With none picked, a new thread's chip says which of these the user's own settings are; else `mode`.
 
 ## Real-CLI check
 
