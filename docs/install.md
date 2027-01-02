@@ -85,6 +85,9 @@ With Taloplex on both Macs, one can run tasks the other sends it (experimental):
    When both show the same six digits: Allow there, then Pair here.
 3. Add folder… in the window grants a folder tasks may work in. The worker starts at each login from then on.
 
+While it runs and the Mac is plugged in, the Mac does not sleep, so tasks can reach it; the screen still turns off and
+locks. Turn that off in the window, or with `osi worker keep-awake off`. On battery, it sleeps as usual.
+
 With Taloplex running on that Mac too, its Curtain shows what the worker runs: list the granted folder in its Repos, and
 its city comes up as tasks work in it.
 
