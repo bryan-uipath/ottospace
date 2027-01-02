@@ -228,9 +228,25 @@ impl Workspace {
                     .child(div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(age))
             }
         };
+        let row = match &id {
+            Some(id) => row.on_hover(self.rail_points(id, cx)),
+            None => row,
+        };
         row.on_click(
             cx.listener(move |this, _, window, cx| this.rail_step(Step::Commit { id: id.clone() }, window, cx)),
         )
+    }
+
+    /// The pointer on a commit's row, or off it: the city lights what it changed.
+    pub(super) fn rail_points(
+        &self,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) -> Box<dyn Fn(&bool, &mut Window, &mut gpui::App)> {
+        let id = id.to_string();
+        Box::new(cx.listener(move |this, on: &bool, window, cx| {
+            this.rail_step(Step::Point { id: id.clone(), on: *on }, window, cx)
+        }))
     }
 }
 

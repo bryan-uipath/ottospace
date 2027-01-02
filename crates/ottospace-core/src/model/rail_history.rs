@@ -386,6 +386,36 @@ mod tests {
     }
 
     #[test]
+    fn the_city_lights_what_the_commit_pointed_at_changed() {
+        let mut m = clean();
+        answer(&mut m, found(vec![commit(4, &["a.rs"]), commit(3, &["b.rs"]), commit(2, &["c.rs"])]));
+        let lit = |m: &Model| m.rail_lit_commit().map(|of| of.id.clone());
+        let point = |n: usize, on: bool| Step::Point { id: n.to_string().repeat(40), on };
+        assert_eq!(lit(&m), None);
+        step(&mut m, point(3, true));
+        assert_eq!(lit(&m), id(3));
+        // Onto the next before off the last.
+        step(&mut m, point(2, true));
+        step(&mut m, point(3, false));
+        assert_eq!(lit(&m), id(2));
+        step(&mut m, point(2, false));
+        step(&mut m, point(9, true));
+        assert_eq!(lit(&m), None, "none of them");
+        // By the keyboard, the pointer before it.
+        m.update(Action::SideRail(Act::Review(Step::Keys { on: true })).sent_by(Origin::System));
+        step(&mut m, Step::Rows { on: true });
+        step(&mut m, Step::Row { down: true });
+        assert_eq!(lit(&m), id(3));
+        step(&mut m, point(2, true));
+        assert_eq!(lit(&m), id(2));
+        // Opened, its own; another under the pointer meanwhile, that one's.
+        step(&mut m, Step::Commit { id: id(2) });
+        assert_eq!(lit(&m), id(2));
+        step(&mut m, point(4, true));
+        assert_eq!((lit(&m), m.rail_past().map(|of| of.id.clone())), (id(4), id(2)));
+    }
+
+    #[test]
     fn older_ones_are_read_as_its_end_comes_in_sight() {
         let mut m = clean();
         answer(&mut m, Some(Found { commits: vec![commit(3, &["a.rs"])], more: true, ..Default::default() }));

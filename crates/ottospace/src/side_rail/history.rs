@@ -170,14 +170,14 @@ impl Workspace {
         div().size_full().flex().flex_col().child(list).into_any_element()
     }
 
-    /// A commit: its title; under it the pull request it came by, its area, who made it if not all are one's, and
-    /// how many files it changed.
+    /// A commit: its title; under it its id, the pull request it came by, its area, who made it if not all are
+    /// one's; and its lines.
     fn rail_history_line(&self, at: usize, shared: bool, on: bool, cx: &mut Context<Self>) -> AnyElement {
         let Some(commit) = self.model.rail_commits().get(at) else { return div().into_any_element() };
         let (told, id) = (commit.told(), commit.id.clone());
-        let from = told.pr.map_or_else(|| commit.id[..7].to_string(), |number| format!("#{number}"));
         let by = (shared && !commit.by.is_empty()).then(|| commit.by.clone());
-        let facts = std::iter::once(from).chain(told.area.map(String::from)).chain(by).chain([files(commit)]);
+        let pr = told.pr.map(|number| format!("#{number}"));
+        let facts = std::iter::once(commit.id[..7].to_string()).chain(pr).chain(told.area.map(String::from)).chain(by);
         let facts = cut_text(facts.collect::<Vec<_>>().join(" · ")).flex_1().text_xs().text_color(rgb(theme::MUTED));
         let row = div().id(("side-rail-history", at)).relative().h(px(TALL)).w_full().px_3();
         row.flex()
@@ -186,10 +186,11 @@ impl Workspace {
             .cursor_pointer()
             .hover(|s| s.bg(rgb(theme::BORDER)))
             .child(div().text_sm().child(cut_text(told.title.to_string())))
-            .child(div().flex().items_center().gap_2().child(facts).child(age(commit)))
+            .child(div().flex().items_center().gap_2().child(facts).child(lines(commit)).child(age(commit)))
             .child(self.rail_mark(format!("commit-{}", at + 1)))
             // The keyboard's.
             .children(on.then(|| ui::ring(0., 4.)))
+            .on_hover(self.rail_points(&commit.id, cx))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.rail_step(Step::Commit { id: Some(id.clone()) }, window, cx);
                 this.rail_take(window, cx);

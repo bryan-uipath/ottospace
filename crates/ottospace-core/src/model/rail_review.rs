@@ -67,6 +67,8 @@ pub enum Step {
     Links { show: super::rail_uses::Show },
     /// What one commit of the change (`rail_commits`), or of the history, changed alone; none: all of it.
     Commit { id: Option<String> },
+    /// The pointer is over that one in a list of them, or left it: the city lights what it changed.
+    Point { id: String, on: bool },
     /// The list of them open, or folded.
     Commits { on: bool },
     /// In the whole stack, the heading over a pull request's commits, or over those of none: folded, or open.
@@ -157,6 +159,8 @@ pub(super) struct Reading {
     pub(super) history: Vec<super::rail_history::History>,
     /// The commit picked, when it was picked from the history.
     pub(super) past: Option<crate::review::Commit>,
+    /// The commit the pointer is over, of a checkout.
+    pub(super) pointed: Option<(String, String)>,
     pub(super) rows: super::rail_rows::Rows,
     /// What was on show of each diff opened, by what its tick would be.
     seen: HashMap<Done, Seen>,
@@ -185,6 +189,7 @@ impl Default for Reading {
             commits_shut: false,
             history: Vec::new(),
             past: None,
+            pointed: None,
             rows: Default::default(),
             seen: HashMap::new(),
             tours: HashMap::new(),
@@ -989,6 +994,14 @@ impl Model {
             Step::Callers { on } => self.rail_callers(on),
             Step::Links { show } => self.side_rail.reading.links = show,
             Step::Commit { id } => self.rail_commit_pick(id, effects),
+            Step::Point { id, on } => {
+                // Onto the next row before off the last: that leaves the next one's.
+                let pointed = &mut self.side_rail.reading.pointed;
+                match on {
+                    true => *pointed = Some((root, id)),
+                    false => drop(pointed.take_if(|(_, at)| *at == id)),
+                }
+            }
             Step::Commits { on } => self.side_rail.reading.commits_shut = !on,
             Step::CommitsPr { number } => self.rail_commits_fold(root, number),
             Step::City { on } | Step::Tree { on } => {
