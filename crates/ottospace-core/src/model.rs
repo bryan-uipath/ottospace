@@ -8042,9 +8042,6 @@ pub struct Model {
     pub panes: Vec<Pane>,
     /// Programs' asks to set the clipboard, by pane (`copy_ask`): only the user's answer copies.
     pub copy_asks: std::collections::BTreeMap<PaneId, copy_ask::Ask>,
-    /// When the worker's Allow came (ms): ⌘↵ pairs a moment after (`pair_key`).
-    #[serde(skip)]
-    pub(crate) pair_allowed_at: u64,
     /// Panes whose program the user let copy for the pane's life ("Always for this pane").
     pub copy_always: std::collections::BTreeSet<PaneId>,
     /// The last ask's id (`copy_ask::Ask::id`).
@@ -9330,7 +9327,6 @@ impl Default for Model {
             confirm: None,
             clip: None,
             copy_asks: Default::default(),
-            pair_allowed_at: 0,
             copy_always: Default::default(),
             copy_last: 0,
             keys: false,

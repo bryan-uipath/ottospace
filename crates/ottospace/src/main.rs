@@ -3054,9 +3054,7 @@ impl Workspace {
         // "New window" waits from the moment it is picked, not from the last read.
         let picks_new = matches!(action, Action::PickerChoose { index } if self.model.chooses_new_window(index))
             // A recording's cap counts from now, not the last read.
-            || matches!(action, Action::PaneRecordStart { .. })
-            // ⌘↵ pairs a moment after the worker's Allow, and after the digits came on show (`pair_key`).
-            || matches!(self.model.pairing, Some(ottospace_core::workers::Pairing::Compare { .. }));
+            || matches!(action, Action::PaneRecordStart { .. });
         let stale = now.saturating_sub(self.model.now()) >= 1_000 || picks_new;
         if stale && !matches!(action, Action::Tick { .. }) {
             self.dispatch(Action::Tick { now }, Origin::System, window, cx);
@@ -3138,6 +3136,7 @@ impl Workspace {
             self.diff_reread(pane);
         }
         let mut effects = self.model.update(action.sent_by(origin));
+        self.model.pair_seen(loop_ms());
         self.sync_draft();
         // Long lines broken again as they are typed, before they are drawn.
         let again = self.wraps_due(window, cx);
