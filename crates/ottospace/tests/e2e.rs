@@ -42602,11 +42602,13 @@ fn config_ts_lists_the_tasks_as_they_are() {
     git(&app, &["init", "-q", "-b", "main"]);
     let settings = json!({"repos": [&app], "restore_layout": false}).to_string();
     std::fs::write(home.join("settings.json"), settings).unwrap();
+    std::fs::create_dir_all(home.join("routines")).unwrap();
+    std::fs::write(home.join("routines/made-up.md"), "---\ntrigger:\n  cron: \"0 0 1 1 *\"\n---\nMade up.\n").unwrap();
     let seen = home.join("seen.json");
     let text = format!(
-        "import {{ renameSync, writeFileSync }} from \"node:fs\";\nimport {{ agents, cards, repos, section, tasks }} from \"taloplex\";\n\
+        "import {{ renameSync, writeFileSync }} from \"node:fs\";\nimport {{ agents, cards, machines, prs, repos, routines, section, tasks }} from \"taloplex\";\n\
          section(\"Waiting\", {{ icon: \"list\", rows: async () => {{\n  const all = await tasks.list();\n  \
-         writeFileSync(\"{seen}.new\", JSON.stringify({{ all, repos: await repos.list(), agents: await agents.list(), cards: await cards.list() }}));\n  renameSync(\"{seen}.new\", \"{seen}\");\n  \
+         writeFileSync(\"{seen}.new\", JSON.stringify({{ all, repos: await repos.list(), agents: await agents.list(), cards: await cards.list(), machines: await machines.list(), routines: await routines.list(), prs: await prs.list() }}));\n  renameSync(\"{seen}.new\", \"{seen}\");\n  \
          return all.map(({{ title }}) => ({{ title }}));\n}} }});\n",
         seen = seen.display()
     );
@@ -42646,6 +42648,11 @@ fn config_ts_lists_the_tasks_as_they_are() {
     assert_eq!(std::fs::canonicalize(repo["folder"].as_str().unwrap()).unwrap(), folder);
     // None at work, and none asks.
     assert_eq!((&all["agents"], &all["cards"]), (&json!([]), &json!([])));
+    let (macs, routines) = (all["machines"].as_array().unwrap(), all["routines"].as_array().unwrap());
+    assert_eq!((macs.len(), &macs[0]["here"]), (1, &json!(true)), "{all}");
+    // Read for this alone: their section was never open.
+    assert_eq!((routines.len(), &routines[0]["name"], &routines[0]["armed"]), (1, &json!("made-up"), &json!("off")));
+    assert_eq!(all["prs"], json!([{ "repo": repo["folder"], "read": false, "prs": [] }]));
     assert!(!otto.drawn()["config_ts"].to_string().contains("secret"), "the user's words");
 }
 
