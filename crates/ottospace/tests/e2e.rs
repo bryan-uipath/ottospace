@@ -22560,6 +22560,8 @@ case "$PWD" in *-bob|*-bob-[0-9]*) who=bob ;; *-alice|*-alice-[0-9]*) who=alice 
 export FAKE_DIR="$ROOT/record/$who" FAKE_FIXTURES="$ROOT/fixtures/$who"
 mkdir -p "$FAKE_DIR"
 pwd >"$FAKE_DIR/cwd"
+# As it starts: its worktree may be gone once it answers.
+cat proposal.md >"$FAKE_DIR/proposal.md" 2>/dev/null
 # `dies`, a line for each start that ends before it reads anything (KILL: no crash report on this Mac).
 if [ -s "$FAKE_FIXTURES/dies" ]; then
   sed -i '' 1d "$FAKE_FIXTURES/dies"
@@ -22711,7 +22713,7 @@ fn a_calls_rounds_in_a_running_task_each_draw_a_board_in_chromium() {
             });
             let at = PathBuf::from(line(&format!("{who}/cwd")));
             assert_ne!(at, home, "{who} has a worktree of its own");
-            assert_eq!(std::fs::read_to_string(at.join("proposal.md")).unwrap(), "Last write wins.\n");
+            assert_eq!(read(&format!("{who}/proposal.md")), "Last write wins.\n");
         }
         let told = otto.wait_for("both answers", |_| {
             Some(read("host/stdin")).filter(|text| text.matches("Use a key per draft.").count() == round)
