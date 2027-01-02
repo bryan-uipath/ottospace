@@ -158,6 +158,8 @@ pub enum Ask {
     /// This Mac and the workers, each listed repository's pull requests (`Model::own_list`).
     Machines,
     Prs,
+    /// A task's conversation (`Model::own_conversation`).
+    Conversation(crate::tasks::TaskId),
     /// The routines: what their files say, which the shell reads as it is asked.
     Routines(Vec<crate::routines::Routine>),
     /// A file in the viewer.
@@ -202,6 +204,10 @@ pub fn ask(line: &str) -> Result<Ask, Refused> {
         Some("machines") => Ok(Ask::Machines),
         Some("routines") => Ok(Ask::Routines(Vec::new())),
         Some("prs") => Ok(Ask::Prs),
+        Some("conversation") => {
+            let id = line["id"].as_u64().and_then(|id| id.try_into().ok());
+            id.map(Ask::Conversation).ok_or(Refused::BadInput)
+        }
         Some("open") => {
             let path = line["path"].as_str().filter(|path| crate::viewer::sound(path));
             path.map(|path| Ask::Open(path.into())).ok_or(Refused::BadInput)
@@ -1175,10 +1181,14 @@ mod tests {
         assert_eq!(ask(&of("projects")), Ok(Ask::Projects));
         let notes = ask(r#"{"op":"setting","key":"notes_dir"}"#);
         assert_eq!(notes, Ok(Ask::Setting(Setting::NotesDir)));
+        assert_eq!(ask(&of("conversation")), Ok(Ask::Conversation(1)));
+        for not in [r#"{"op":"conversation","id":"1"}"#, r#"{"op":"conversation","id":-1}"#] {
+            assert_eq!(ask(not), Err(Refused::BadInput), "{not}");
+        }
         for not in [of("setting"), of("ready"), of("broke"), "no".into(), r#"{"op":"get","key":""}"#.into()] {
             assert_eq!(ask(&not), Err(Refused::BadInput), "{not}");
         }
-        for not in ["windows", "tasks", "repos", "agents", "cards", "machines", "routines", "prs"] {
+        for not in ["windows", "tasks", "repos", "agents", "cards", "machines", "routines", "prs", "conversation"] {
             assert_eq!(crate::applets::ask(&of(not)).unwrap().call, Err(Refused::BadInput), "{not}");
         }
     }

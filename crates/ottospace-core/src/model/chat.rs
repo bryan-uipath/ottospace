@@ -1276,21 +1276,20 @@ impl Model {
         for chat in
             self.chats.iter_mut().filter(|chat| chat.transcript.preview && Some(&chat.subject) != wanted.as_ref())
         {
-            (chat.transcript, chat.asked) = (Transcript::default(), None);
+            (chat.transcript, chat.asked) = (chat.transcript.anew(), None);
         }
         let Some(subject) = wanted else { return };
         let Some(task) = subject.task().and_then(|id| self.tasks.get(id)) else { return };
         let (line, images, parts) = first_message(task);
-        let after = self.chat(&subject).map_or(0, |chat| chat.transcript.revision());
-        let preview = Transcript::preview(&line, images, after);
         if self.chat(&subject).is_none() {
             // Past `KEPT` too: a selection never drops another conversation's transcript.
             let chat = self.new_chat(&subject);
             self.chats.push(chat);
         }
         let Some(chat) = self.chat_mut(&subject) else { return };
+        let preview = Transcript::preview(&line, images, chat.transcript.revision());
         // Made again only when its task changed: an unchanged one keeps its ids.
-        let empty = chat.transcript == Transcript::default();
+        let empty = chat.transcript == chat.transcript.anew();
         let stale =
             chat.transcript.preview && !chat.transcript.items().map(|i| &i.entry).eq(preview.items().map(|i| &i.entry));
         if empty || stale {
@@ -1427,8 +1426,10 @@ impl Model {
 
     /// A conversation as it is first made: a task's queue read back (a restart) waits for the
     /// user's ↵, never sent unasked.
-    fn new_chat(&self, subject: &Subject) -> Chat {
+    fn new_chat(&mut self, subject: &Subject) -> Chat {
+        self.records += 1;
         let mut chat = Chat::new(subject.clone());
+        chat.transcript = Transcript::numbered(self.records);
         chat.held = !self.queue_of(subject).is_empty();
         chat
     }

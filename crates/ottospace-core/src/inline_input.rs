@@ -77,6 +77,9 @@ pub enum InlineInput {
         pane: PaneId,
         #[serde(skip)]
         station: String,
+        /// Why this packet goes back from its gate, `station`, instead.
+        #[serde(skip)]
+        back: Option<u64>,
         #[serde(skip)]
         text: crate::edit::Field,
     },

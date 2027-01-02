@@ -4582,7 +4582,10 @@ const MAKERS: &[Make] = &[
     },
     |g| {
         use crate::factory_city::Step;
-        let step = match g.rng.below(18) {
+        let step = match g.rng.below(21) {
+            18 => Step::Land(g.rng.below(4) as u64),
+            19 => Step::Unland(g.rng.below(4) as u64),
+            20 => Step::Return(g.rng.below(4) as u64),
             13 => Step::Power(g.rng.coin()),
             14 => Step::Start(g.rng.below(4) as u64),
             15 => Step::Stop(g.rng.below(4) as u64),
@@ -4611,6 +4614,11 @@ const MAKERS: &[Make] = &[
     |g| Action::FactoryResult {
         task: g.task(),
         given: crate::model::factory_run::Given { done: g.rng.coin(), said: g.text(), ..Default::default() },
+    },
+    |g| Action::FactoryLooked {
+        file: g.name(&["/f/a.yml", "/f/b.yml"]),
+        packet: g.rng.below(4) as u64,
+        look: Err(crate::model::factory_land::Unseen { why: g.text(), stays: g.rng.coin() }),
     },
     |g| {
         let entry = crate::factory_log::State::default().add("todo", "a", 1).unwrap();
@@ -6939,8 +6947,8 @@ fn check(m: &Model) -> Result<(), String> {
             let card = m.language_hover().filter(|hover| matches!(hover.shows, Shows::Naming { .. }));
             ensure!(card.is_some_and(|hover| hover.pane == *pane), "a name is typed in viewer {pane}, with no card");
         }
-        Some(InlineInput::Packet { pane, station, .. }) => {
-            ensure!(m.packet_typed_in(*pane, station), "a packet is typed for {station}, whose card is closed");
+        Some(InlineInput::Packet { pane, station, back, .. }) => {
+            ensure!(m.packet_typed_in(*pane, station, *back), "a packet is typed for {station}, whose card is closed");
         }
         Some(InlineInput::Board { pane, routine, .. }) => {
             ensure!(
@@ -7839,6 +7847,8 @@ struct Run {
     held: crate::notice::Held,
     /// What the user's last picker choice chose: only an open of it may end a waiting slot (#776).
     chosen: Option<PickItem>,
+    /// Who follows the tasks, and looks every third step: what it holds is what the lists say.
+    reader: crate::model::follow::tests::Reader,
 }
 
 impl Default for Run {
@@ -7854,6 +7864,7 @@ impl Default for Run {
             drawn_before: Default::default(),
             held: Default::default(),
             chosen: Default::default(),
+            reader: crate::model::follow::tests::Reader::new(crate::model::follow::Whose::Open),
         }
     }
 }
@@ -8817,6 +8828,10 @@ impl Run {
             for chat in chats.iter_mut().filter(|chat| chat.transcript.preview) {
                 (chat.transcript, chat.asked) = (Default::default(), None);
             }
+            // One with nothing in it is as another: what its revisions start from is its own.
+            for chat in chats.iter_mut().filter(|chat| chat.transcript == chat.transcript.anew()) {
+                chat.transcript = Default::default();
+            }
             let blank = |c: &crate::model::chat::Chat| {
                 c.transcript == Default::default()
                     && c.draft.text().is_empty()
@@ -9194,6 +9209,9 @@ impl Run {
         let left = task_held_before.iter().find(emptied).map(|(of, _)| of);
         ensure!(left.is_none(), "the user's {action:?} emptied {left:?}, a task's own space, and left it open");
         check_zones(m)?;
+        if self.steps.len().is_multiple_of(3) {
+            self.reader.catch_up(m)?;
+        }
         if !self.sparse || self.steps.len().is_multiple_of(8) {
             check_state(m)?;
             check_views(m)?;
@@ -9643,7 +9661,7 @@ impl Run {
                 || matches!(&inline_input, Some(InlineInput::Address { pane, .. }) if !m.panes.iter().any(|p| p.id == *pane));
             // A packet being typed goes with its card (`settle_packet`).
             let gone = gone
-                || matches!(&inline_input, Some(InlineInput::Packet { pane, station, .. }) if !m.packet_typed_in(*pane, station));
+                || matches!(&inline_input, Some(InlineInput::Packet { pane, station, back, .. }) if !m.packet_typed_in(*pane, station, *back));
             // A note for a routine goes with its board (`settle_board`).
             let gone = gone
                 || matches!(&inline_input, Some(InlineInput::Board { pane, routine, .. }) if m.board_in(*pane) != Some(routine.as_str()));
@@ -9857,6 +9875,10 @@ impl Run {
         // The effects: each names what is there, and after them the shell holds what the model does.
         for effect in &effects {
             match effect {
+                // A label on GitHub: from a look at its pull request alone.
+                Effect::FactoryTag { watched, .. } => {
+                    ensure!(matches!(action, Action::FactoryLooked { .. }), "{origin:?}'s {action:?} tags {watched:?}");
+                }
                 // A draft's news is what the model holds; approved or declined, by the user's key alone.
                 Effect::DraftStatus { draft, to, status, .. } => {
                     use crate::drafts::Status;
@@ -11215,7 +11237,11 @@ impl Run {
                     let acts = matches!(action, Action::InlineSubmit | Action::FactoryStep { .. });
                     // A try's end alone is also its agent's word, or its time that ran out.
                     let ended = matches!(entry.event, crate::factory_log::Event::Ended { .. });
-                    ensure!(user && acts || ended, "{origin:?}'s {action:?} wrote {entry:?} in a factory's log");
+                    let looked = matches!(action, Action::FactoryLooked { .. });
+                    ensure!(
+                        user && acts || ended || looked,
+                        "{origin:?}'s {action:?} wrote {entry:?} in a factory's log"
+                    );
                 }
                 Effect::SaveProjects { kept } => {
                     // What the model holds, after the user's drop or an open.
@@ -13078,6 +13104,7 @@ fn code(sent: &Envelope) -> String {
             _ if token == "Pin" => out += "crate::model::own_layers::Pin",
             _ if token == "Limits" => out += "crate::model::room::Limits",
             _ if token == "Given" => out += "crate::dispatch::Given",
+            _ if token == "Unseen" => out += "crate::model::factory_land::Unseen",
             // A worker's id: a tuple struct, never a variant.
             _ if token == "WorkerId" => out += "WorkerId",
             _ if field.as_deref() == Some("mode") && out.starts_with("Action::CallMode") => {
@@ -19484,6 +19511,40 @@ fn deleting_a_record_is_not_the_quit_question() {
         Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
         Action::AuditsRead { there: ["0-0".to_string()].into() }.sent_by(Origin::System),
         Action::AuditDelete { task: 0 }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// A routine due at the end of time does not overflow (seed 371).
+#[test]
+fn a_routine_due_at_the_last_moment_is_sound() {
+    use crate::routines::{Routine, Trigger};
+    let arms =
+        r#"{"paused":false,"arms":[{"name":"a","hash":"h","at":6000,"fired":null,"missed":false}],"board_next":1}"#;
+    replay(&[
+        set_routine_arms(arms).sent_by(Origin::User),
+        Action::Tick { now: u64::MAX }.sent_by(Origin::Socket),
+        Action::SetRoutines {
+            dir: Some("/routines".into()),
+            listed: vec![Routine {
+                name: "a".into(),
+                file: "a.md".into(),
+                repo: None,
+                own: false,
+                trigger: Trigger::Cron { pattern: "0 7 * * *".into() },
+                last_due: Some(u64::MAX),
+                next_fire: None,
+                model: None,
+                pick: crate::model_pick::Rule { take: crate::model_pick::By::First, low: None, cutoff: None },
+                agent: None,
+                effort: None,
+                permission: None,
+                body: String::new(),
+                hash: "h".into(),
+            }],
+            broken: Vec::new(),
+        }
+        .sent_by(Origin::User),
     ])
     .unwrap();
 }

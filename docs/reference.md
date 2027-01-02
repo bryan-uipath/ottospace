@@ -2620,12 +2620,17 @@ takes it out. A packet the agent could not do is back in its queue, with why. A 
 its findings go to the agent that made it, `rounds` times at most, then to you. Its card says which commit it read, its hover what it found. **Turn off** starts no more; what runs goes on.
 With `release: auto` on its queue packets go by themselves, within `runs_at_once` and `runs_per_day`, and one not done goes again up to its agent's `attempts`. These
 wait for your ▶, in amber with why: what a `trust: external` routine found, one that was stopped, one out of attempts, and all after three failures in a row.
-Change the file or one of its agents, and nothing starts until you turn it on again. Reviewers and landing do not run yet.
+Change the file or one of its agents, and nothing starts until you turn it on again.
+
+What a reviewer approved waits at the gate (`gate: ready-to-land`): its card says whether its pull request is still at the commit that was read and its checks are green.
+**Land** has it made ready and labelled `ready-to-land`, once both and the base branch are green; whoever merges there does the rest: the factory never merges. **Send back** returns it
+with your note, **Take it back** takes the label off again. With `release: auto` the gate asks nobody. A later push is reviewed again; a failed check, a conflict or a label
+taken away goes back to be fixed, told why. Merged, it rides into your code. It reads and labels your own pull requests alone, through your `gh`, every minute while one is there.
 
 Where work waits, a station grows a layer for each item, and has none without (twelve at most; its name has the count): amber waits for you, cyan is
 being worked on, slate is in line. In 2D each is a mark at its pad's edge. A routine that runs now lights its own station. A
 packet that moves rides its belt: white onward, red back to its queue, not done or stopped; it counts where it goes once it is there.
-Under Reduce Motion it is there at once. **Play demo** plays about a minute of made-up work, green landing too: it never
+Under Reduce Motion it is there at once. **Play demo** plays about a minute of made-up work, green landed: it never
 changes a file or starts anything.
 
 A station is a saved agent (`agent:`), and may say more: `prompt:` what to do there, beside what the agent's own file
@@ -2802,7 +2807,7 @@ section("Notes", {
 `rows` runs only while the section is open: as it opens, when the workspace or the file that is on changes, then 10 s after it last ended, 5 s at
 most each. Opened again, it is read anew. The rows before stay up meanwhile, and if it fails, under a line that says why; another workspace's open
 nothing, and go if it fails. It may ask what a command may
-(`skills.list()`, `tasks.list()`: your tasks as they are now, without those snoozed from their row or by a device; `repos.list()`, with their worktrees; `agents.list()`: each
+(`skills.list()`, `tasks.list()`: your tasks as they are now, without those snoozed from their row or by a device; `tasks.conversation(id)`: what was said in one and what its agent called; `repos.list()`, with their worktrees; `agents.list()`: each
 session and what it does now; `cards.list()`: the questions that wait on you; `machines.list()`: this Mac and your workers, with their load; `routines.list()`, read as you ask; `prs.list()`: each repository's pull requests as last read, none with `repos_prs` off; `workspace.current()`: the workspace's `{ name, folder }`, or null; `projects.list()`: each `#` name, with its open tasks;
 `settings.get("notes_dir")` and `settings.get("todo_note")`), but not open a file: `await open.file(path)` is a
 command's, and opens nothing while a box, the palette or the key reference is up. In a command and in what a `press` runs, `files.write(path, text, { was, in: folder })` writes a file in that folder, whole or not at all: only if its text

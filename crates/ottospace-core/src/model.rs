@@ -3878,6 +3878,12 @@ pub enum Action {
         file: String,
         entry: crate::factory_log::Entry,
     },
+    /// What GitHub says of packet `packet`'s pull request (`Model::lands`), or why it is not known. The shell's alone.
+    FactoryLooked {
+        file: String,
+        packet: u64,
+        look: Result<crate::model::factory_land::Look, crate::model::factory_land::Unseen>,
+    },
     /// The user's apps as last read (`applets`); `on`: the flag is on and there is a home.
     SetApplets {
         on: bool,
@@ -5356,6 +5362,7 @@ impl Action {
             | Action::SetFactoryLog { .. }
             | Action::FactoryLogged { .. }
             | Action::FactoryResult { .. }
+            | Action::FactoryLooked { .. }
             | Action::SetApplets { .. }
             | Action::SetHistory { .. }
             | Action::HistoryOpen { .. }
@@ -6331,6 +6338,7 @@ impl Action {
             | Action::SetFactoryLog { .. }
             | Action::FactoryLogged { .. }
             | Action::FactoryResult { .. }
+            | Action::FactoryLooked { .. }
             | Action::SetApplets { .. }
             | Action::SetHistory { .. }
             | Action::SetSavedAgents { .. }
@@ -6938,6 +6946,13 @@ pub enum Effect {
     FactoryLog {
         file: String,
         entry: crate::factory_log::Entry,
+    },
+    /// Make this pull request ready and label it `factory_land::LABEL`, or (`on` false) take both back, while `head`
+    /// is its last commit; then look again (`Action::FactoryLooked`).
+    FactoryTag {
+        watched: crate::model::factory_land::Watched,
+        head: String,
+        on: bool,
     },
     /// The Projects order or an open time changed: write `projects.json` (`projects::Kept`).
     SaveProjects {
@@ -7898,9 +7913,11 @@ pub mod doing;
 pub mod drafts;
 mod evidence;
 pub mod focus;
+pub mod follow;
 pub mod inspector_pane;
 pub mod language;
 mod machine_room;
+mod own_conversation;
 pub mod own_layers;
 pub mod own_lists;
 pub mod own_sections;
@@ -7976,6 +7993,7 @@ pub mod dispatch_rows;
 pub mod editing;
 pub mod editor;
 mod explorer;
+pub mod factory_land;
 pub mod factory_run;
 pub mod finish;
 pub mod goto;
@@ -8803,6 +8821,9 @@ pub struct Model {
     /// Agents started so far (`Chat::run`): never the same number twice in a run.
     #[serde(skip)]
     runs: u64,
+    /// The transcripts made so far (`Transcript::numbered`).
+    #[serde(skip)]
+    records: u64,
     /// Images pasted in the new-task box, for the task it files (`Task::images`).
     #[serde(skip)]
     compose_images: Vec<crate::tasks::Pasted>,
@@ -9410,6 +9431,7 @@ impl Default for Model {
             chats: Vec::new(),
             queue_next: 1,
             runs: 0,
+            records: 0,
             compose_images: Vec::new(),
             images_held: std::collections::BTreeSet::new(),
             btw_next: 0,
@@ -14774,6 +14796,7 @@ impl Model {
             }
             Action::FactoryLogged { file, entry } => self.factory_logged(&file, &entry, effects),
             Action::FactoryResult { task, given } => self.packet_result(task, given, effects),
+            Action::FactoryLooked { file, packet, look } => self.factory_looked(&file, packet, look, effects),
             Action::SetApplets { on, listed } => {
                 // A read may reorder rows: list mode stays on its app; a first one, past its heading.
                 let was_empty = self.sidebar() == Some(Section::Apps) && self.nothing_listed();
@@ -21462,6 +21485,7 @@ mod tests {
         Action::SetFactoryLog { .. },
         Action::FactoryLogged { .. },
         Action::FactoryResult { .. },
+        Action::FactoryLooked { .. },
         Action::SetApplets { .. },
         Action::SetHistory { .. },
         Action::HistoryOpen { .. },
@@ -22345,6 +22369,11 @@ mod tests {
             Action::SetFactories { on: true, listed: Vec::new() },
             Action::SetFactoryLog { file: "/f/a.yml".into(), log: Ok(Vec::new()) },
             Action::FactoryResult { task: 1, given: Default::default() },
+            Action::FactoryLooked {
+                file: "/f/a.yml".into(),
+                packet: 1,
+                look: Err(crate::model::factory_land::Unseen { why: text(), stays: true }),
+            },
             Action::FactoryLogged {
                 file: "/f/a.yml".into(),
                 entry: crate::factory_log::State::default().add("todo", "a", 1).unwrap(),

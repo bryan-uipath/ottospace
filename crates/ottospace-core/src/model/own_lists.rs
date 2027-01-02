@@ -8,35 +8,37 @@ use super::config_ts::Ask;
 use super::remote::Card;
 use super::remote_agents::AgentRow;
 use super::remote_prs::PrRow;
+use crate::applets::Refused;
 use crate::features::Feature;
 use crate::routines::{Entry, Routine, Trigger};
 use crate::status_bar::Usage;
 use crate::workers::Listed;
 
 impl Model {
-    /// The answer to `ask`, as it is `now` (ms), this Mac's load `here` as last read; none: the model has none.
-    pub fn own_list(&self, ask: &Ask, now: u64, here: &Usage) -> Option<Value> {
-        match ask {
-            Ask::Tasks => Some(json!(self.remote_tasks())),
-            Ask::Repos => Some(self.repos.iter().map(repo).collect()),
-            Ask::Agents => Some(self.remote_agents().iter().map(agent).collect()),
-            Ask::Cards => Some(self.remote_cards().iter().map(card).collect()),
+    /// The answer to `ask`, as it is `now` (ms), this Mac's load `here` as last read.
+    pub fn own_list(&self, ask: &Ask, now: u64, here: &Usage) -> Result<Value, Refused> {
+        Ok(match ask {
+            Ask::Tasks => json!(self.remote_tasks()),
+            Ask::Repos => self.repos.iter().map(repo).collect(),
+            Ask::Agents => self.remote_agents().iter().map(agent).collect(),
+            Ask::Cards => self.remote_cards().iter().map(card).collect(),
             Ask::Machines => {
                 // A worker is no machine of yours with `workers` off.
                 let most = if self.features.on(Feature::Workers) { usize::MAX } else { 1 };
-                Some(self.machines(now, here).iter().take(most).map(machine).collect())
+                self.machines(now, here).iter().take(most).map(machine).collect()
             }
-            Ask::Routines(listed) => Some(self.own_routines(listed)),
+            Ask::Routines(listed) => self.own_routines(listed),
             Ask::Prs => {
                 let prs = self.remote_prs();
                 let row = |(repo, of): (&crate::repos::Repo, &super::remote_prs::RepoPrs)| {
                     let prs: Value = of.prs.iter().map(pr).collect();
                     json!({ "repo": repo.path, "read": of.read, "prs": prs })
                 };
-                Some(self.repos.iter().zip(&prs).map(row).collect())
+                self.repos.iter().zip(&prs).map(row).collect()
             }
-            _ => None,
-        }
+            Ask::Conversation(task) => self.own_conversation(*task).ok_or(Refused::NotFound)?,
+            _ => return Err(Refused::Unavailable),
+        })
     }
 
     /// In the Routines section's order; a file that is no routine is none.
@@ -159,7 +161,7 @@ mod tests {
             assert_eq!(rows.as_array().unwrap().len(), 1, "{name}: {rows}");
             assert_eq!(fields(name), keys(&rows[0]), "{name}");
         }
-        assert_eq!(m.own_list(&Ask::Windows, 20, &here), None);
+        assert_eq!(m.own_list(&Ask::Windows, 20, &here), Err(Refused::Unavailable));
 
         let repo = m.own_list(&Ask::Repos, 20, &here).unwrap()[0].clone();
         let fix = json!({ "name": "fix", "folder": "/code/fix", "branch": "fix" });
