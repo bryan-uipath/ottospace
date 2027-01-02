@@ -799,8 +799,9 @@ export const events: Events = {
         const batch = new Promise<TaskEvent[] | null>((done, failed) => news.set(n, { done, failed }));
         // Refused, the ask says so.
         batch.catch(() => {});
-        await ask("events.follow", () => ({ op: "follow", n, tasks }));
-        const value = await batch;
+        const asked = ask("events.follow", () => ({ op: "follow", n, tasks }));
+        // Ended meanwhile: not held by a slow call before it on the pipe.
+        const value = await Promise.race([batch, asked.then(() => batch)]);
         return value ? { done: false, value } : over;
       } catch (thrown) {
         end();

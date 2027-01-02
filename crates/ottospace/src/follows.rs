@@ -9,6 +9,9 @@ use serde_json::Value;
 use ottospace_core::model::Model;
 use ottospace_core::model::follow::{Follower, Lists, Whose};
 
+/// Gives the remote's token as it is at a look, hidden in what that look gives: read off this thread, as it may be in a file.
+pub(crate) type Token = Box<dyn Fn() -> String + Send>;
+
 /// How often all are looked at, together, at most.
 const EVERY: Duration = Duration::from_millis(250);
 
@@ -19,7 +22,7 @@ pub(crate) struct Asked {
     /// None: it is over.
     pub(crate) whose: Option<Whose>,
     /// Takes what is new, once, off this thread: with the live passes still in it.
-    pub(crate) tell: Box<dyn Fn(Vec<Value>) + Send>,
+    pub(crate) tell: Box<dyn Fn(Vec<Value>, Token) + Send>,
     /// Its run ended.
     pub(crate) gone: Box<dyn Fn() -> bool + Send>,
 }
@@ -50,7 +53,7 @@ impl Follows {
     }
 
     /// Each step of the loop: whatever changes the model makes one.
-    pub(crate) fn step(&mut self, model: &Model, now: Instant) {
+    pub(crate) fn step(&mut self, model: &Model, token: impl Fn() -> Token, now: Instant) {
         for asked in self.asked.1.try_iter() {
             let at = self.all.iter().position(|one| one.asked.of == asked.of);
             match (&asked.whose, at) {
@@ -77,7 +80,7 @@ impl Follows {
             let new = one.follower.next(model, &lists, &|_| ());
             if !new.is_empty() {
                 one.waits = false;
-                (one.asked.tell)(new);
+                (one.asked.tell)(new, token());
             }
         }
     }
@@ -96,40 +99,41 @@ mod tests {
         let over = Arc::new(AtomicBool::new(false));
         let ask = |all: &Follows, whose: Option<Whose>| {
             let (told, over) = (told.clone(), over.clone());
-            let tell = Box::new(move |new: Vec<Value>| told.send(new.len()).unwrap());
+            let tell = Box::new(move |new: Vec<Value>, _: Token| told.send(new.len()).unwrap());
             all.asks().send(Asked { of: (1, 1), whose, tell, gone: Box::new(move || over.load(Relaxed)) }).unwrap();
         };
+        let none = || -> Token { Box::new(String::new) };
         let at = |ms: u64| now + Duration::from_millis(ms);
         let file = |m: &mut Model, title: &str| m.tasks.add(title.into(), 1, ottospace_core::tasks::State::Captured);
         ask(&all, Some(Whose::None));
-        all.step(&m, at(0));
+        all.step(&m, none, at(0));
         assert_eq!(heard.try_recv(), Ok(5), "each list");
         file(&mut m, "Made up");
-        all.step(&m, at(300));
+        all.step(&m, none, at(300));
         assert!(heard.try_recv().is_err() && all.due.is_none(), "it has not asked");
         ask(&all, Some(Whose::None));
-        all.step(&m, at(310));
+        all.step(&m, none, at(310));
         assert_eq!(heard.try_recv(), Ok(1));
         // Changed just after: not yet, and the loop is to come back for it.
         ask(&all, Some(Whose::None));
         file(&mut m, "Another");
-        all.step(&m, at(320));
+        all.step(&m, none, at(320));
         assert!(heard.try_recv().is_err());
         assert_eq!(all.due, Some(at(560)));
-        all.step(&m, at(560));
+        all.step(&m, none, at(560));
         assert_eq!((heard.try_recv(), all.due), (Ok(1), None));
         // Nothing new: it waits, and wakes nobody.
         ask(&all, Some(Whose::None));
-        all.step(&m, at(900));
+        all.step(&m, none, at(900));
         assert!(heard.try_recv().is_err() && all.due.is_none());
         // Over, and asked anew: all again.
         ask(&all, None);
         ask(&all, Some(Whose::None));
-        all.step(&m, at(1200));
+        all.step(&m, none, at(1200));
         assert_eq!(heard.try_recv(), Ok(5));
         ask(&all, Some(Whose::None));
         over.store(true, Relaxed);
-        all.step(&m, at(2000));
+        all.step(&m, none, at(2000));
         assert!(all.all.is_empty(), "its run ended, also as it had just asked");
     }
 }

@@ -22,8 +22,8 @@ use serde_json::{Value, json};
 
 use crate::child::Group;
 use crate::config;
-use crate::config_ts::{Answers, RunDir};
-use crate::follows::Asked;
+use crate::config_ts::{Answers, RunDir, hide};
+use crate::follows::{Asked, Token};
 
 /// How often its thread looks whether to end it, and at what it holds.
 const LOOK: Duration = Duration::from_millis(100);
@@ -112,7 +112,7 @@ enum Turn {
     /// It asks what is new for a `follow` of this run, or ends it.
     Follow((u64, u32), Option<Whose>, Sender<Turn>),
     /// What is new for its `follow` of this number.
-    New(u32, Vec<Value>),
+    New(u32, Vec<Value>, Token),
 }
 
 /// The most `follow`s of one run.
@@ -308,8 +308,9 @@ fn answer(
                 }
                 json!({ "value": "null" })
             }
-            Turn::New(n, new) => {
-                let new = kept.lock().unwrap_or_else(|held| held.into_inner()).hidden(new);
+            Turn::New(n, mut new, token) => {
+                let token = token();
+                new.iter_mut().for_each(|event| hide(event, &token));
                 json!({ "follow": n, "new": new })
             }
             Turn::Follow((_, n), Some(_), _) if !follows.contains(&n) && follows.len() == FOLLOWS => {
@@ -321,7 +322,7 @@ fn answer(
                 } else {
                     follows.remove(&of.1)
                 };
-                let tell = Box::new(move |new| drop(turns.send(Turn::New(of.1, new))));
+                let tell = Box::new(move |new, token| drop(turns.send(Turn::New(of.1, new, token))));
                 let asked = Asked { of, whose, tell, gone: Box::new(gone.clone()) };
                 let sent = kept.lock().unwrap_or_else(|held| held.into_inner()).follow(asked);
                 if sent { json!({ "value": "null" }) } else { json!({ "code": Refused::Unavailable.code() }) }
@@ -641,7 +642,7 @@ mod tests {
              for (let round = 0; round < 3; round++) {{\n  \
              const four = [1, 2, 3, 4].map(() => events.follow());\n  \
              await Promise.all(four.map((one) => one.next()));\n  \
-             const late = four.map((one) => one.next());\n  \
+             const late = four.map((one) => one.next());\n  await Bun.sleep(20);\n  \
              await Promise.all(four.map((one) => one.return()));\n  \
              say((await Promise.all(late)).every((one) => one.done));\n}}\nawait new Promise(() => {{}});",
             said.display()
@@ -653,14 +654,15 @@ mod tests {
         });
         let mut heard = |m: &ottospace_core::model::Model, lines: usize| {
             until("it said", || {
-                follows.step(m, Instant::now());
+                // As replaced since the service started.
+                follows.step(m, || Box::new(|| "s3cret".into()), Instant::now());
                 let said = std::fs::read_to_string(&said).unwrap_or_default();
                 (said.lines().count() == lines).then_some(said)
             })
         };
         assert_eq!(heard(&m, 2), "5 \nkept\n", "the store answers while it waits for what is new");
-        m.tasks.add("Made up".into(), 1, ottospace_core::tasks::State::Captured);
-        assert_eq!(heard(&m, 4), "5 \nkept\n2 Made up\nanew 5\n", "the list, and its conversation");
+        m.tasks.add("Made up s3cret".into(), 1, ottospace_core::tasks::State::Captured);
+        assert_eq!(heard(&m, 4), "5 \nkept\n2 Made up [hidden]\nanew 5\n", "the list, and its conversation");
         let all = heard(&m, 7);
         assert!(all.ends_with("true\ntrue\ntrue\n"), "one that waits ends at once, and its place is free: {all}");
         quits.store(true, Relaxed);
