@@ -1094,7 +1094,11 @@ impl Model {
         if !self.follows_wanted().contains(&key) {
             return;
         }
-        let transcript = self.follows.entry(key).or_insert_with(Transcript::followed);
+        let made = &mut self.records;
+        let transcript = self.follows.entry(key).or_insert_with(|| {
+            *made += 1;
+            Transcript::followed(*made)
+        });
         for event in events {
             transcript.fold(event, at);
         }

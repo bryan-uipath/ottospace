@@ -155,6 +155,13 @@ pub enum Ask {
     Repos,
     Agents,
     Cards,
+    /// This Mac and the workers, each listed repository's pull requests (`Model::own_list`).
+    Machines,
+    Prs,
+    /// A task's conversation (`Model::own_conversation`).
+    Conversation(crate::tasks::TaskId),
+    /// The routines: what their files say, which the shell reads as it is asked.
+    Routines(Vec<crate::routines::Routine>),
     /// A file in the viewer.
     Open(String),
     /// A file's text, where it still is `was` (none: no file): `file` is in the folder `within`.
@@ -194,6 +201,13 @@ pub fn ask(line: &str) -> Result<Ask, Refused> {
         Some("repos") => Ok(Ask::Repos),
         Some("agents") => Ok(Ask::Agents),
         Some("cards") => Ok(Ask::Cards),
+        Some("machines") => Ok(Ask::Machines),
+        Some("routines") => Ok(Ask::Routines(Vec::new())),
+        Some("prs") => Ok(Ask::Prs),
+        Some("conversation") => {
+            let id = line["id"].as_u64().and_then(|id| id.try_into().ok());
+            id.map(Ask::Conversation).ok_or(Refused::BadInput)
+        }
         Some("open") => {
             let path = line["path"].as_str().filter(|path| crate::viewer::sound(path));
             path.map(|path| Ask::Open(path.into())).ok_or(Refused::BadInput)
@@ -1158,15 +1172,23 @@ mod tests {
             ["repos", "agents", "cards"].map(|op| ask(&of(op))),
             [Ok(Ask::Repos), Ok(Ask::Agents), Ok(Ask::Cards)]
         );
+        assert_eq!(
+            ["machines", "routines", "prs"].map(|op| ask(&of(op))),
+            [Ok(Ask::Machines), Ok(Ask::Routines(Vec::new())), Ok(Ask::Prs)]
+        );
         assert_eq!(ask(&of("get")), Ok(Ask::Store(Call::Get { key: "k".into() })));
         assert_eq!(ask(&of("set")), Ok(Ask::Store(Call::Set { key: "k".into(), value: "1".into() })));
         assert_eq!(ask(&of("projects")), Ok(Ask::Projects));
         let notes = ask(r#"{"op":"setting","key":"notes_dir"}"#);
         assert_eq!(notes, Ok(Ask::Setting(Setting::NotesDir)));
+        assert_eq!(ask(&of("conversation")), Ok(Ask::Conversation(1)));
+        for not in [r#"{"op":"conversation","id":"1"}"#, r#"{"op":"conversation","id":-1}"#] {
+            assert_eq!(ask(not), Err(Refused::BadInput), "{not}");
+        }
         for not in [of("setting"), of("ready"), of("broke"), "no".into(), r#"{"op":"get","key":""}"#.into()] {
             assert_eq!(ask(&not), Err(Refused::BadInput), "{not}");
         }
-        for not in ["windows", "tasks", "repos", "agents", "cards"] {
+        for not in ["windows", "tasks", "repos", "agents", "cards", "machines", "routines", "prs", "conversation"] {
             assert_eq!(crate::applets::ask(&of(not)).unwrap().call, Err(Refused::BadInput), "{not}");
         }
     }

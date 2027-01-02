@@ -4114,11 +4114,21 @@ const MAKERS: &[Make] = &[
         use crate::model::completion::Offer;
         use crate::model::language::{Doing, Edit, Place, Spot, Step, Use};
         use crate::model::problems::{Fault, Level};
+        use crate::model::references::Reference;
         let file: String = g.name(&["/code/app/a.ts", "/code/app-2/b.tsx", "/code/other/c.js"]).into();
         let repo: String = g.name(&["/code/app", "/code/other"]).into();
         let place = g.rng.coin().then(|| Place { repo: repo.clone(), checkout: repo.clone() });
         let ask = g.rng.below(4) as u64;
-        Action::Language(match g.rng.below(25) {
+        Action::Language(match g.rng.below(27) {
+            25 => Step::References,
+            26 => {
+                let mut one = |line: u32| {
+                    let column = g.rng.below(9) as u32;
+                    let at = Spot { file: file.clone(), line, column, utf16: true };
+                    Reference { at, ends: column + 3, line: "let é = tide".into() }
+                };
+                Step::Referred { ask, said: Ok(vec![one(0), one(2)]) }
+            }
             21 => Step::Problem { delta: g.rng.below(5) as i32 - 2 },
             22 => Step::Again { repo },
             23 | 24 => {
@@ -7815,6 +7825,8 @@ struct Run {
     held: crate::notice::Held,
     /// What the user's last picker choice chose: only an open of it may end a waiting slot (#776).
     chosen: Option<PickItem>,
+    /// Who follows the tasks, and looks every third step: what it holds is what the lists say.
+    reader: crate::model::follow::tests::Reader,
 }
 
 impl Default for Run {
@@ -7830,6 +7842,7 @@ impl Default for Run {
             drawn_before: Default::default(),
             held: Default::default(),
             chosen: Default::default(),
+            reader: crate::model::follow::tests::Reader::new(crate::model::follow::Whose::Open),
         }
     }
 }
@@ -8793,6 +8806,10 @@ impl Run {
             for chat in chats.iter_mut().filter(|chat| chat.transcript.preview) {
                 (chat.transcript, chat.asked) = (Default::default(), None);
             }
+            // One with nothing in it is as another: what its revisions start from is its own.
+            for chat in chats.iter_mut().filter(|chat| chat.transcript == chat.transcript.anew()) {
+                chat.transcript = Default::default();
+            }
             let blank = |c: &crate::model::chat::Chat| {
                 c.transcript == Default::default()
                     && c.draft.text().is_empty()
@@ -9170,6 +9187,9 @@ impl Run {
         let left = task_held_before.iter().find(emptied).map(|(of, _)| of);
         ensure!(left.is_none(), "the user's {action:?} emptied {left:?}, a task's own space, and left it open");
         check_zones(m)?;
+        if self.steps.len().is_multiple_of(3) {
+            self.reader.catch_up(m)?;
+        }
         if !self.sparse || self.steps.len().is_multiple_of(8) {
             check_state(m)?;
             check_views(m)?;
@@ -11713,11 +11733,15 @@ impl Run {
                 }
                 Effect::CodeKeys => {
                     let back = matches!(action, Action::Language(_) | Action::ViewerKey { .. });
-                    let asks = back || matches!(action, Action::ReviewOpen { .. } | Action::RowMenuChoose { .. });
+                    let closed = matches!(action, Action::ClosePalette);
+                    let asks =
+                        back || closed || matches!(action, Action::ReviewOpen { .. } | Action::RowMenuChoose { .. });
                     ensure!(user && asks && m.code_open(), "{origin:?} took the keyboard to the code view: {action:?}");
                 }
                 Effect::PanesKeys => {
-                    let found = matches!(action, Action::Language(crate::model::language::Step::Found { .. }));
+                    use crate::model::language::Step;
+                    let found = matches!(action, Action::Language(Step::Found { .. } | Step::Referred { .. }))
+                        || matches!(action, Action::PaletteChoose { .. });
                     ensure!(found && !m.code_here(), "{origin:?} took the keyboard to the panes: {action:?}");
                 }
                 // Only the user starts fresh; after that the layout is never told to the shell.

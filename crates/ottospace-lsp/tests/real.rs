@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use ottospace_lsp::client::{
     Event, additions, address, completion_item, completions, definition, diagnostics, highlights, hover_text,
+    references,
 };
 use ottospace_lsp::known::{Known, RUST, TYPESCRIPT};
 use ottospace_lsp::position::position;
@@ -86,7 +87,11 @@ fn asks_on(
         }
     };
     loop {
-        let answer = ask(method, json!({ "textDocument": { "uri": address(&file) }, "position": place }));
+        let mut params = json!({ "textDocument": { "uri": address(&file) }, "position": place });
+        if method == "textDocument/references" {
+            params["context"] = json!({ "includeDeclaration": true });
+        }
+        let answer = ask(method, params);
         if right(&answer, &ask) {
             break;
         }
@@ -130,6 +135,25 @@ fn typescript_says_where_else_a_word_is_used() {
         found == [(0, 6, 10), (2, 0, 4)]
     };
     let method = "textDocument/documentHighlight";
+    asks(&TYPESCRIPT, "OTTOSPACE_LSP_TYPESCRIPT", &project, ["a.ts", text, "tide"], method, right);
+}
+
+#[test]
+#[ignore = "needs a real TypeScript 7"]
+fn typescript_says_where_its_project_uses_a_word() {
+    // One of a file that is not open.
+    let other = "import { tide } from \"./a\";\nexport const ebb = tide;\n";
+    let project = Project::new("ts-references", &[("tsconfig.json", "{}"), ("a.ts", ""), ("b.ts", other)]);
+    let text = "export const tide = 1;\n{ const tide = 2; }\ntide;\n";
+    let right = |answer: &Value| {
+        let mut found: Vec<_> = (references(answer).into_iter())
+            .map(|(path, [from, _])| (path.file_name().unwrap().to_owned(), from.line, from.character))
+            .collect();
+        found.sort();
+        let all = [("a.ts", 0, 13), ("a.ts", 2, 0), ("b.ts", 0, 9), ("b.ts", 1, 19)];
+        found == all.map(|(name, line, column)| (name.into(), line, column))
+    };
+    let method = "textDocument/references";
     asks(&TYPESCRIPT, "OTTOSPACE_LSP_TYPESCRIPT", &project, ["a.ts", text, "tide"], method, right);
 }
 

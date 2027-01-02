@@ -7,18 +7,77 @@ use super::Model;
 use super::config_ts::Ask;
 use super::remote::Card;
 use super::remote_agents::AgentRow;
+use super::remote_prs::PrRow;
+use crate::applets::Refused;
+use crate::features::Feature;
+use crate::routines::{Entry, Routine, Trigger};
+use crate::status_bar::Usage;
+use crate::workers::Listed;
 
 impl Model {
-    /// The answer to `ask`, as it is now; none: the model has none.
-    pub fn own_list(&self, ask: &Ask) -> Option<Value> {
-        match ask {
-            Ask::Tasks => Some(json!(self.remote_tasks())),
-            Ask::Repos => Some(self.repos.iter().map(repo).collect()),
-            Ask::Agents => Some(self.remote_agents().iter().map(agent).collect()),
-            Ask::Cards => Some(self.remote_cards().iter().map(card).collect()),
-            _ => None,
-        }
+    /// The answer to `ask`, as it is `now` (ms), this Mac's load `here` as last read.
+    pub fn own_list(&self, ask: &Ask, now: u64, here: &Usage) -> Result<Value, Refused> {
+        Ok(match ask {
+            Ask::Tasks => json!(self.remote_tasks()),
+            Ask::Repos => self.repos.iter().map(repo).collect(),
+            Ask::Agents => self.remote_agents().iter().map(agent).collect(),
+            Ask::Cards => self.remote_cards().iter().map(card).collect(),
+            Ask::Machines => {
+                // A worker is no machine of yours with `workers` off.
+                let most = if self.features.on(Feature::Workers) { usize::MAX } else { 1 };
+                self.machines(now, here).iter().take(most).map(machine).collect()
+            }
+            Ask::Routines(listed) => self.own_routines(listed),
+            Ask::Prs => {
+                let prs = self.remote_prs();
+                let row = |(repo, of): (&crate::repos::Repo, &super::remote_prs::RepoPrs)| {
+                    let prs: Value = of.prs.iter().map(pr).collect();
+                    json!({ "repo": repo.path, "read": of.read, "prs": prs })
+                };
+                self.repos.iter().zip(&prs).map(row).collect()
+            }
+            Ask::Conversation(task) => self.own_conversation(*task).ok_or(Refused::NotFound)?,
+            _ => return Err(Refused::Unavailable),
+        })
     }
+
+    /// In the Routines section's order; a file that is no routine is none.
+    fn own_routines(&self, listed: &[Routine]) -> Value {
+        // Those the user has, as these files say them: a read of the section's goes by the same rules.
+        let mut routines = self.routines.clone();
+        // A repository unlisted since the run began has none: they no longer fire.
+        let still = |r: &&Routine| r.repo.as_ref().is_none_or(|path| self.repos.iter().any(|repo| repo.path == *path));
+        routines.set(listed.iter().filter(still).cloned().collect(), Vec::new());
+        let rows = routines.rows(|name| self.routine_run_of(name));
+        let row = |(entry, row): (&Entry, crate::routines::Row)| {
+            let Entry::Routine(r) = entry else { return None };
+            let schedule = match &r.trigger {
+                Trigger::Cron { pattern } => Some(pattern),
+                Trigger::Event { .. } => None,
+            };
+            let run = row.run.map(|run| json!({ "task": run.task, "level": run.level }));
+            Some(json!({
+                "name": r.label(), "repo": r.repo, "kind": row.kind, "schedule": schedule, "nextFire": row.next_fire,
+                "armed": row.armed, "paused": routines.paused, "unasked": row.bypass, "missed": row.missed, "run": run,
+            }))
+        };
+        routines.ordered().iter().zip(rows).filter_map(row).collect()
+    }
+}
+
+fn machine(m: &Listed) -> Value {
+    json!({
+        "name": m.name, "here": m.here, "os": m.os, "arch": m.arch, "state": m.state, "folders": m.folders,
+        "access": m.access, "runners": m.runners, "tasks": m.tasks, "cpu": m.cpu,
+        "cores": m.cores, "memory": m.memory, "ram": m.ram, "disk": m.disk, "stopsIn": m.lease_left,
+    })
+}
+
+fn pr(pr: &PrRow) -> Value {
+    json!({
+        "number": pr.number, "title": pr.title, "state": pr.state, "draft": pr.draft, "branch": pr.branch, "base": pr.base,
+        "checks": pr.checks, "folder": pr.folder, "task": pr.task, "url": pr.url,
+    })
 }
 
 fn repo(repo: &crate::repos::Repo) -> Value {
@@ -90,7 +149,7 @@ mod tests {
     /// `api.ts` says what each list gives: each field, and each word of a closed set.
     #[test]
     fn each_row_is_as_its_type_says() {
-        let mut m = asking();
+        let (mut m, here) = (asking(), Usage::default());
         let worktrees =
             vec![Worktree { name: "fix".into(), path: "/code/fix".into(), branch: Some("fix".into()), locked: true }];
         let app = Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees };
@@ -98,20 +157,23 @@ mod tests {
         for (ask, name) in
             [(Ask::Tasks, "Task"), (Ask::Repos, "ListedRepo"), (Ask::Agents, "Agent"), (Ask::Cards, "Card")]
         {
-            let rows = m.own_list(&ask).unwrap();
+            let rows = m.own_list(&ask, 20, &here).unwrap();
             assert_eq!(rows.as_array().unwrap().len(), 1, "{name}: {rows}");
             assert_eq!(fields(name), keys(&rows[0]), "{name}");
         }
-        assert_eq!(m.own_list(&Ask::Windows), None);
+        assert_eq!(m.own_list(&Ask::Windows, 20, &here), Err(Refused::Unavailable));
 
-        let repo = m.own_list(&Ask::Repos).unwrap()[0].clone();
+        let repo = m.own_list(&Ask::Repos, 20, &here).unwrap()[0].clone();
         let fix = json!({ "name": "fix", "folder": "/code/fix", "branch": "fix" });
         assert_eq!(repo, json!({ "name": "app", "folder": "/code/app", "branch": null, "worktrees": [fix] }));
-        let (task, card) = (m.own_list(&Ask::Tasks).unwrap()[0].clone(), m.own_list(&Ask::Cards).unwrap()[0].clone());
+        let (task, card) = (
+            m.own_list(&Ask::Tasks, 20, &here).unwrap()[0].clone(),
+            m.own_list(&Ask::Cards, 20, &here).unwrap()[0].clone(),
+        );
         assert_eq!((&task["card"], &card["card"], &card["task"]), (&json!(7), &json!(7), &task["id"]));
         assert_eq!(keys(&card["questions"][0]), fields("Question"));
         assert_eq!(keys(&card["questions"][0]["options"][0]), ["description", "label"].map(String::from).into());
-        let agent = m.own_list(&Ask::Agents).unwrap()[0].clone();
+        let agent = m.own_list(&Ask::Agents, 20, &here).unwrap()[0].clone();
         assert_eq!((&agent["state"], &agent["waitsFor"]), (&json!("waiting"), &json!("question")));
 
         use crate::model::remote_agents::Presence::*;
@@ -136,5 +198,96 @@ mod tests {
         assert_eq!(words("Agent", "waitsFor"), said(waits));
         assert_eq!(words("Agent", "station"), said(Station::DIAL));
         assert_eq!(words("Agent", "mood"), said([Mood::Thinking, Mood::Talking, Mood::Sent]));
+    }
+
+    #[test]
+    fn machines_routines_and_pull_requests_are_as_their_types_say() {
+        use crate::features::Features;
+        use crate::model::remote_prs::{CheckState, PrState};
+        use crate::prs::{Branch, Login, Named, Pr};
+        use crate::routines::{Armed, Level};
+        use crate::workers::Access;
+
+        let here = Usage { ram: Some((7, 10)), disk: Some((9, 10)), ..Default::default() };
+        let mut m = Model::default();
+        let worktrees =
+            vec![Worktree { name: "fix".into(), path: "/code/fix".into(), branch: Some("fix".into()), locked: false }];
+        let repo =
+            |name: &str, worktrees| Repo { name: name.into(), path: format!("/code/{name}"), branch: None, worktrees };
+        m.update(Action::SetRepos { repos: vec![repo("app", worktrees), repo("web", vec![])] }.sent_by(Origin::System));
+
+        let macs = m.own_list(&Ask::Machines, 20, &here).unwrap();
+        assert_eq!(fields("Machine"), keys(&macs[0]));
+        assert_eq!((&macs[0]["here"], &macs[0]["ram"]), (&json!(true), &json!({ "used": 7, "total": 10 })));
+        assert_eq!(macs[0]["disk"], json!({ "free": 9, "total": 10 }));
+        // Workers are listed with the flag on alone.
+        m.workers = crate::model::workers::tests::paired().workers;
+        let count = |m: &Model| m.own_list(&Ask::Machines, 20, &here).unwrap().as_array().unwrap().len();
+        assert_eq!(count(&m), 2);
+        let off = Features::all().with(Feature::Workers, false);
+        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
+        assert_eq!(count(&m), 1);
+
+        let routine = |name: &str, repo: Option<&str>, trigger| Routine {
+            name: name.into(),
+            file: format!("/r/{name}.md"),
+            repo: repo.map(String::from),
+            own: false,
+            trigger,
+            last_due: None,
+            next_fire: Some(2_000),
+            model: None,
+            pick: Default::default(),
+            agent: None,
+            effort: None,
+            permission: None,
+            body: "Made up.".into(),
+            hash: "h1".into(),
+        };
+        let listed = vec![
+            routine("ci", Some("/code/app"), Trigger::Cron { pattern: "0 * * * *".into() }),
+            routine("inbox", None, Trigger::Event { watch: true, every_ms: 60_000 }),
+            routine("gone", Some("/code/unlisted"), Trigger::Cron { pattern: "0 * * * *".into() }),
+        ];
+        // The section's own list is empty: nothing showed it.
+        let rows = m.own_list(&Ask::Routines(listed), 20, &here).unwrap();
+        assert_eq!(rows.as_array().unwrap().len(), 2, "{rows}");
+        assert_eq!(fields("Routine"), keys(&rows[0]));
+        let ci = (&rows[0]["name"], &rows[0]["repo"], &rows[0]["kind"], &rows[0]["schedule"]);
+        assert_eq!(ci, (&json!("ci"), &json!("/code/app"), &json!("cron"), &json!("0 * * * *")));
+        assert_eq!((&rows[1]["kind"], &rows[1]["schedule"]), (&json!("watch"), &Value::Null));
+
+        let open = Pr {
+            number: 7,
+            title: Some("Made up".into()),
+            head_ref_name: Some("fix".into()),
+            head_repository_owner: Some(Login { login: "o".into() }),
+            head_repository: Some(Named { name: "app".into() }),
+            ..Pr::default()
+        };
+        let branches = vec![Branch {
+            path: "/code/fix".into(),
+            name: "fix".into(),
+            slug: Some("o/app".into()),
+            ..Branch::default()
+        }];
+        m.update(Action::SetPrs { repo: "/code/app".into(), prs: vec![open], branches }.sent_by(Origin::System));
+        let repos = m.own_list(&Ask::Prs, 20, &here).unwrap();
+        assert_eq!(fields("RepoPrs"), keys(&repos[0]));
+        assert_eq!(fields("PullRequest"), keys(&repos[0]["prs"][0]));
+        assert_eq!((&repos[0]["repo"], &repos[0]["read"]), (&json!("/code/app"), &json!(true)));
+        assert_eq!(
+            (&repos[0]["prs"][0]["title"], &repos[0]["prs"][0]["folder"]),
+            (&json!("Made up"), &json!("/code/fix"))
+        );
+        assert_eq!(repos[1], json!({ "repo": "/code/web", "read": false, "prs": [] }));
+
+        assert_eq!(words("Machine", "access"), said([Access::Ask, Access::Auto, Access::Full]));
+        assert_eq!(words("Routine", "armed"), said([Armed::Off, Armed::On, Armed::Changed]));
+        let levels = [Level::Normal, Level::Critical, Level::Immediate, Level::Unassessed];
+        assert_eq!(words("Routine", "run"), said(levels));
+        assert_eq!(words("PullRequest", "state"), said([PrState::Open, PrState::Merged, PrState::Closed]));
+        let checks = [CheckState::Passing, CheckState::Failing, CheckState::Pending, CheckState::None];
+        assert_eq!(words("PullRequest", "checks"), said(checks));
     }
 }
