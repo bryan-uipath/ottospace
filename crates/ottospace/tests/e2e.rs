@@ -44767,7 +44767,21 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     // ⌘↵ pairs, the user's alone, once it has been on show a moment: not ↵ (it sent the code), nor a label.
     assert!(!sneak(&otto).1.contains_key("machines:pair"));
     // The list is the user's again: this test's look at the controls was a client's sneak mode over it.
-    otto.user_key("escape cmd-ctrl-e cmd-ctrl-e");
+    otto.user_key("escape cmd-ctrl-e");
+    // A name typed beside the digits, which a client's list brings up: Esc ends it, and is no "Doesn't match".
+    plus(&otto);
+    otto.user_key("escape");
+    let p = at(otto.control("space:0"), 0.4, 0.5);
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
+    }
+    otto.user_click(at(rect(&otto.drawn()["row_menu"]["items"][0]["rect"]), 0.5, 0.5));
+    otto.call(json!({"cmd": "key", "keys": "cmd-ctrl-e"}));
+    assert_eq!(otto.drawn()["mode"], "inline");
+    assert!(otto.control_opt("machines:pair").is_some(), "the digits are up");
+    otto.user_key("cmd-enter escape");
+    assert_eq!((&otto.drawn()["mode"], &otto.drawn()["machines"]["pairing"]), (&json!("list"), &json!("allowed")));
+    otto.user_key("cmd-ctrl-e cmd-ctrl-e");
     // The palette over the digits takes its own Esc: no "Doesn't match".
     otto.user_key("cmd-shift-p");
     assert!(!otto.drawn()["state"]["palette"].is_null());
