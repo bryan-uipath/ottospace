@@ -113,6 +113,8 @@ pub enum AppUse {
     Look,
     /// At See and act, on a web page: a click on a node of its tree (`web_click`).
     Click,
+    /// The pointer moved onto a node and left there (a `hover` step of `web_steps`).
+    Hover,
     /// Text typed into a field (`web_type`).
     Type,
     /// A key pressed: Enter, Tab, Escape, an arrow (`web_key`).
@@ -140,8 +142,8 @@ pub enum AppUse {
 impl AppUse {
     /// Its row shows a picture: a look's, or what it left there.
     pub fn pictured(self) -> bool {
-        use AppUse::{Click, Key, Look, Press, Read, Set, Type};
-        matches!(self, Look | Read | Press | Set | Click | Type | Key)
+        use AppUse::{Click, Hover, Key, Look, Press, Read, Set, Type};
+        matches!(self, Look | Read | Press | Set | Click | Hover | Type | Key)
     }
 
     pub fn verb(self) -> &'static str {
@@ -149,6 +151,7 @@ impl AppUse {
             AppUse::Read => "read",
             AppUse::Look => "looked at",
             AppUse::Click => "clicked in",
+            AppUse::Hover => "pointed in",
             AppUse::Type => "typed in",
             AppUse::Key => "pressed a key in",
             AppUse::Scroll => "scrolled",

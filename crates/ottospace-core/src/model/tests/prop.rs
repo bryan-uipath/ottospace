@@ -4991,6 +4991,7 @@ const MAKERS: &[Make] = &[
             AppUse::Read,
             AppUse::Look,
             AppUse::Click,
+            AppUse::Hover,
             AppUse::Type,
             AppUse::Key,
             AppUse::Scroll,

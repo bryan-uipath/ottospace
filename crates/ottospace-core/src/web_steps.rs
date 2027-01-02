@@ -90,6 +90,12 @@ pub enum Step {
         #[serde(default)]
         timeout_ms: Option<u64>,
     },
+    /// The pointer onto its target, left there: what shows under it stays for the next steps.
+    Hover {
+        target: Target,
+        #[serde(default)]
+        timeout_ms: Option<u64>,
+    },
     /// `replace`: what the field holds goes first.
     Type {
         target: Target,
@@ -148,6 +154,7 @@ impl Step {
     pub fn word(&self) -> &'static str {
         match self {
             Step::Click { .. } => "click",
+            Step::Hover { .. } => "hover",
             Step::Type { .. } => "type",
             Step::Key { .. } => "key",
             Step::Wait { .. } => "wait",
@@ -161,6 +168,7 @@ impl Step {
     pub fn used(&self) -> AppUse {
         match self {
             Step::Click { .. } => AppUse::Click,
+            Step::Hover { .. } => AppUse::Hover,
             Step::Type { .. } => AppUse::Type,
             Step::Key { .. } => AppUse::Key,
             Step::Wait { .. } => AppUse::Wait,
@@ -172,7 +180,10 @@ impl Step {
 
     pub fn target(&self) -> Option<&Target> {
         match self {
-            Step::Click { target, .. } | Step::Type { target, .. } | Step::Wait { target, .. } => Some(target),
+            Step::Click { target, .. }
+            | Step::Hover { target, .. }
+            | Step::Type { target, .. }
+            | Step::Wait { target, .. } => Some(target),
             Step::Read { target, .. } => target.as_ref(),
             Step::Key { .. } | Step::Snapshot | Step::Requests { .. } => None,
         }
@@ -182,6 +193,7 @@ impl Step {
     pub fn waits_ms(&self) -> u64 {
         match self {
             Step::Click { timeout_ms, .. }
+            | Step::Hover { timeout_ms, .. }
             | Step::Type { timeout_ms, .. }
             | Step::Wait { timeout_ms, .. }
             | Step::Read { timeout_ms, .. } => timeout_ms.unwrap_or(STEP_MS),
@@ -397,6 +409,7 @@ mod tests {
         assert!(check(&vec![Step::Snapshot; PICTURES_MOST + 1]).is_err());
         for (bad, why) in [
             (r#"{"do":"click","target":{}}"#, "needs a role"),
+            (r#"{"do":"hover","target":{}}"#, "needs a role"),
             (r#"{"do":"click","target":{"name":" "}}"#, "empty"),
             (r#"{"do":"click","target":{"ref":3,"name":"Run"}}"#, "by ref"),
             (r#"{"do":"wait","target":{"role":"dialog","exact":true}}"#, "exact"),
