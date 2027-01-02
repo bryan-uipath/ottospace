@@ -47,16 +47,14 @@ impl Workspace {
         };
         let reset = moved.then(|| {
             let click = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
-                let from = this.eased_view(at, this.model.city_view(at));
-                this.city_ease_from(at, from);
-                this.city_step(at, CameraStep::Reset, window, cx);
+                this.city_button(at, "reset", window, cx);
             };
             let icon = icon("icons/city-reset.svg", false);
             self.icon_button(format!("city:reset:{id}"), "Reset view", icon, click, cx).size(px(24.))
         });
         let follow = own.then(|| {
             let click = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
-                this.city_step(at, CameraStep::Follow, window, cx);
+                this.city_button(at, "follow", window, cx);
             };
             let icon = icon("icons/city-follow.svg", following);
             let button = self.icon_button(format!("city:follow:{id}"), tip, icon, click, cx);
@@ -89,6 +87,25 @@ impl Workspace {
             .children(layers)
             .children(follow)
             .into_any_element()
+    }
+
+    /// What its button `button` does: a click, or its label (then a menu's keys are on its first item).
+    pub(crate) fn city_button(&mut self, at: At, button: &str, window: &Window, cx: &mut Context<Self>) {
+        match button {
+            own if own.starts_with("own-") => self.city_own_button(at, own, window, cx),
+            "layers" => self.open_row_menu(MenuOf::CityLayers(at), true, window, cx),
+            "follow" => self.city_step(at, CameraStep::Follow, window, cx),
+            // A tour is answered by the user alone.
+            "tour" | "tour-show" | "tour-no" if self.input != Origin::User => {}
+            "tour" => self.city_step(at, CameraStep::Tour, window, cx),
+            "tour-show" => self.city_tour_show(at, window, cx),
+            "tour-no" => self.city_step(at, CameraStep::Decline, window, cx),
+            _ => {
+                let from = self.eased_view(at, self.model.city_view(at));
+                self.city_ease_from(at, from);
+                self.city_step(at, CameraStep::Reset, window, cx);
+            }
+        }
     }
 
     /// A tour on: its stops, and End. An agent's request for one: who, what, Show and ×. Else nothing.

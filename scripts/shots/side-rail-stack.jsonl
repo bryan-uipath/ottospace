@@ -1,0 +1,42 @@
+# The second display's code view of a branch pushed under another name (`fresh-walrus`, as `feature-store-take`): its
+# pull request's stack. Made-up content.
+{"env": {"OTTOSPACE_GH": "{ROOT}/gh", "OTTOSPACE_FEATURES": "side_rail,pr_threads,pr_post"}}
+{"write": "repos/notes/src/lib.rs", "text": "pub mod store;\n"}
+{"write": "repos/notes/README.md", "text": "# Notes\n"}
+{"write": "repos/notes/Cargo.lock", "text": "# made up\nversion = 3\n"}
+{"commit": "repos/notes", "remote": "git@github.com:o/notes.git"}
+{"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub struct Store {\n    next: u32,\n}\n"}
+{"write": "repos/notes/README.md", "text": "# Notes\n\nA made-up store.\n"}
+{"commit": "repos/notes", "branch": "store"}
+{"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub struct Store {\n    pub next: u32,\n}\n\nimpl Store {\n    pub fn new() -> Self {\n        Store { next: 1 }\n    }\n}\n"}
+{"write": "repos/notes/src/store_test.rs", "text": "use super::store::Store;\n\n#[test]\nfn a_store_starts_at_one() {\n    assert_eq!(Store::new().next, 1);\n}\n"}
+{"commit": "repos/notes", "branch": "store-new"}
+{"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub struct Store {\n    pub next: u32,\n}\n\nimpl Store {\n    pub fn new() -> Self {\n        Store { next: 1 }\n    }\n\n    pub fn take(&mut self) -> u32 {\n        self.next += 1;\n        self.next - 1\n    }\n}\n"}
+{"write": "repos/notes/src/lib.rs", "text": "pub mod store;\n#[cfg(test)]\nmod store_test;\n"}
+{"write": "repos/notes/Cargo.lock", "text": "# made up\nversion = 4\n"}
+{"commit": "repos/notes", "branch": "fresh-walrus"}
+{"write": "repos/notes/.git/refs/heads/feature-store-take", "text": "ref: refs/heads/fresh-walrus\n"}
+{"write": "repos/notes/.git/config", "text": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n[remote \"origin\"]\n\turl = git@github.com:o/notes.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"fresh-walrus\"]\n\tremote = origin\n\tmerge = refs/heads/feature-store-take\n"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/notes"}
+{"until": "repos_bar.0"}
+{"cmd": "open_repo", "path": "{ROOT}/repos/notes"}
+{"cmd":"displays_set","displays":[{"uid":"built-in","frame":[0,0,1600,1000],"scale":2},{"uid":"right","frame":[1600,0,1920,1080],"scale":1}],"main":"built-in"}
+{"until":"side_rail.side","is":"right"}
+{"cmd":"side_rail","at":[3519,500],"now":1000}
+{"cmd":"side_rail","at":[3519,500],"now":1200}
+{"until":"side_rail.out","is":true}
+{"settle":500}
+{"click":"side-rail:code"}
+{"until":"city.picture"}
+{"settle":4000}
+{"shot":"code"}
+{"click":"side-rail:stack:pr:2"}
+{"settle":3000}
+{"shot":"failing"}
+{"click":"side-rail:file-0"}
+{"settle":2500}
+{"shot":"description"}
+{"click":"side-rail:list"}
+{"click":"side-rail:stack:whole"}
+{"settle":3000}
+{"shot":"list"}

@@ -12,7 +12,7 @@ pub const DEFAULT_MS: u64 = 60_000;
 pub const MOST_MS: u64 = 300_000;
 /// Why a client's stop of the user's kind, or a stop of another's, is refused.
 pub const STOPS: &str =
-    "a task's agent starts a recording; it stops its own, the user by the mark, ottospace at the cap";
+    "a task's agent starts a recording; it stops its own, the user by the mark, Taloplex at the cap";
 
 /// One running: whose, and when its cap stops it (ms since 1970).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

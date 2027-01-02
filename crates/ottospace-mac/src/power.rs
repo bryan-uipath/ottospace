@@ -32,7 +32,7 @@ const LEVEL_ON: u32 = 255;
 const USER_ACTIVE_LOCAL: u32 = 0;
 /// As `super-caffeinate`: user activity said again before idle lock's shortest wait.
 const ACTIVITY_EVERY: Duration = Duration::from_secs(240);
-const NAME: &str = "ottospace: stay awake";
+const NAME: &str = "Taloplex: stay awake";
 
 /// One assertion of `kind`, released on drop.
 struct Assertion(u32);

@@ -7,7 +7,7 @@ use std::io::{self, Read, Write};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 #[cfg(not(target_os = "macos"))]
 use std::process::Child;
-use std::process::{ChildStdin, Command, Stdio};
+use std::process::{ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -22,7 +22,7 @@ use crate::{Event, Input, Process, Untrusted, Wire};
 const STDERR_TAIL: usize = 4096;
 
 /// A lock that a panicked thread left behind is still the state: take it.
-fn lock<T: ?Sized>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub fn lock<T: ?Sized>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -63,14 +63,109 @@ fn kill_group(group: &i32, reaped: &Mutex<bool>) -> io::Result<()> {
     }
 }
 
+/// A child with everything it started, killed as one.
+#[derive(Clone)]
+pub struct Tree {
+    /// Its process group: its own id. Killing it ends the tools and servers it started too.
+    group: Group,
+    /// True once it is reaped: its id may then name another group, so nothing is killed.
+    reaped: Arc<Mutex<bool>>,
+}
+
+impl Tree {
+    pub fn kill(&self) -> io::Result<()> {
+        kill_group(&self.group, &self.reaped)
+    }
+
+    /// True once it has exited and nothing more can be killed.
+    pub fn reaped(&self) -> bool {
+        *lock(&self.reaped)
+    }
+}
+
+/// How a child ends: its code or signal, and the end of its stderr.
+pub struct Ending {
+    exit: Receiver<(Option<i32>, Option<i32>)>,
+    /// Read after the exit, not joined: a process that kept stderr open must not hold the end back.
+    tail: Arc<Mutex<Vec<u8>>>,
+    tailing: Option<thread::JoinHandle<()>>,
+}
+
+impl Ending {
+    /// Waits for the exit: the code, the signal, stderr's last words.
+    pub fn wait(self) -> (Option<i32>, Option<i32>, Untrusted) {
+        let (code, signal) = self.exit.recv().unwrap_or_default();
+        // Given half a second to arrive: a process left behind may hold stderr open.
+        for _ in 0..50 {
+            if self.tailing.as_ref().is_none_or(thread::JoinHandle::is_finished) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        (code, signal, Untrusted::new(&String::from_utf8_lossy(&lock(&self.tail)), STDERR_TAIL))
+    }
+}
+
+/// A child started for any protocol: the driver's, or a language server's (`ottospace-lsp`).
+pub struct Launched {
+    pub pid: u32,
+    pub stdin: Option<ChildStdin>,
+    pub stdout: Option<ChildStdout>,
+    pub tree: Tree,
+    pub ending: Ending,
+}
+
+/// Starts `command` as `Driver::spawn` does, and leaves its stdin and stdout to the caller.
+pub fn launch(command: Command) -> io::Result<Launched> {
+    #[cfg(target_os = "macos")]
+    return watch(crate::session::spawn(&command, true)?);
+    #[cfg(not(target_os = "macos"))]
+    watch(spawn_std(command)?)
+}
+
+/// `command` started by std, in a group of its own.
+fn spawn_std(mut command: Command) -> io::Result<Child> {
+    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    // A session of its own, so its group too, and no controlling terminal: an interactive
+    // login shell (`zsh -i`) cannot take the terminal ottospace was started from.
+    // SAFETY: `setsid` is async-signal-safe and touches no memory of ours.
+    #[cfg(unix)]
+    unsafe {
+        command.pre_exec(|| if libc::setsid() == -1 { Err(io::Error::last_os_error()) } else { Ok(()) });
+    }
+    #[cfg(windows)]
+    windows::prepare(&mut command);
+    let child = command.spawn()?;
+    #[cfg(target_os = "macos")]
+    let child = Child::from(child);
+    Ok(child)
+}
+
+/// Waits for `child` on a thread and keeps the end of its stderr.
+fn watch(mut child: Child) -> io::Result<Launched> {
+    let pid = child.id();
+    #[cfg(unix)]
+    let group = i32::try_from(pid).map_err(|_| io::Error::other("pid out of range"))?;
+    #[cfg(windows)]
+    let group = Arc::new(windows::Job::adopt(&mut child)?);
+    let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+    let tree = Tree { group, reaped: Arc::new(Mutex::new(false)) };
+    let (exit_tx, exit) = mpsc::channel();
+    let waiting = tree.clone();
+    thread::spawn(move || {
+        let _ = exit_tx.send(wait(child, waiting.group, &waiting.reaped));
+    });
+    let tail = Arc::new(Mutex::new(Vec::new()));
+    let keeping = tail.clone();
+    let tailing = stderr.map(|stderr| thread::spawn(move || keep_tail(stderr, &keeping)));
+    Ok(Launched { pid, stdin, stdout, tree, ending: Ending { exit, tail, tailing } })
+}
+
 /// One running agent CLI.
 pub struct Driver {
-    /// The CLI's process group: its own id. Killing it ends the tools and servers it started too.
-    group: Group,
+    tree: Tree,
     /// The CLI's process id, as spawned.
     pid: u32,
-    /// True once the CLI is reaped: its id may then name another group, so nothing is killed.
-    reaped: Arc<Mutex<bool>>,
     /// `None` once stopped.
     writes: Option<Writes>,
     protocol: Arc<Mutex<dyn Wire>>,
@@ -87,64 +182,28 @@ impl Driver {
     /// process group of its own, and writes the protocol's opening lines. On macOS `command` may have
     /// no `pre_exec`: `session::spawn` cannot see it.
     pub fn spawn(command: Command, protocol: impl Wire) -> io::Result<Self> {
-        #[cfg(target_os = "macos")]
-        return Self::drive(crate::session::spawn(&command, true)?, protocol);
-        #[cfg(not(target_os = "macos"))]
-        Self::spawn_std(command, protocol)
+        Ok(Self::drive(launch(command)?, protocol))
     }
 
     /// As `spawn`, through std, which keeps `command`'s own `pre_exec` and so forks: never in the app,
     /// which has Chromium loaded.
-    pub fn spawn_std(mut command: Command, protocol: impl Wire) -> io::Result<Self> {
-        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        // A session of its own, so its group too, and no controlling terminal: an interactive
-        // login shell (`zsh -i`) cannot take the terminal ottospace was started from.
-        // SAFETY: `setsid` is async-signal-safe and touches no memory of ours.
-        #[cfg(unix)]
-        unsafe {
-            command.pre_exec(|| if libc::setsid() == -1 { Err(io::Error::last_os_error()) } else { Ok(()) });
-        }
-        #[cfg(windows)]
-        windows::prepare(&mut command);
-        let child = command.spawn()?;
-        #[cfg(target_os = "macos")]
-        let child = Child::from(child);
-        Self::drive(child, protocol)
+    pub fn spawn_std(command: Command, protocol: impl Wire) -> io::Result<Self> {
+        Ok(Self::drive(watch(spawn_std(command)?)?, protocol))
     }
 
-    fn drive(mut child: Child, protocol: impl Wire) -> io::Result<Self> {
-        let pid = child.id();
-        #[cfg(unix)]
-        let group = i32::try_from(child.id()).map_err(|_| io::Error::other("pid out of range"))?;
-        #[cfg(windows)]
-        let group = Arc::new(windows::Job::adopt(&mut child)?);
-        let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+    fn drive(child: Launched, protocol: impl Wire) -> Self {
+        let Launched { pid, stdin, stdout, tree, ending } = child;
         let (writes, queue) = mpsc::channel();
-        if let Some(stdin) = child.stdin.take() {
+        if let Some(stdin) = stdin {
             thread::spawn(move || write(stdin, queue));
         }
         let protocol: Arc<Mutex<dyn Wire>> = Arc::new(Mutex::new(protocol));
-        let reaped = Arc::new(Mutex::new(false));
-        let (exit_tx, exit) = mpsc::channel();
-        #[cfg(unix)]
-        let (ending, killed) = (group, group);
-        #[cfg(windows)]
-        let (ending, killed) = (group.clone(), group.clone());
-        let waiting = reaped.clone();
-        thread::spawn(move || {
-            let _ = exit_tx.send(wait(child, ending, &waiting));
-        });
         let opening = lock(&protocol).opening();
         let (tx, events) = mpsc::channel();
-        // Read after the exit, not joined: a process that kept stderr open must not hold `Exited` back.
-        let tail = Arc::new(Mutex::new(Vec::new()));
-        let keeping = tail.clone();
-        let tailing = stderr.map(|stderr| thread::spawn(move || keep_tail(stderr, &keeping)));
         let _ = writes.send(Some(opening));
-        let (reading, replies, killing) = (protocol.clone(), writes.clone(), reaped.clone());
-        let kill = move || drop(kill_group(&killed, &killing));
-        thread::spawn(move || read(stdout, &reading, &replies, &tx, (&tail, tailing), &exit, kill));
-        Ok(Self { group, pid, reaped, writes: Some(writes), protocol, events })
+        let (reading, replies, killing) = (protocol.clone(), writes.clone(), tree.clone());
+        thread::spawn(move || read(stdout, &reading, &replies, &tx, ending, &killing));
+        Self { tree, pid, writes: Some(writes), protocol, events }
     }
 }
 
@@ -181,7 +240,7 @@ fn keep_tail(mut stderr: impl Read, tail: &Mutex<Vec<u8>>) {
 }
 
 /// The next bytes read, retrying when a signal cut a read short. `None` at the end or on an error.
-fn read_some(from: &mut impl Read, buffer: &mut [u8]) -> Option<usize> {
+pub fn read_some(from: &mut impl Read, buffer: &mut [u8]) -> Option<usize> {
     loop {
         match from.read(buffer) {
             Ok(0) => return None,
@@ -198,9 +257,8 @@ fn read(
     protocol: &Mutex<dyn Wire>,
     writes: &Writes,
     tx: &Sender<Event>,
-    (tail, tailing): (&Mutex<Vec<u8>>, Option<thread::JoinHandle<()>>),
-    exit: &Receiver<(Option<i32>, Option<i32>)>,
-    kill: impl Fn(),
+    ending: Ending,
+    tree: &Tree,
 ) {
     let mut lines = Lines::new(MAX_LINE);
     let mut each = |line: Line| {
@@ -211,7 +269,7 @@ fn read(
             // A request too long to read cannot be answered, and the CLI would wait on it for
             // good: the session ends instead.
             Line::Oversized(head) if lock(protocol).awaits_answer(&head) => {
-                kill();
+                let _ = tree.kill();
                 let error = Event::Error { kind: "oversized_request".into(), retrying: false };
                 crate::Output { events: vec![error], replies: vec![] }
             }
@@ -232,15 +290,7 @@ fn read(
     }
     lines.finish().into_iter().for_each(&mut each);
     let _ = writes.send(None);
-    let (code, signal) = exit.recv().unwrap_or_default();
-    // Stderr's last words, given half a second to arrive: a process left behind may hold it open.
-    for _ in 0..50 {
-        if tailing.as_ref().is_none_or(thread::JoinHandle::is_finished) {
-            break;
-        }
-        thread::sleep(Duration::from_millis(10));
-    }
-    let stderr = Untrusted::new(&String::from_utf8_lossy(&lock(tail)), STDERR_TAIL);
+    let (code, signal, stderr) = ending.wait();
     let _ = tx.send(Event::Exited { code, signal, stderr });
 }
 
@@ -267,13 +317,13 @@ impl Process for Driver {
 
     /// Kills the CLI's whole process group: its shell commands and MCP servers with it.
     fn kill(&mut self) -> io::Result<()> {
-        kill_group(&self.group, &self.reaped)
+        self.tree.kill()
     }
 
     /// True once the CLI has exited and been reaped: maybe before `Exited`, which waits for the end
     /// of stdout, and a process it left in another group may hold that open.
     fn reaped(&self) -> bool {
-        *lock(&self.reaped)
+        self.tree.reaped()
     }
 
     fn machine(&self) -> Option<ottospace_core::workers::WorkerId> {

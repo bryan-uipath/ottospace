@@ -1,0 +1,407 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rain on the roofs</title>
+<style>
+  :root { --ink:#d9dbf0; --dim:#8b8db3; --line:rgba(150,150,215,.16); --mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace; }
+  * { box-sizing:border-box }
+  html,body { margin:0; height:100%; overflow:hidden; background:#080817; color:var(--ink); font:12px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif }
+  canvas { position:fixed; inset:0; width:100vw; height:100vh; display:block }
+  .pane { position:fixed; top:112px; background:rgba(13,13,30,.8); border:1px solid var(--line); border-radius:8px; overflow:hidden; display:flex; flex-direction:column }
+  .pane header { flex:none; height:28px; padding:0 12px; display:flex; align-items:center; gap:8px; color:var(--dim); border-bottom:1px solid var(--line); white-space:nowrap }
+  .pane header b { font-weight:600; color:var(--ink) }
+  .pane header i { width:7px; height:7px; border-radius:2px; background:var(--c) }
+  .pane header span { margin-left:auto; color:#ffb547 }
+  .pane pre { flex:1; min-height:0; margin:0; padding:10px 14px 12px; display:flex; flex-direction:column; justify-content:flex-end; font:12.5px/1.55 var(--mono); color:#d3d5ea; overflow:hidden }
+  .pane pre div { flex:none; white-space:pre; overflow:hidden; text-overflow:ellipsis }
+  .pane .d { color:#9698ba } .pane .n { color:#ffb547 }
+  .nopanes .pane { display:none }
+  #strip { position:fixed; right:0; bottom:0; left:0; height:34px; padding:0 28px; display:flex; align-items:center; justify-content:flex-end; gap:18px; color:var(--dim); font-size:11.5px; white-space:nowrap }
+  #meter { margin-right:auto; font:11px var(--mono); font-variant-numeric:tabular-nums }
+  button { font:inherit; color:var(--dim); background:none; border:0; padding:4px 7px; border-radius:5px; cursor:pointer }
+  button:hover { color:var(--ink) }
+  button:focus-visible { outline:1px solid #a79bff }
+  button[aria-pressed=true], button[aria-expanded=true] { color:var(--ink); background:rgba(150,150,220,.15) }
+  #rates { display:flex; gap:2px }
+  #proposal { position:fixed; right:28px; bottom:44px; width:430px; max-height:calc(100vh - 80px); overflow:auto; padding:20px 24px; border-radius:10px; background:rgba(17,17,38,.97); border:1px solid rgba(150,150,215,.24); font-size:13px; line-height:1.52; color:#c3c5de }
+  #proposal h1 { margin:0 0 8px; font-size:16px; font-weight:600; color:#eeeefb; letter-spacing:-.01em }
+  #proposal p { margin:0 0 9px } #proposal p:last-child { margin:0 }
+  #proposal b { color:#eeeefb; font-weight:600 } #proposal .amber { color:#ffb547 }
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Files as a skyline; edits fall on their roofs as rain"></canvas>
+<div id="panes"></div>
+<aside id="proposal" hidden>
+  <h1>Rain on the roofs</h1>
+  <p>The code city from the front. Each file is one fixed column: its building below, sky above, name underground. Each agent has a lane at the top. <b>The rain is the uncommitted diff.</b></p>
+  <p><b>Edit</b>: the added code writes itself down onto the roof and stays. Older lines pack into one bar each; removed lines drain in, leaving notches. Speed is constant, so a longer fall is a bigger edit.<br>
+  <b>Read</b>: a hairline to the roof.<br>
+  <b>Search</b>: a sweep along the agent’s lane; hits hang short.<br>
+  <b>Shell</b>: words in the lane.<br>
+  <b>Commit</b>: loose text sinks in; the building takes the change.<br>
+  <b class="amber">Needs you</b>: the question stops in mid-air, amber.</p>
+  <p><b>A glance.</b> Vertical is one file, horizontal is many. Colour is the agent; brightness is how recent. Text in the sky is uncommitted work; a clear sky, all committed.</p>
+  <p><b>With the city.</b> An alternative view, sharing its order and heights. Not a layer: two projections would fight. Beyond 200 files, a column is a closed folder.</p>
+  <p><b>Cost.</b> One instanced draw from one glyph atlas. The picture ages by events, not by clock, so at rest it is finished: no frames.</p>
+  <p><b>Rejected.</b> Looping rain: motion without news. Upright glyphs: code nobody can read. Red and green: agents already own colour. Fading with time: it needs frames, and forgets while you are away.</p>
+</aside>
+<div id="strip">
+  <span id="meter"></span>
+  <span id="rates" role="group" aria-label="Event rate"></span>
+  <button id="motion" aria-pressed="false">Reduce Motion</button>
+  <button id="showpanes" aria-pressed="true">Panes</button>
+  <button id="prop" aria-expanded="false">Proposal</button>
+</div>
+<script>
+'use strict';
+// ---------- made-up repository: always the same order, so a file is always at the same place
+let rs = 7;
+const rnd = () => { rs = rs + 0x6D2B79F5 | 0; let t = Math.imul(rs ^ rs >>> 15, 1 | rs); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+const pick = a => a[rnd() * a.length | 0], int = (a, b) => a + (rnd() * (b - a + 1) | 0);
+const REPO = {
+  'berth': ['rs', 'assign berth claim conflict draft fender gate lease lib mooring occupancy overlap pilot quay release slot window'],
+  'chart': ['rs', 'bathy buoy contour datum depth grid layer legend lib marker project raster shoal sounding tile zoom'],
+  'crew': ['rs', 'badge duty handover lib muster rest roster shift skill swap watch'],
+  'db': ['sql', '001_ports 002_berths 003_tides 004_vessels 005_crew 006_manifests 007_alerts 008_tide_index 009_drop_legacy seed'],
+  'docs': ['md', 'alerts berths deploy glossary onboarding overview tides runbook'],
+  'gauge': ['rs', 'adc calibrate drift filter lib noise probe reading sampler sensor serial smoothing station'],
+  'ledger': ['rs', 'account charge currency dues entry export invoice journal lib party rate receipt settle tax'],
+  'manifest': ['rs', 'cargo container customs declare hazmat lib line parse schema seal validate weight'],
+  'radio': ['rs', 'ais channel codec decode encode frame lib nmea packet queue retry squelch'],
+  'server': ['rs', 'auth cache config error health jobs limits lib main metrics middleware routes session socket state trace'],
+  'tests': ['rs', 'berth_flow chart_tiles crew_shift fixtures ledger_close manifest_parse radio_decode tide_edge vessel_track'],
+  'tide': ['rs', 'almanac constituent curve epoch extrema fit forecast harmonic interp lib moon phase surge table'],
+  'vessel': ['rs', 'beam class course draught hull identity lib position registry speed track turn'],
+  'web': ['ts', 'alerts api app berth-board chart-view clock crew-list dial format hooks keymap ledger-view map router search settings shell sparkline store table theme tide-strip toast vessel-card'],
+  'worker': ['rs', 'batch cron dispatch drain lib notify outbox poll retry schedule'],
+};
+const files = [], folders = [];
+for (const [name, [ext, stems]] of Object.entries(REPO)) {
+  const folder = { name, i: folders.length, from: files.length, to: 0, seq: -1e9 };
+  for (const stem of stems.split(' ')) files.push({ i: files.length, stem, ext, name: stem + '.' + ext, folder, lines: Math.round(24 + Math.pow(rnd(), 2.2) * 900),
+    x: 0, h: null, ticks: [], cuts: 0, cutAt: 0, run: null, ghost: null, drain: null, read: null, hit: null, going: null, cap: null, seq: -1e9, agent: 0, dirty: -1 });
+  folder.to = files.length - 1; folders.push(folder);
+}
+const CODE = {
+  rs: [['let level = self.last;', 'let level = self.smooth(raw, 0.2);'], ['if t > end { break }', 'if t >= end { break }'], ['', 'pub fn {s}_at(&self, t: Epoch) -> Metres {'],
+    ['.unwrap()', '.ok_or(Error::Missing("{s}"))?'], ['for i in 0..n {', 'for (i, h) in harmonics.iter().enumerate() {'], ['', '#[derive(Clone, Debug, PartialEq)]'],
+    ['', 'assert_eq!(high.at, epoch("04:12"));'], ['fn new() -> Self {', 'fn new(cfg: &Config) -> Self {'], ['', 'self.cache.insert(key, {s}.clone());'],
+    ['self.items.push(x);', 'self.items.extend(batch.drain(..));'], ['', 'let Some(slot) = self.free(len) else { return None };'], ['', 'tracing::warn!(?err, "{s} skipped");'],
+    ['Duration::from_secs(5)', 'Duration::from_millis(cfg.poll_ms)'], ['', 'impl From<Raw> for {S} {'], ['return Err(e);', 'return Err(e.context("reading {s}"));'], ['', 'rows.sort_by_key(|r| r.at);']],
+  ts: [['const w = 320', 'const w = useWidth(ref)'], ['', 'export function {S}({ at, level }: Props) {'], ['onClick={go}', 'onClick={() => go(berth.id)}'], ['', 'const next = tides.find(t => t.at > now)'],
+    ['any', 'Record<PortId, Tide[]>'], ['', "if (!res.ok) throw new ApiError(res.status)"], ['', 'useEffect(() => socket.on("tide", put), [])'], ['', 'return <Dial value={level} max={range} />']],
+  sql: [['', 'create index tides_port_at on tides (port_id, at);'], ['level real', 'level numeric(6,3) not null'], ['', 'alter table berths add column fender text;'], ['', "where at > now() - interval '2 days'"]],
+  md: [['', 'Run `tw deploy --port saltmere` twice.'], ['Tides are hourly.', 'Tides are sampled every six minutes.'], ['', '## When a gauge drifts'], ['', 'Page the harbour desk first.']],
+};
+const camel = s => s.replace(/^\d+_/, '').replace(/(^|[-_])(\w)/g, (_, a, c) => c.toUpperCase());
+const line = (s, f) => s.replace('{s}', f.stem.replace(/-/g, '_')).replace('{S}', camel(f.stem));
+
+// ---------- agents. No amber here: amber alone means "needs you"
+const rgb = h => { const n = parseInt(h.slice(1), 16); return n >> 16 | n & 0xff00 | (n & 255) << 16; };
+const mix = (a, b, t) => { let o = 0; for (const s of [0, 8, 16]) o |= Math.round((a >> s & 255) + ((b >> s & 255) - (a >> s & 255)) * t) << s; return o; };
+const WHITE = rgb('#ffffff'), AMBER = rgb('#ffb547'), GLASS = rgb('#8d8fe0'), INK = rgb('#b9bbdf');
+const ramp = c => Array.from({ length: 9 }, (_, i) => mix(c, WHITE, i / 10));   // [0] pure to [8] nearly white
+const agents = [
+  { name: 'wren', hex: '#6fd3ff', home: ['tide', 'gauge'], tree: 'tide-smoothing' },
+  { name: 'moth', hex: '#b69cff', home: ['web', 'server'], tree: 'berth-board' },
+  { name: 'fable', hex: '#ff8cc3', home: ['berth', 'db', 'ledger'], tree: 'drop-legacy-dues' },
+  { name: 'newt', hex: '#63dcc0', home: ['radio', 'vessel', 'manifest'], tree: 'ais-retry' },
+].map((a, i) => ({ ...a, i, ramp: ramp(rgb(a.hex)), file: null, x0: 0, moveAt: -1e6, act: null, sweep: -1e6, commit: null, need: null, fallen: null, plan: [], hold: 0 }));
+const AMBERS = ramp(AMBER);
+
+// ---------- renderer: instanced quads and one glyph atlas, as a wgpu port would have it
+const canvas = document.getElementById('c');
+const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, powerPreference: 'low-power' });
+if (!gl) document.body.textContent = 'This mockup needs WebGL 2.';
+const SOLID = 0, DOWN = 1, UP = 2, TEXT = 3, SPINE = 4, GLOW = 5, SKY = 6;
+const VS = `#version 300 es
+layout(location=0) in vec4 r; layout(location=1) in uint m; layout(location=2) in vec4 c;
+uniform vec2 S; uniform vec4 A;            // A: code cell w,h  label cell w,h
+out vec2 q; out vec2 uv; flat out uint k; out vec4 col;
+void main(){ q=vec2(gl_VertexID&1,gl_VertexID>>1); k=m&15u; col=c; uint g=m>>4u; vec2 cell=vec2(g%32u,g/32u);
+  if(k==4u) uv=(cell+vec2(q.y,1.-q.x))*A.xy;                      // a book spine: reads downwards
+  else uv=vec2(0.,A.y*3.)+(cell+q)*A.zw;
+  vec2 p=(r.xy+q*r.zw)/S*2.-1.; gl_Position=vec4(p.x,-p.y,0,1); }`;
+const FS = `#version 300 es
+precision highp float; in vec2 q; in vec2 uv; flat in uint k; in vec4 col; uniform sampler2D T; out vec4 o;
+void main(){ float a=col.a; vec3 c=col.rgb;
+  if(k==1u) a*=mix(.12,1.,q.y*q.y); else if(k==2u) a*=(1.-q.y)*(1.-q.y);
+  else if(k==3u||k==4u) a*=texelFetch(T,ivec2(uv),0).a;
+  else if(k==5u){ float d=max(0.,1.-length(q*2.-1.)); o=vec4(c*a*d*d,0); return; }   // light: added, covers nothing
+  else if(k==6u){ float n=fract(sin(dot(gl_FragCoord.xy,vec2(12.99,78.23)))*43758.5)/255.;
+    c=mix(vec3(.026,.026,.074),vec3(.071,.062,.165),smoothstep(.05,.88,q.y)); c=mix(c,vec3(.031,.029,.078),smoothstep(.0,.03,q.y-a)); o=vec4(c+n,1); return; }
+  o=vec4(c*a,a); }`;
+const prog = gl.createProgram();
+for (const [t, s] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, FS]]) { const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw gl.getShaderInfoLog(x); gl.attachShader(prog, x); }
+gl.linkProgram(prog); gl.useProgram(prog);
+const MAX = 40000, STRIDE = 24, mem = new ArrayBuffer(MAX * STRIDE), F = new Float32Array(mem), U = new Uint32Array(mem);
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, mem.byteLength, gl.DYNAMIC_DRAW);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, STRIDE, 0);
+gl.enableVertexAttribArray(1); gl.vertexAttribIPointer(1, 1, gl.UNSIGNED_INT, STRIDE, 16);
+gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, true, STRIDE, 20);
+for (const i of [0, 1, 2]) gl.vertexAttribDivisor(i, 1);
+gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+let n = 0;
+function quad(x, y, w, h, meta, c, a) {
+  if (a < .004 || n >= MAX) return;
+  const i = n++ * 6; F[i] = x; F[i + 1] = y; F[i + 2] = w; F[i + 3] = h; U[i + 4] = meta;
+  U[i + 5] = (c | (a >= 1 ? 255 : a * 255) << 24) >>> 0;
+}
+
+// ---------- layout, in device pixels, glyphs on whole pixels
+let D = 1, W = 0, H = 0, pitch = 0, cw = 0, ch = 0, lw = 0, lh = 0, ground = 0, folderY = 0, skyTop = 0, tallest = 0, allNames = true;
+const laneY = i => Math.round((12 + 20 * (i + 1)) * D), LEFT = 28;
+function layout() {
+  D = Math.min(window.devicePixelRatio || 1, 3); W = canvas.width = Math.round(innerWidth * D); H = canvas.height = Math.round(innerHeight * D);
+  const gap = Math.max(5, innerWidth / 190) * D, m = LEFT * D;
+  pitch = (W - 2 * m - gap * (folders.length - 1)) / files.length;
+  for (const f of files) f.x = Math.round(m + f.i * pitch + f.folder.i * gap + pitch / 2);
+  const size = Math.min(11.5 * D, Math.max(8.5 * D, pitch * .95)), label = 11.5 * D, fam = 'px ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace';
+  allNames = pitch >= size * .92;
+  const g = document.createElement('canvas'), x = g.getContext('2d');
+  x.font = size + fam; cw = Math.max(1, Math.round(x.measureText('M').width)); ch = Math.ceil(size * 1.3);
+  x.font = label + fam; lw = Math.round(x.measureText('M').width); lh = Math.ceil(label * 1.35);
+  g.width = 32 * Math.max(cw, lw); g.height = 3 * (ch + lh); x.fillStyle = '#fff'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  for (let i = 0; i < 96; i++) for (const [w, h, y0, s, wt] of [[cw, ch, 0, size, 500], [lw, lh, 3 * ch, label, 400]]) {
+    x.save(); x.font = wt + ' ' + s + fam; x.beginPath(); x.rect(i % 32 * w, y0 + (i >> 5) * h, w, h); x.clip();
+    x.fillText(String.fromCharCode(32 + i), (i % 32 + .5) * w, y0 + ((i >> 5) + .5) * h); x.restore();
+  }
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, g);
+  for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, p, gl.NEAREST);
+  gl.viewport(0, 0, W, H);
+  gl.uniform2f(gl.getUniformLocation(prog, 'S'), W, H); gl.uniform4f(gl.getUniformLocation(prog, 'A'), cw, ch, lw, lh);
+  folderY = H - 36 * D - lh; ground = folderY - 10 * D - 15 * cw - 8 * D; skyTop = laneY(agents.length - 1) + 22 * D; tallest = (ground - skyTop) * .24;
+}
+const tall = lines => Math.round(6 * D + Math.sqrt(Math.min(lines, 1100) / 1100) * tallest);
+
+// ---------- the picture's time. It ages by events (seq), never by the clock, so rest is truly still
+let seq = 0, shown = 0, now = 0, until = 0, reduce = false;
+const FAR = -1e6, SPEED = 1.25;                       // CSS px a ms, the same for every drop
+const clamp = t => t < 0 ? 0 : t > 1 ? 1 : t, ease = t => 1 - Math.pow(1 - clamp(t), 3);
+const at = d => reduce ? FAR : now + d, last = t => { if (t > until) until = t; };
+const fresh = (s, k) => Math.exp(-Math.max(0, shown - s) / k);
+
+const WEAK = /[(){}\[\];,.:&|<>"'`#\/]/;
+function makeRun(lines, agent, t0) {
+  const codes = [], weight = [], ends = [];
+  lines.forEach((l, j) => { if (j) { codes.push(0); weight.push(0); } for (const c of l) { codes.push(Math.min(95, Math.max(0, c.charCodeAt(0) - 32))); weight.push(WEAK.test(c) ? .62 : 1); } ends.push(codes.length); });
+  return { codes, weight, ends, agent, t0, seq, lines: lines.length };
+}
+const room = f => Math.max(8, Math.floor((ground - roofH(f) - pileH(f) - skyTop - 14 * D) / cw));
+function fit(run, cap) { let k = 0; for (const e of run.ends) if (e <= cap) k = e; return k || Math.min(cap, run.codes.length); }
+const tickP = f => Math.min(3 * D, 96 * D / Math.max(1, f.ticks.length));
+const pileH = f => f.ticks.length ? Math.round(f.ticks.length * tickP(f)) + 3 * D : 0;
+const roofH = f => f.h ? f.h.a === null ? tall(f.h.b) : tall(f.h.a) + (tall(f.h.b) - tall(f.h.a)) * ease((now - f.h.t) / 420) : tall(f.lines);
+const above = f => f.run ? fit(f.run, room(f)) * cw + 4 * D : 0;
+// a thread starts at its agent's lane, or under the lanes' words where those are
+const cloud = (f, a) => f.x < 460 * D ? laneY(agents.length - 1) + 6 * D : laneY(a.i);
+
+// ---------- events
+function touch(f, a) { f.seq = seq; f.agent = a.i; f.folder.seq = seq; }
+function go(a, f) { a.x0 = markX(a); a.file = f; a.moveAt = at(0); last(now + 300); }
+const markX = a => a.file ? a.x0 + (a.file.x - a.x0) * ease((now - a.moveAt) / 280) : LEFT * D;
+const say = (a, mark, text, tail) => { a.act = { text: mark + ' ' + text, tail: tail || '', t0: at(0), seq }; last(now + text.length * 9 + 200); };
+const EVENTS = {
+  read(a, { f }) { go(a, f); touch(f, a); f.read = { agent: a.i, seq, t0: at(120) }; last(now + 700 + H / D / SPEED); tell(a, 'd', '  read  ' + path(f)); },
+  search(a, { q, hits }) {
+    say(a, '/', q, hits.length + ' files'); a.sweep = at(0); last(now + 900);
+    for (const f of hits) { f.hit = { agent: a.i, seq, t0: at(f.x / W * 520) }; if (f.dirty < 0) { f.seq = Math.max(f.seq, seq - 12); f.agent = a.i; } }
+    tell(a, 'd', '  grep  "' + q + '"  ' + hits.length + ' files');
+  },
+  edit(a, { f, plus, minus, extra }) {
+    go(a, f); touch(f, a); f.dirty = a.i;
+    if (f.run) { f.ghost = { run: f.run, t: at(0), y: ground - roofH(f) - pileH(f) - above(f), n: fit(f.run, room(f)) }; for (let i = 0; i < f.run.lines; i++) f.ticks.push(a.i); }
+    let wait = 100;
+    if (minus.length) { f.drain = { run: makeRun([minus[0]], a.i, 0), t: at(60) }; f.cuts += minus.length; f.cutAt = at(260); wait = 330; }
+    for (let i = 0; i < extra; i++) f.ticks.push(a.i);
+    f.run = makeRun(plus, a.i, at(wait)); f.net = (f.net || 0) + plus.length + extra - minus.length;
+    last(now + wait + H / D / SPEED + 900);
+    tell(a, '', '  edit  ' + path(f) + '  +' + (plus.length + extra) + ' -' + minus.length); if (minus[0]) tell(a, 'd', '      - ' + minus[0]); tell(a, '', '      + ' + plus[0]);
+  },
+  shell(a, { cmd }) { say(a, '$', cmd, 'running'); tell(a, '', '$ ' + cmd); },
+  done(a, { result }) { if (a.act) a.act.tail = result; last(now + 50); tell(a, 'd', '  ' + result); },
+  commit(a, { msg }) {
+    const set = files.filter(f => f.dirty === a.i); if (!set.length) return;
+    const x0 = set[0].x, x1 = set[set.length - 1].x, span = Math.max(1, x1 - x0), dur = 260 + span / W * 700;
+    a.commit = { x0, x1, t: at(0), dur, seq }; say(a, '=', msg, set.length + ' files');
+    for (const f of set) {
+      const t = at((f.x - x0) / span * dur), y = ground - roofH(f) - pileH(f) - above(f);
+      f.going = { ticks: f.ticks, tp: tickP(f), cuts: f.cuts, run: f.run, n: f.run ? fit(f.run, room(f)) : 0, y, roof: ground - roofH(f), t };
+      f.h = { a: f.lines, b: Math.max(8, f.lines + (f.net || 0) * 3), t: t }; f.lines = f.h.b;
+      f.cap = { agent: a.i, seq, t }; f.ticks = []; f.cuts = 0; f.net = 0; f.run = f.ghost = f.drain = null; f.dirty = -1; touch(f, a);
+    }
+    last(now + dur + 600); tell(a, '', '  commit  ' + msg + '  (' + set.length + ' files)');
+  },
+  need(a, { f, q }) { go(a, f); touch(f, a); a.need = { f, run: makeRun([q], a.i, at(150)), q }; a.act = null; last(now + 150 + q.length * cw / D / SPEED + 700); tell(a, 'n', '? ' + q); badge(a); },
+  answer(a) { a.fallen = { ...a.need, t: at(0) }; a.need = null; last(now + 520); touch(a.fallen.f, a); tell(a, 'd', '> yes, go on'); badge(a); },
+};
+
+// ---------- one frame
+function spine(run, x, y, count, alpha, colors, head, white) {
+  const left = Math.round(x - ch / 2), tail = 230 * D;
+  for (let i = 0; i < count; i++) {
+    const g = run.codes[i]; if (!g) continue;
+    const cy = y + i * cw, d = head - cy; if (d < 0) break;
+    const hot = d < tail ? 1 - d / tail : 0;
+    quad(left, cy, ch, cw, SPINE | g << 4, colors[Math.max(white, Math.round(hot * 8))], Math.min(1, (alpha + (1 - alpha) * hot) * run.weight[i]));
+  }
+}
+function words(s, x, y, c, a, limit) { const k = Math.min(s.length, limit); for (let i = 0; i < k; i++) { const g = s.charCodeAt(i) - 32; if (g > 0 && g < 96) quad(x + i * lw, y, lw, lh, TEXT | g << 4, c, a); } return x + s.length * lw; }
+function drop(x, y, colors) { quad(x - 15 * D, y - 22 * D, 30 * D, 44 * D, GLOW, colors[1], .5); quad(x - D, y - 12 * D, 2 * D, 12 * D, DOWN, colors[8], 1); }
+
+function draw() {
+  n = 0; const px = Math.max(1, Math.round(D)), bar = Math.max(3, Math.round(pitch - 2.5 * D)), half = Math.round(bar / 2);
+  quad(0, 0, W, H, SKY, 0, ground / H);
+  // lanes: one agent each, always at the same height
+  for (const a of agents) {
+    const y = laneY(a.i), c = a.need ? AMBERS : a.ramp; quad(LEFT * D, y, W - 2 * LEFT * D, px, SOLID, c[0], a.need ? .3 : .13);
+    const s = clamp((now - a.sweep) / 520); if (s < 1) quad(s * W - 260 * D, y - px, 260 * D, 2 * px, SOLID, c[3], .55 * (1 - s * .5));
+    if (a.file) { const x = markX(a); quad(x - 5 * D, y - D, 10 * D, 2 * D + px, SOLID, c[4], 1); quad(x - 20 * D, y - 20 * D, 40 * D, 40 * D, GLOW, c[0], .28); }
+  }
+  // buildings: a file's length, the city's own height
+  for (const f of files) {
+    const x = f.x - half, h = roofH(f), top = ground - h, c = agents[f.agent].ramp, lit = fresh(f.seq, 16);
+    quad(x, top, bar, h, UP, GLASS, .26); quad(x, top, bar, h, SOLID, GLASS, .09); quad(x, top, bar, px, SOLID, lit > .05 ? c[1] : GLASS, .3 + .6 * lit);
+    if (f.cap && now >= f.cap.t) { const k = fresh(f.cap.seq, 26); quad(x, top, bar, Math.min(h, 34 * D), UP, c[0], .5 * k); quad(x, ground + 2 * D, bar, 2 * px, SOLID, agents[f.cap.agent].ramp[1], .75 * k); }
+    // removed lines: notches cut into the roof
+    if (f.cuts && now >= f.cutAt) { const p = Math.min(3 * D, (h - 3 * D) / f.cuts), e = Math.max(px, 2 * D); for (let i = 0; i < f.cuts; i++) { const y = Math.round(top + 4 * D + i * p); quad(x, y, e, 2 * px, SOLID, c[2], .75); quad(x + bar - e, y, e, 2 * px, SOLID, c[2], .75); } }
+  }
+  for (const d of folders) {
+    const x = files[d.from].x - half, w = files[d.to].x + half - x, lit = fresh(d.seq, 14); quad(x, ground, w, px, SOLID, GLASS, .55);
+    words(d.name, x, folderY, INK, .42 + .5 * lit, Math.max(3, Math.floor((w + 6 * D) / lw)));
+  }
+  // threads: reads reach the roof, search hits hang short
+  for (const f of files) {
+    const rest = ground - roofH(f) - pileH(f) - above(f);
+    if (f.read) {
+      const k = fresh(f.read.seq, 13), a = agents[f.read.agent], y0 = cloud(f, a), y = y0 + (now - f.read.t0) * SPEED * D;
+      if (k < .03) f.read = null; else if (y > y0) { quad(f.x, y0, px, Math.min(y, rest) - y0, DOWN, a.ramp[1], .62 * k); if (y < rest) drop(f.x, y, a.ramp); }
+    }
+    if (f.hit) { const k = fresh(f.hit.seq, 15), a = agents[f.hit.agent], y0 = cloud(f, a), g = ease((now - f.hit.t0) / 260); if (k < .03) f.hit = null; else { quad(f.x, y0, px, 74 * D * g, UP, a.ramp[2], .8 * k * g); quad(f.x - D, y0 + 74 * D * g - 2 * D, 2 * D + px, 2 * D + px, SOLID, a.ramp[3], .75 * k * g); } }
+  }
+  // loose lines: what is not committed yet
+  for (const f of files) {
+    const x = f.x - half, roof = ground - roofH(f), top = roof - pileH(f), c = agents[f.agent].ramp;
+    if (f.ticks.length) { const p = tickP(f), k = .42 + .4 * fresh(f.seq, 14); for (let i = 0; i < f.ticks.length; i++) quad(x, Math.round(roof - 3 * D - i * p), bar, Math.max(px, Math.min(2 * D, p * .7)), SOLID, agents[f.ticks[i]].ramp[1], k); }
+    if (f.ghost) { const e = (now - f.ghost.t) / 260; if (e >= 1) f.ghost = null; else spine(f.ghost.run, f.x, f.ghost.y + ease(e) * 50 * D, f.ghost.n, .5 * (1 - e), c, 1e9, 0); }
+    if (f.drain) {  // a removed line runs down through the roof
+      const r = f.drain.run, e = (now - f.drain.t) / 340, len = Math.min(r.codes.length, 30) * cw; if (e >= 1) f.drain = null;
+      else if (e >= 0) for (let i = 0; i * cw < len; i++) { const y = top - len + i * cw + e * e * len; if (y < top) quad(Math.round(f.x - ch / 2), y, ch, cw, SPINE | r.codes[i] << 4, INK, .55); }
+    }
+    if (f.run) {
+      const r = f.run, a = agents[r.agent], k = fit(r, room(f)), len = k * cw, y = Math.round(top - 4 * D - len), y0 = cloud(f, a), head = y0 + (now - r.t0) * SPEED * D, age = fresh(r.seq, 10);
+      if (head > y0) { spine(r, f.x, y, k, .5 + .4 * age, a.ramp, head, Math.round(age * 4)); if (head < top) drop(f.x, head, a.ramp); }
+    }
+    if (f.going) {
+      const g = f.going, e = (now - g.t) / 340; if (e >= 1) f.going = null; else {
+        const k = ease(e), q = 1 - k;
+        for (let i = 0; i < g.ticks.length; i++) quad(x, g.roof - 3 * D - i * g.tp * q, bar, Math.min(2 * D, g.tp * .7), SOLID, c[2], .8 * q);
+        if (g.run) for (let i = 0; i < g.n; i++) if (g.run.codes[i]) { const y = g.y + i * cw; quad(Math.round(f.x - ch / 2), y + (g.roof - y) * k, ch, cw, SPINE | g.run.codes[i] << 4, c[3], .75 * q); }
+      }
+    }
+  }
+  // names underground. In a narrow window only the lately touched, newest first
+  if (allNames) for (const f of files) name(f); else {
+    const taken = []; for (const f of files.filter(f => fresh(f.seq, 18) > .06 || f.dirty >= 0).sort((a, b) => b.seq - a.seq)) if (taken.every(x => Math.abs(x - f.x) >= ch * .74)) { taken.push(f.x); name(f); }
+  }
+  for (const a of agents) {
+    const y = laneY(a.i) - lh, c = a.need ? AMBERS : a.ramp; let x = words(a.name, LEFT * D, y, c[2], .95, 99) + lw;
+    if (a.need) words('needs you: ' + a.need.q, x, y, c[1], .95, 60);
+    else if (a.act) { const k = Math.floor((now - a.act.t0) / 9); x = words(a.act.text, x, y, INK, .78, k); if (k > a.act.text.length) words(a.act.tail, x + lw, y, c[1], .8, 99); }
+    if (a.commit) { const e = (now - a.commit.t) / a.commit.dur; if (e < 1) { const x = a.commit.x0 + (a.commit.x1 - a.commit.x0) * e; quad(a.commit.x0, ground + 2 * D, x - a.commit.x0, 2 * px, SOLID, c[1], .35); quad(x - 40 * D, ground - 38 * D, 80 * D, 80 * D, GLOW, c[1], .7); } else a.commit = null; }
+    // a question: rain that stopped in mid-air
+    if (a.need) {
+      const f = a.need.f, r = a.need.run, y0 = skyTop + 6 * D, roof = ground - roofH(f), top = roof - pileH(f) - above(f), k = Math.min(r.codes.length, Math.max(8, Math.floor((top - y0 - 30 * D) / cw))), s = cloud(f, a), head = s + (now - r.t0) * SPEED * D, stop = y0 + k * cw;
+      if (head > s) { quad(f.x, s, px, Math.min(head, y0 - 4 * D) - s, SOLID, AMBER, .6); spine(r, f.x, y0, k, 1, AMBERS, head, 1); quad(f.x - half, roof, bar, 2 * px, SOLID, AMBER, 1); if (head < stop) drop(f.x, head, AMBERS); else quad(f.x - D, stop + 5 * D, 2 * D + px, 2 * D + px, SOLID, AMBER, 1); }
+    }
+    if (a.fallen) { const e = (now - a.fallen.t) / 480; if (e >= 1) a.fallen = null; else spine(a.fallen.run, a.fallen.f.x, skyTop + 6 * D + e * e * 380 * D, a.fallen.run.codes.length, 1 - e, AMBERS, 1e9, 1); }
+  }
+  gl.bufferSubData(gl.ARRAY_BUFFER, 0, F, 0, n * 6);
+  gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
+}
+function name(f) {
+  const k = fresh(f.seq, 18), need = agents.some(a => a.need && a.need.f === f), c = need ? AMBER : k > .05 || f.dirty >= 0 ? agents[f.agent].ramp[3] : INK, a = need ? 1 : Math.max(.24 + .72 * k, f.dirty >= 0 ? .6 : 0);
+  const s = f.name, m = Math.min(s.length, 15); for (let i = 0; i < m; i++) quad(Math.round(f.x - ch / 2), ground + 9 * D + i * cw, ch, cw, SPINE | s.charCodeAt(i) - 32 << 4, c, a);
+}
+
+// ---------- the loop runs only while something moves
+let raf = 0, asked = [], cost = [], queue = [];
+function wake() { if (raf) return; raf = requestAnimationFrame(frame); asked.push(performance.now()); meterSoon(); }
+function apply(e) { seq++; EVENTS[e.kind](e.a, e); }
+function frame(t) {
+  const t0 = performance.now(), dt = Math.min(50, t - (frame.t || t) || 16); frame.t = t; raf = 0; now = t0;
+  for (const e of queue) apply(e); queue.length = 0;
+  shown = reduce || seq - shown < .02 ? seq : shown + (seq - shown) * (1 - Math.exp(-dt / 130));
+  draw(); cost.push(performance.now() - t0); if (cost.length > 60) cost.shift();
+  if (!reduce && (now < until || shown !== seq)) wake(); else frame.t = 0;
+}
+const meter = document.getElementById('meter'); let meterT = 0;
+function meterSoon() { if (!meterT) meterT = setTimeout(() => { meterT = 0; const p = performance.now(); asked = asked.filter(t => p - t < 1000); const ms = cost.reduce((a, b) => a + b, 0) / Math.max(1, cost.length); meter.textContent = ms.toFixed(2) + ' ms script a frame, ' + String(asked.length).padStart(3) + ' frames in the last second'; meter.dataset.ms = ms; meter.dataset.frames = asked.length; if (asked.length) meterSoon(); }, 200); }
+
+// ---------- panes
+const path = f => f.folder.name + '/' + f.name, panesEl = document.getElementById('panes');
+[[2.5, 34, 52], [39, 27.5, 40], [69, 28.5, 47]].forEach(([l, w, h], i) => {
+  const a = agents[i], p = document.createElement('section'); p.className = 'pane'; p.style.cssText = `left:${l}%;width:${w}%;height:${h}%;--c:${a.hex}`;
+  p.innerHTML = `<header><i></i><b>${a.name}</b>${a.tree}<span></span></header><pre></pre>`; panesEl.append(p); a.pre = p.querySelector('pre'); a.badge = p.querySelector('span');
+});
+function tell(a, cls, text) { if (!a.pre) return; const d = document.createElement('div'); d.className = cls; d.textContent = text; a.pre.append(d); if (a.pre.childElementCount > 48) a.pre.firstChild.remove(); }
+function badge(a) { if (a.badge) a.badge.textContent = a.need ? 'needs you' : ''; }
+
+// ---------- the simulated agents: search, read, edit, run, commit; sometimes one asks
+const QUERIES = ['tide_at', 'legacy_dues', 'fn retry', 'BerthId', 'poll_ms', 'unwrap()', 'Epoch::now', 'useWidth'];
+const CMDS = ['cargo test -p tide', 'cargo clippy', 'npm run check', 'tw migrate --dry-run', 'cargo test berth_flow', 'cargo bench decode'];
+const MSGS = [['smooth gauge noise before the fit', 'close the window on the hour'], ['berth board fits narrow windows', 'cache the session lookup'], ['charge dues from the ledger', 'free a berth when its slot ends'], ['retry AIS frames once', 'name the missing vessel']];
+const ASKS = ['Two tide tables disagree: keep almanac?', 'Hide berths with no vessel?', 'Drop the table legacy_dues? 214 rows', 'Raise the retry limit from 3 to 8?'];
+const near = a => { const h = pick(a.home), all = files.filter(f => !agents.some(b => b.need && b.need.f === f) && (rnd() < .82 ? f.folder.name === h : true) && (f.dirty < 0 || f.dirty === a.i)); return pick(all.length ? all : files.filter(f => f.dirty < 0)); };
+let sinceAsk = 0;
+function plan(a) {
+  const p = [() => { const w = pick(QUERIES), h = files.filter(() => rnd() < .05); return { kind: 'search', q: w, hits: h }; }], seen = [];
+  const read = () => { const f = near(a); seen.push(f); return { kind: 'read', f }; };
+  const edit = () => {
+    let f = rnd() < .6 && seen.length ? pick(seen.slice(-3)) : near(a); if (f.dirty >= 0 && f.dirty !== a.i) f = near(a);
+    const plus = [], minus = [], k = int(1, 3); for (let i = 0; i < k; i++) { const [m, q] = pick(CODE[f.ext]); if (plus.includes(line(q, f))) continue; plus.push(line(q, f)); if (m) minus.push(line(m, f)); }
+    return { kind: 'edit', f, plus, minus, extra: rnd() < .4 ? int(2, 14) : 0 };
+  };
+  const run = () => ({ kind: 'shell', cmd: pick(CMDS) }), ok = r => () => ({ kind: 'done', result: r });
+  for (let i = int(2, 4); i--;) p.push(read);
+  for (let r = int(4, 6); r--;) { for (let i = int(1, 3); i--;) p.push(edit); p.push(read); }
+  p.push(run, ok(rnd() < .3 ? 'exit 1' : 'ok'), edit, edit, run, ok('ok'), () => ({ kind: 'commit', msg: pick(MSGS[a.i]) }));
+  if (!agents.some(b => b.asking) && rnd() < .4 && seq - sinceAsk > 50) { a.asking = true; p.splice(int(4, 8), 0, () => ({ kind: 'need', f: pick(files.filter(f => f.dirty < 0 && f.folder.name === a.home[0])) || near(a), q: ASKS[a.i] })); }
+  return p;
+}
+function step() {
+  for (const a of agents) if (a.need && seq - a.askedAt > 26) { a.asking = false; sinceAsk = seq; return { kind: 'answer', a }; }
+  const a = pick(agents.filter(a => !a.need && !a.waiting)); if (!a.plan.length) a.plan = plan(a);
+  const e = a.plan.shift()(); e.a = a; if (e.kind === 'need') a.askedAt = seq; return e;
+}
+const RATES = { still: 0, quiet: 6000, normal: 650, busy: 130 }; let rate = 'normal', timer = 0;
+function schedule() { clearTimeout(timer); if (RATES[rate]) timer = setTimeout(() => { if (!document.hidden) { queue.push(step()); wake(); } schedule(); }, RATES[rate] * (.5 + rnd())); }
+
+// ---------- controls. The hash sets them too: #busy,still-motion,nopanes
+const $ = id => document.getElementById(id), rates = $('rates');
+for (const r of Object.keys(RATES)) { const b = document.createElement('button'); b.textContent = r; b.dataset.rate = r; b.onclick = () => setRate(r); rates.append(b); }
+function setRate(r) { rate = r; for (const b of rates.children) b.setAttribute('aria-pressed', b.dataset.rate === r); schedule(); }
+function setMotion(on) { reduce = on; $('motion').setAttribute('aria-pressed', on); if (on) { shown = seq; now = performance.now(); finish(); } wake(); }
+// Reduce Motion chosen mid-fall: everything is where it was going
+function finish() { for (const f of files) { for (const k of ['run', 'read', 'hit']) if (f[k]) f[k].t0 = FAR; for (const k of ['going', 'ghost', 'drain', 'cap', 'h']) if (f[k]) f[k].t = FAR; f.cutAt = FAR; } for (const a of agents) { a.moveAt = a.sweep = FAR; if (a.act) a.act.t0 = FAR; if (a.need) a.need.run.t0 = FAR; if (a.commit) a.commit.t = FAR; if (a.fallen) a.fallen.t = FAR; } }
+function setPanes(on) { document.body.classList.toggle('nopanes', !on); $('showpanes').setAttribute('aria-pressed', on); }
+$('motion').onclick = () => setMotion(!reduce); $('showpanes').onclick = () => setPanes(document.body.classList.contains('nopanes'));
+$('prop').onclick = () => { const p = $('proposal'); p.hidden = !p.hidden; $('prop').setAttribute('aria-expanded', !p.hidden); };
+addEventListener('keydown', e => { if (e.key === 'Escape' && !$('proposal').hidden) $('prop').click(); });
+addEventListener('resize', () => { layout(); wake(); });
+
+// open on a day already under way: the same first picture every time
+layout(); reduce = true; now = performance.now(); sinceAsk = -100;
+for (let i = 0; i < 150; i++) apply(step());
+if (!agents.some(a => a.need)) { const a = agents[2]; a.asking = true; a.askedAt = seq; apply({ kind: 'need', a, f: files.find(f => f.dirty < 0 && f.folder.name === 'db'), q: ASKS[2] }); }
+finish(); shown = seq; until = 0;
+const hash = location.hash.slice(1).split(',');
+setMotion(hash.includes('still-motion') || matchMedia('(prefers-reduced-motion: reduce)').matches);
+setPanes(!hash.includes('nopanes')); setRate(hash.find(h => h in RATES) || 'normal');
+</script>
+</body>
+</html>

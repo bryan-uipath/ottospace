@@ -1,0 +1,17 @@
+# The Tasks section by machine (`workers` flag): this Mac, atlas (a task done there), studio, then a removed
+# machine's; then atlas's Done line open and this Mac folded.
+{"cmd": "split", "kind": "empty"}
+{"section": "tasks"}
+{"settle": 300}
+{"shot": "state"}
+{"click": "tasks-view:machine"}
+{"settle": 300}
+{"shot": "machine"}
+{"click": "task-machine-done:atlas"}
+{"click": "task-machine:"}
+{"settle": 300}
+{"shot": "folded"}
+# A wider sidebar: the switch is in the header.
+{"drag": {"rect": "overlays.sidebar"}, "at": [1, 0.5], "by": [90, 0]}
+{"settle": 500}
+{"shot": "wide"}

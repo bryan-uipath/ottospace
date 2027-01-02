@@ -12,7 +12,7 @@ use ottospace_core::web_steps::{FAILED_NODES, NAMED_MOST, READ_NODES, Step, TIME
 use ottospace_core::{Action, Origin, PaneId};
 use serde_json::{Value, json};
 
-use super::{NO_PAGE, STEPPING, Tells, WebAct, ghost, keep_ghost, web_act, web_read};
+use super::{NO_PAGE, STEPPING, Tells, WebAct, ghost, keep_ghost, picture_page, web_act, web_read};
 use crate::pass::Pass;
 use crate::{Workspace, control, now_ms};
 
@@ -47,21 +47,31 @@ struct Page {
 /// A read of the page that ended past its step's time.
 const LATE: &str = "the page was not read in time";
 
+/// The user's pointer wins: it ended a list's hover.
+const HOVER_LOST: &str = "the user's pointer moved over the page and ended the hover";
+
 /// Why a step is not done; `again`: it may be yet. `matches`: the nodes its target fits, if many.
+/// `options`: a `<select>`'s, when none or several fit.
 struct Miss {
     why: String,
     again: bool,
     matches: Vec<Value>,
+    options: Option<Vec<String>>,
 }
 
 impl Miss {
     fn again(why: impl Into<String>) -> Self {
-        Self { why: why.into(), again: true, matches: Vec::new() }
+        Self { why: why.into(), again: true, matches: Vec::new(), options: None }
     }
 
     fn never(why: impl Into<String>) -> Self {
         Self { again: false, ..Self::again(why) }
     }
+}
+
+/// Whether a list's one picture may be this step's: a snapshot has its own.
+fn pictured(step: &Step) -> bool {
+    step.used().pictured() && step.used() != AppUse::Look
 }
 
 /// A node as a step's result names it, by the keys `app_read` uses.
@@ -109,6 +119,8 @@ impl Workspace {
         let run = Run { pane, task, pass, stops: self.model.stops(task), status };
         cx.spawn_in(window, async move |this, cx| {
             let until = Instant::now() + Duration::from_millis(limit);
+            // An earlier list's hover is not this one's.
+            let _ = this.update(cx, |this, _| this.web.hover(pane, false));
             let answer = run.all(&this, cx, &steps, (until, limit)).await;
             STEPPING.with_borrow_mut(|stepping| stepping.remove(&pane));
             let _ = reply.send(answer);
@@ -135,10 +147,12 @@ impl Run {
         (until, limit): (Instant, u64),
     ) -> String {
         let (mut done, mut left, mut failed) = (Vec::new(), READ_NODES, None);
-        for step in steps {
+        let mut last = None;
+        for (n, step) in steps.iter().enumerate() {
             let started = Instant::now();
+            let at = this.update(cx, |this, _| this.looks.used_at()).unwrap_or_default();
             let ran = match started < until {
-                true => self.step(this, cx, step, until, &mut left).await,
+                true => self.step(this, cx, (step, at), until, &mut left).await,
                 false => Err(Miss::never(format!("the list's {limit} ms were up before it"))),
             };
             match ran {
@@ -146,13 +160,26 @@ impl Run {
                     said["do"] = step.word().into();
                     said["ms"] = (started.elapsed().as_millis() as u64).into();
                     done.push(said);
+                    if pictured(step) {
+                        last = Some((at, step.used() != AppUse::Read));
+                        // The list's last: now, before a wait after it lets the page change.
+                        if !steps[n + 1..].iter().any(pictured) {
+                            self.picture_last(this, cx, last.take());
+                        }
+                    }
                 }
-                Err(miss) => {
+                Err(mut miss) => {
+                    // What it looked for may have shown only under the pointer.
+                    if miss.why != HOVER_LOST && self.hover_lost(this, cx) {
+                        miss.why = format!("{}; {HOVER_LOST}", miss.why);
+                    }
                     failed = Some((step, miss));
                     break;
                 }
             }
         }
+        // It ended before another: the last one done.
+        self.picture_last(this, cx, last);
         // What the page looks like now, for the step that failed.
         let page = match failed {
             Some(_) => self.look(this, cx, Instant::now() + FAILED_READ).await.ok(),
@@ -161,7 +188,7 @@ impl Run {
         let ran = done.len();
         // Asked again of every step before anything read is given: gone meanwhile, none of it is.
         let may = this.update(cx, |this, _| steps.iter().try_for_each(|step| this.step_may(self, step.used())));
-        if let Err(why) = may.unwrap_or_else(|_| Err("ottospace is closing".into())) {
+        if let Err(why) = may.unwrap_or_else(|_| Err("Taloplex is closing".into())) {
             return control::error(&format!("stopped after {ran} of {} steps: {why}", steps.len()));
         }
         let mut captured = json!({ "untrusted": true, "warning": ottospace_core::capture::WARNING, "steps": done });
@@ -170,6 +197,9 @@ impl Run {
             answer["failed"] = json!({ "step": ran + 1, "do": step.word(), "why": miss.why });
             if !miss.matches.is_empty() {
                 captured["matches"] = miss.matches.into();
+            }
+            if let Some(options) = miss.options {
+                captured["options"] = options.into();
             }
             if let Some(page) = page {
                 // The part its target is in, if it names one there; else the page.
@@ -190,17 +220,28 @@ impl Run {
         answer.to_string()
     }
 
+    fn hover_lost(&self, this: &WeakEntity<Workspace>, cx: &mut AsyncWindowContext) -> bool {
+        this.read_with(cx, |this, _| this.web.hover_lost(self.pane)).unwrap_or(false)
+    }
+
+    /// The one picture a list leaves the user, on its last read's or act's row (its time, and whether an act).
+    fn picture_last(&self, this: &WeakEntity<Workspace>, cx: &mut AsyncWindowContext, last: Option<(u64, bool)>) {
+        let Some((at, acted)) = last else { return };
+        let (of, row) = (this.clone(), (self.task, self.pane, at));
+        cx.spawn(async move |cx| picture_page(&of, cx, row, acted).await).detach();
+    }
+
     /// One step: its row in the task's conversation, then it, tried until it is done or its time is up.
-    /// `left`: the nodes the list's reads may still give.
+    /// `at`: that row's time. `left`: the nodes the list's reads may still give.
     async fn step(
         &self,
         this: &WeakEntity<Workspace>,
         cx: &mut AsyncWindowContext,
-        step: &Step,
+        (step, at): (&Step, u64),
         until: Instant,
         left: &mut usize,
     ) -> Result<Value, Miss> {
-        let (what, at) = (step.used(), now_ms());
+        let what = step.used();
         let begun = this.update_in(cx, |this, window, cx| {
             let may = this.step_may(self, what);
             let refused = may.as_ref().err().cloned();
@@ -226,9 +267,18 @@ impl Run {
                 let listed =
                     this.update(cx, |this, _| this.listed_requests(self.pane, pattern.as_deref(), None, false));
                 let (requests, total) = closing(listed)?.ok_or_else(|| Miss::never(NO_PAGE))?;
-                return Ok(json!({ "total": total, "requests": requests }));
+                let mut listed = json!({ "total": total, "requests": requests });
+                if let Some(why) = closing(this.read_with(cx, |this, _| this.crashed(self.pane)))? {
+                    listed["crashed"] = why.into();
+                }
+                return Ok(listed);
             }
-            Step::Click { .. } | Step::Type { .. } | Step::Wait { .. } | Step::Read { .. } => {}
+            Step::Click { .. }
+            | Step::Hover { .. }
+            | Step::Type { .. }
+            | Step::Select { .. }
+            | Step::Wait { .. }
+            | Step::Read { .. } => {}
         }
         let started = Instant::now();
         let until = until.min(started + Duration::from_millis(step.waits_ms()));
@@ -283,6 +333,8 @@ impl Run {
                 Some(WebAct::Type { node: node.reference?, text: text.clone(), replace: *replace, shown: true })
             }
             Step::Click { button, .. } => Some(WebAct::Click(node.reference?, *button)),
+            Step::Hover { .. } => Some(WebAct::Hover(node.reference?)),
+            Step::Select { option, .. } => Some(WebAct::Select(node.reference?, option.clone())),
             _ => None,
         };
         match step {
@@ -306,13 +358,17 @@ impl Run {
                 *left = left.saturating_sub(read["count"].as_u64().unwrap_or_default() as usize);
                 Ok(read)
             }
-            Step::Click { target, .. } | Step::Type { target, .. } => {
+            Step::Click { target, .. }
+            | Step::Hover { target, .. }
+            | Step::Type { target, .. }
+            | Step::Select { target, .. } => {
                 let node = the_one(target)?;
                 // Past the cut there may be another: only a ref is sure to be the one.
                 if cut_short && target.reference.is_none() {
                     return Err(Miss::again(format!("not known to be the only one{past}: name it by ref")));
                 }
-                if node.enabled == Some(false) {
+                // A disabled one still shows its tooltip.
+                if node.enabled == Some(false) && step.used() != AppUse::Hover {
                     return Err(Miss::again("its target is disabled"));
                 }
                 let act = act(node).ok_or_else(|| Miss::again("its target has no ref"))?;
@@ -350,8 +406,12 @@ impl Run {
             ghost(&of, cx, run.pane, (run.task, run.pass.as_ref()), tells, sent, ok).await;
         })
         .detach();
-        let note = acted.map_err(|undone| Miss { again: undone.early, ..Miss::again(undone.why) })?;
+        let note =
+            acted.map_err(|undone| Miss { again: undone.early, options: undone.options, ..Miss::again(undone.why) })?;
         cx.background_executor().timer(SETTLE).await;
+        if what == AppUse::Hover && self.hover_lost(this, cx) {
+            return Err(Miss::never(HOVER_LOST));
+        }
         Ok(note)
     }
 
@@ -388,5 +448,5 @@ impl Run {
 }
 
 fn closing<T>(asked: gpui::Result<T>) -> Result<T, Miss> {
-    asked.map_err(|_| Miss::never("ottospace is closing"))
+    asked.map_err(|_| Miss::never("Taloplex is closing"))
 }

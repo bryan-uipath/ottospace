@@ -1,0 +1,87 @@
+# The second display's code view while its stack is pushed to on GitHub, each case and its line: ↻ asks, Update moves the
+# branch checked out, Fetch stack brings the others. `stage` says what the stand-in gh pushes. Made-up content.
+{"env": {"OTTOSPACE_GH": "{ROOT}/gh", "OTTOSPACE_FEATURES": "side_rail", "OTTOSPACE_PRS_WATCH": "1"}}
+{"write": "repos/notes/src/lib.rs", "text": "pub mod store;\n"}
+{"write": "repos/notes/README.md", "text": "# Notes\n"}
+{"commit": "repos/notes", "remote": "git@github.com:o/notes.git"}
+{"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub struct Store {\n    next: u32,\n}\n"}
+{"commit": "repos/notes", "branch": "store"}
+{"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub struct Store {\n    pub next: u32,\n}\n"}
+{"commit": "repos/notes", "branch": "store-new"}
+{"write": "repos/notes/docs/store.md", "text": "# The store\n\nMade up.\n"}
+{"commit": "repos/notes", "branch": "store-docs"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/notes"}
+{"until": "repos_bar.0"}
+{"cmd": "open_repo", "path": "{ROOT}/repos/notes"}
+{"cmd":"displays_set","displays":[{"uid":"built-in","frame":[0,0,1600,1000],"scale":2},{"uid":"right","frame":[1600,0,1920,1080],"scale":1}],"main":"built-in"}
+{"until":"side_rail.side","is":"right"}
+{"cmd":"side_rail","at":[3519,500],"now":1000}
+{"cmd":"side_rail","at":[3519,500],"now":1200}
+{"until":"side_rail.out","is":true}
+{"settle":500}
+{"click":"side-rail:code"}
+{"until":"city.picture"}
+{"until":"rail_review.stack.fresh","is":"current"}
+{"settle":4000}
+{"shot":"current"}
+{"write":"gh-down","text":"x"}
+{"until":"rail_review.stack.fresh","is":"unread"}
+{"settle":800}
+{"shot":"unread"}
+{"remove":"gh-down"}
+{"until":"rail_review.stack.fresh","is":"current"}
+{"write":"stage","text":"own"}
+{"click":"side-rail:refresh"}
+{"until":"rail_review.stack.update","is":"offered"}
+{"settle":1500}
+{"shot":"own"}
+{"write":"repos/notes/README.md","text":"# Notes\n\nMine, not committed.\n"}
+{"until":"rail_review.stack.update","is":"uncommitted","timeout_ms":40000}
+{"settle":1500}
+{"shot":"uncommitted"}
+{"write":"repos/notes/README.md","text":"# Notes\n"}
+{"until":"rail_review.stack.update","is":"offered","timeout_ms":40000}
+{"write":"stage","text":"down"}
+{"click":"side-rail:refresh"}
+{"until":"rail_review.refreshing","is":false}
+{"click":"side-rail:stack:update"}
+{"until":"rail_review.stack.update","is":"failed"}
+{"settle":800}
+{"shot":"failed"}
+{"click":"side-rail:stack:update:why"}
+{"until":"rail_review.stack.update_why","is":true}
+{"settle":800}
+{"shot":"failed-open"}
+{"write":"stage","text":"up"}
+{"click":"side-rail:refresh"}
+{"until":"rail_review.refreshing","is":false}
+{"click":"side-rail:stack:update"}
+{"until":"rail_review.stack.update","is":null}
+{"settle":1500}
+{"shot":"updated"}
+{"settle":6000}
+{"write":"stage","text":"lower"}
+{"click":"side-rail:refresh"}
+{"until":"rail_review.stack.missing","is":1}
+{"settle":1200}
+{"shot":"other"}
+{"click":"side-rail:stack:fetch"}
+{"until":"rail_review.stack.missing","is":0}
+{"click":"side-rail:stack:whole"}
+{"until":"rail_review.stack.behind","is":1}
+{"settle":2500}
+{"shot":"lower"}
+{"click":"side-rail:stack:one"}
+{"settle":1500}
+{"write":"stage","text":"both"}
+{"click":"side-rail:refresh"}
+{"until":"rail_review.stack.update","is":"offered"}
+{"until":"rail_review.stack.missing","is":1}
+{"settle":1500}
+{"shot":"both"}
+{"write":"repos/notes/docs/mine.md","text":"Mine, not pushed.\n"}
+{"commit":"repos/notes"}
+{"click":"side-rail:stack:update"}
+{"until":"rail_review.stack.update","is":"parted","timeout_ms":40000}
+{"settle":1500}
+{"shot":"parted"}

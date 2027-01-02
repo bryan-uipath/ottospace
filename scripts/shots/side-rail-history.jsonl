@@ -1,0 +1,41 @@
+# The code view with no change to read: the branch, where it stands, its history; a commit opened, one file's diff.
+{"env":{"OTTOSPACE_FEATURES":"side_rail"}}
+{"tree": "repos/app", "files": 150}
+{"commit":"repos/app","message":"feat: a small theatre"}
+{"write": "repos/app/m0/part0/f0.rs", "text": "// feat(hall): hold a seat for five minutes (#12)\nfn step_0_0() {}\nfn step_0_1() {}\nfn step_0_2() {}\nfn step_0_3() {}\nfn step_0_4() {}\nfn step_0_5() {}\n"}
+{"write": "repos/app/m0/part0/seat.rs", "text": "// feat(hall): hold a seat for five minutes (#12)\nfn step_0_0() {}\nfn step_0_1() {}\nfn step_0_2() {}\nfn step_0_3() {}\nfn step_0_4() {}\nfn step_0_5() {}\n"}
+{"commit": "repos/app", "message": "feat(hall): hold a seat for five minutes (#12)\n\nA held seat is free again once its time is over: no job sweeps them.\n\n- `hold` says whether the seat was free.\n- A sold seat is never held."}
+{"write": "repos/app/m2/part2/f2.rs", "text": "// fix(till): a refund goes to the card it came from (#14)\nfn step_1_0() {}\nfn step_1_1() {}\nfn step_1_2() {}\nfn step_1_3() {}\nfn step_1_4() {}\nfn step_1_5() {}\nfn step_1_6() {}\nfn step_1_7() {}\nfn step_1_8() {}\n"}
+{"commit": "repos/app", "message": "fix(till): a refund goes to the card it came from (#14)"}
+{"write": "repos/app/m4/part0/f4.rs", "text": "// perf(hall): the plan draws only the rows in sight (#15)\nfn step_2_0() {}\nfn step_2_1() {}\nfn step_2_2() {}\nfn step_2_3() {}\nfn step_2_4() {}\nfn step_2_5() {}\nfn step_2_6() {}\nfn step_2_7() {}\nfn step_2_8() {}\nfn step_2_9() {}\nfn step_2_10() {}\nfn step_2_11() {}\n"}
+{"write": "repos/app/m1/part1/rows.rs", "text": "// perf(hall): the plan draws only the rows in sight (#15)\nfn step_2_0() {}\nfn step_2_1() {}\nfn step_2_2() {}\nfn step_2_3() {}\nfn step_2_4() {}\nfn step_2_5() {}\nfn step_2_6() {}\nfn step_2_7() {}\nfn step_2_8() {}\nfn step_2_9() {}\nfn step_2_10() {}\nfn step_2_11() {}\n"}
+{"commit": "repos/app", "message": "perf(hall): the plan draws only the rows in sight (#15)\n\n40 ms to 6 on the big hall."}
+{"write": "repos/app/seats.md", "text": "// docs: how a seat is numbered (#17)\nfn step_3_0() {}\nfn step_3_1() {}\nfn step_3_2() {}\nfn step_3_3() {}\nfn step_3_4() {}\nfn step_3_5() {}\nfn step_3_6() {}\nfn step_3_7() {}\nfn step_3_8() {}\nfn step_3_9() {}\nfn step_3_10() {}\nfn step_3_11() {}\nfn step_3_12() {}\nfn step_3_13() {}\nfn step_3_14() {}\n"}
+{"commit": "repos/app", "message": "docs: how a seat is numbered (#17)"}
+{"write": "repos/app/m3/part1/voucher.rs", "text": "// feat(till): vouchers, each used once (#18)\nfn step_4_0() {}\nfn step_4_1() {}\nfn step_4_2() {}\nfn step_4_3() {}\nfn step_4_4() {}\nfn step_4_5() {}\nfn step_4_6() {}\nfn step_4_7() {}\nfn step_4_8() {}\nfn step_4_9() {}\nfn step_4_10() {}\nfn step_4_11() {}\nfn step_4_12() {}\nfn step_4_13() {}\nfn step_4_14() {}\nfn step_4_15() {}\nfn step_4_16() {}\nfn step_4_17() {}\n"}
+{"write": "repos/app/m2/part2/f2.rs", "text": "// feat(till): vouchers, each used once (#18)\nfn step_4_0() {}\nfn step_4_1() {}\nfn step_4_2() {}\nfn step_4_3() {}\nfn step_4_4() {}\nfn step_4_5() {}\nfn step_4_6() {}\nfn step_4_7() {}\nfn step_4_8() {}\nfn step_4_9() {}\nfn step_4_10() {}\nfn step_4_11() {}\nfn step_4_12() {}\nfn step_4_13() {}\nfn step_4_14() {}\nfn step_4_15() {}\nfn step_4_16() {}\nfn step_4_17() {}\n"}
+{"commit": "repos/app", "message": "feat(till): vouchers, each used once (#18)"}
+{"write": "repos/app/m0/part0/race.rs", "text": "// test(hall): two people ask for one seat (#19)\nfn step_5_0() {}\nfn step_5_1() {}\nfn step_5_2() {}\nfn step_5_3() {}\nfn step_5_4() {}\nfn step_5_5() {}\nfn step_5_6() {}\nfn step_5_7() {}\nfn step_5_8() {}\nfn step_5_9() {}\nfn step_5_10() {}\nfn step_5_11() {}\nfn step_5_12() {}\nfn step_5_13() {}\nfn step_5_14() {}\nfn step_5_15() {}\nfn step_5_16() {}\nfn step_5_17() {}\nfn step_5_18() {}\nfn step_5_19() {}\nfn step_5_20() {}\n"}
+{"commit": "repos/app", "message": "test(hall): two people ask for one seat (#19)"}
+{"write": "repos/app/m5/part3/plan.rs", "text": "// feat(app): the evening's plan on one page (#21)\nfn step_6_0() {}\nfn step_6_1() {}\nfn step_6_2() {}\nfn step_6_3() {}\nfn step_6_4() {}\nfn step_6_5() {}\nfn step_6_6() {}\nfn step_6_7() {}\nfn step_6_8() {}\nfn step_6_9() {}\nfn step_6_10() {}\nfn step_6_11() {}\nfn step_6_12() {}\nfn step_6_13() {}\nfn step_6_14() {}\nfn step_6_15() {}\nfn step_6_16() {}\nfn step_6_17() {}\nfn step_6_18() {}\nfn step_6_19() {}\nfn step_6_20() {}\nfn step_6_21() {}\nfn step_6_22() {}\nfn step_6_23() {}\n"}
+{"commit": "repos/app", "message": "feat(app): the evening's plan on one page (#21)"}
+{"commit":"repos/app","branch":"fix-seats","from":"main~2","message":"Look at the seats again"}
+{"cmd":"repo_add","path":"{ROOT}/repos/app"}
+{"until":"repos_bar.0"}
+{"cmd":"open_repo","path":"{ROOT}/repos/app"}
+{"cmd":"displays_set","displays":[{"uid":"built-in","frame":[0,0,1600,1000],"scale":2}],"main":"built-in"}
+{"click":"top:code"}
+{"until":"city.picture"}
+{"settle":2500}
+{"shot":"history"}
+{"hover":"side-rail:commit-4"}
+{"settle":1500}
+{"shot":"pointed"}
+{"click":"side-rail:commit-6"}
+{"until":"rail_review.past","is":true}
+{"settle":1500}
+{"shot":"commit"}
+{"click":"side-rail:file-3"}
+{"until":"rail_review.drawn","is":true}
+{"settle":1200}
+{"shot":"diff"}

@@ -194,6 +194,9 @@ says so (`Workspace::is_native`).
   that is inside a listed repository or worktree (`sessions::below`, then again in the shell
   with links resolved). Not listed (the Tasks section is closed): that one session is read
   first (`ReadSession`), and the resume waits on it; read and not found: the task's repository.
+  A task of no repository ran in the home folder: its session is looked for there too, shown and
+  gone on with there. So is that of a task with a folder of its own where a resume may go on
+  (`resumes_in`; a routine's run: the routines folder).
 - **A session in use elsewhere** (built): one at work (its file changed in the last 30 s), or
   held (Claude Code records a live process for it: `sessions/<pid>.json` and a pid that
   exists), is not gone on with: the drawer opens on it and says it is live in another

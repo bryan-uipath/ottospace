@@ -85,7 +85,15 @@ fn rows() -> Div {
             let h = super::section_heading(id(format!("heading{open}{state:?}")), open, "app-api", 3, None, state);
             case(format!("{} {state:?}", if open { "open" } else { "folded" }), width(h))
         });
-    div().flex().flex_col().gap(px(theme::SPACE_2)).children(rows).child(group("section heading", headings))
+    // A tree: a heading, one in it, and that one's leaf.
+    let heading = |name: &'static str, depth| {
+        super::nested(super::section_heading(id(format!("nested-{name}")), true, name, 1, None, State::Rest), depth)
+    };
+    let leaf = super::list_row(id("nested-leaf".into()), Row::Normal, State::Rest).child("fix-login");
+    let tree = div().w(px(220.)).child(heading("Repos", 0)).child(heading("app", 1)).child(super::nested(leaf, 1));
+    let nested = group("nested", [case("0, 1, a leaf at 1", tree)]);
+    let headings = group("section heading", headings);
+    div().flex().flex_col().gap(px(theme::SPACE_2)).children(rows).child(headings).child(nested)
 }
 
 /// A filter list's rows (the palette's): one line, and a flag's two (on; off), at rest
@@ -248,6 +256,13 @@ fn dialog_controls() -> Div {
         let row = dialog::choice_row(id(format!("choice-{name}")), radio, on, "Kind", Some("panel".into()), state);
         case(name, row)
     });
+    let switches =
+        [("switch on", true, State::Rest), ("switch off", false, State::Rest), ("switch focus", true, State::Focus)]
+            .map(|(name, on, state)| {
+                let row =
+                    dialog::switch_row(id(format!("switch-{name}")), on, "Read calendars", "Names and times.", state);
+                case(name, row.w(px(200.)))
+            });
     let tests = ["is", "contains", "starts with"]
         .map(|test| dialog::segment(id(format!("test-{test}")), test, None, test == "contains", State::Rest));
     let field = div()
@@ -267,6 +282,7 @@ fn dialog_controls() -> Div {
         .gap(px(theme::SPACE_2))
         .child(segments)
         .child(group("choice row", rows))
+        .child(group("switch row", switches))
         .child(group("field with a test", [case("contains, focused", field)]))
         .child(group("summary line", [case("headline", div().w(px(360.)).child(summary))]))
         .child(group("windows that match", [case("one of two", div().w(px(360.)).child(dialog::window_list(windows)))]))
@@ -277,7 +293,7 @@ fn dialog_examples() -> (Div, Div) {
     let x = |name: &str| dialog::close(id(format!("x-{name}")), State::Rest);
     let quit = dialog::frame(
         dialog::QUESTION,
-        "Quit ottospace?",
+        "Quit Taloplex?",
         Some("Two programs are still running.".into()),
         x("quit"),
         Some(div().text_size(px(theme::TEXT_XS)).child("npm run dev · in shop").child("cargo watch · in docs")),

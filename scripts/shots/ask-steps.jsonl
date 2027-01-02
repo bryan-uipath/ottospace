@@ -1,4 +1,4 @@
-# Ask's steps: asked, the card a one-line pill with its seconds; answered, the
+# Ask's steps: asked, with its seconds; answered, the
 # reply under the words. Slow stand-in routers, one-shot and kept (`router.sh`, `kept.sh`).
 {"env":{"OTTOSPACE_SAY":"{ROOT}/router.sh","OTTOSPACE_SAY_WARM":"{ROOT}/kept.sh"}}
 {"cmd":"split","kind":"empty"}

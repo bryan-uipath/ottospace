@@ -3,8 +3,10 @@
 A design. 2026-12-14. Built so far: stage 1's core, its `windows` and `displays` (2026-12-20), and agents'
 `window_place` (a region or a rect, clamped to the display's visible area), `window_tile`,
 `layout_undo` and `app_open` (2026-12-21), and the grants' UI: the status bar's robot, kept in
-`desktop_grants` (2026-12-21). Not yet: `displays`' free regions, the ring on a window read or
-pressed (stage 2), app panes on these levels (the robot in a pane stays its own grant).
+`desktop_grants` (2026-12-21). Not yet: `displays`' free regions, app panes on these levels (the robot in a pane stays its own grant).
+
+`window_read` (stage 2's first half) and `window_look` are behind the `desktop_apps` flag, `window_press` and
+`window_set` (stage 3's) behind `desktop_act` too (2026-12-29).
 
 The owner, after OpenAI's Skydive (2026-12-14): "i'm actually thinking of deprecating our 'app
 windows' and just having ottospace have tools to manage windows, like (can you please tile zoom on
@@ -203,7 +205,7 @@ come first.
    through the tags reader (`Effect::AskFile`, the panel saying `Filing …`), the router's own words
    kept as a proposal for ↵ (`AskBarConfirm`), dropped by Esc or ×. Words spoken with ⌘⌘ are its
    next door in: `Action::SayToggle` opens Ask listening (dictation's `Target::Ask`, hands-free),
-   ⌘⌘ again or a pause stops, and the words heard go through `AskBarSubmit`'s path. ⌘⌘ no longer
+   ↵ or a pause stops, and the words heard go through `AskBarSubmit`'s path. ⌘⌘ no longer
    returns (F18 or a click does); it is heard in ottospace's window too (`right_option`'s local
    monitor hands its changes to `modifiers`), and never brings the window forward. Its panel
    (`ask_panel.rs`): a float panel on the display with the pointer, its card listening (the words
@@ -215,10 +217,13 @@ come first.
    listening (asked, cancelled, failed, the Curtain drawn, other dictation taking the keys) the
    keyboard goes back to the app in front before ⌘⌘, if it still is (`give_keys`; under the
    Curtain none is brought forward). Through a wait or a proposal no plain key is taken (that app
-   may be typing it): ⌘↵ sends a proposal and ⌥Esc closes the card, hot keys held just then, and ⌘⌘
-   always listens at once, in place of what the card shows (a proposal kept in Needs you, a notice
-   saying so). A proposal's ↵ and ⌘↵ wait 500 ms after it shows (`ask_bar::ARM_MS`), and
-   one unanswered 30 s (`PROPOSAL_MS`) moves to Needs you (`Model::ask_bar_keep`), a notice saying so. Ask takes no key while other
+   may be typing it): ⌘↵ sends a proposal and ⌥Esc closes the card, hot keys held just then (⌘↵ while it
+   listens too), and ⌘⌘ always listens at once: over an ask waiting or a proposal, for more of it, both
+   asked as one on ↵, Esc going back to it. A proposal's ↵ and ⌘↵ wait 500 ms after it shows (`ask_bar::ARM_MS`), and
+   a message, new task, idea or to-do unanswered 30 s (`PROPOSAL_MS`) moves to Needs you (`Model::ask_bar_keep`), a notice saying
+   so; any other (a window, a setting, a command) is stale by then: dropped, a notice saying what was not done. Unanswered while another app
+   was in front (`Action::AskFront`), it is asked again as the user comes back, within 10 minutes (`BACK_MS`; later the
+   notice alone, nothing if done since), ↵ and Esc its only where they do nothing else; a kept one's notice is said again. Ask takes no key while other
    dictation or its command card has them. A receipt (sent, filed, snoozed) closes by
    itself in 4 s (`RECEIPT_MS`, timed by the first tick that sees it); an answer, a question or a
    failure stays until closed. The card says which (`Model::ask_life`: its words, and a bar), and the
@@ -226,45 +231,120 @@ come first.
    card instead: no panel opens on the user's screen.
 
    **Steps, and a warm router.** The card shows one step at a time (`Model::ask_step`): listening;
-   asking, a one-line pill (`Asking the dispatcher…`, swept by `ui::shimmer`, still under Reduce
-   Motion, and its seconds, the core due each whole second), which takes no key and, in a test
-   run's window, no click; the proposal; the outcome, under `You said: …`, a local match's saying
-   `Done here, no dispatcher`. An ask goes to say's kept router, one process
+   asking (`Asking the dispatcher…`, swept by `ui::shimmer`, still under Reduce Motion, and its
+   seconds, the core due each whole second); the proposal; the outcome, under the words, a local
+   match's saying `Done here, no dispatcher`. One width and one top edge throughout. An ask goes to say's kept router, one process
    shared with remote devices: Ask opening or ⌘⌘ listening starts it (`Effect::AskWarm`), so the
    words find it warm. An ask never waits behind a device's say (a start under way at most 500 ms):
    busy, or failed but for time, it goes to a router started for it; a device's say waits for an
    ask's turn only until its own deadline. Its key is not a device's, so neither hears the other's
    context; a turn from the other side starts it again, and a device's ends with its listener. The
-   kept router and Ask's own one-shot read no settings files (`--setting-sources ""`: no tools, so no
-   rules; the user's hooks and plugins cost seconds a start); one that fails so but for time (a
+   kept router and Ask's own one-shot read no settings files (`--setting-sources ""`: no tool that
+   could need a rule; the user's hooks and plugins cost seconds a start); one that fails so but for time (a
    login or provider set in the user's settings) is asked again under them, and routers start so
    from then on (`BARE_FAILED`). Measured on the owner's Mac, haiku, a
    message decision: one-shot under the user's settings 5.4 to 7.6 s, with none 2.2 to 2.4 s; the
    kept router started 3 s before the words 0.7 to 1.0 s. Its first token comes 0.07 s before the
    whole answer, so the card shows no partial "leaning" step: there is nothing to show in between.
-   Each ask's time and router go to the event log (`ask_routed`), never its words.
+   Each ask's time, router and counts of look-ups and of what was found go to the event log (`ask_routed`), and what each ⌘⌘ did
+   (`say_pressed`), never its words.
 
-   **In the background, it goes on in a task.** Esc, ⌥Esc or the pill's × while it asks cancels it:
-   a late answer lands nowhere. The pill's Background (`Action::AskBarLater`), or ⌘⌘ to say something
-   else, never drops the ask: `Model::ask_bar_park` files a task of
-   the dispatcher's (`dispatched`, Running) titled with the words, a notice saying so, and its
-   answer lands there (`ask_bar::Dispatch`, kept while the app runs; never in the state). The
-   task's conversation shows a Dispatcher preamble in place of an agent (`Model::ask_preamble`):
-   the words, the dispatcher's step and time, its proposal or what it did, and the task it went on
-   in. A reply, a snooze or a message in the user's own words is carried out as on the card, a
-   notice says it, and the task is done under Dispatcher; a new task filed for it is named there
-   once filed (`Action::AskTaskFiled`). The router's own words stay a proposal: the task needs you
-   (⌘J, the status bar's `needs you`), and only the user's Send in its preamble carries it out,
-   checked again (`Action::AskTaskAnswer`); Drop sends nothing. A conversation on the ask goes over
-   to the task it messaged or filed. A failure makes it need you. Its answer can land only in its
-   own task, by its id: a task removed meanwhile takes nothing. "Clear the card" still drops the
-   ask. Left Running with no ask (the app quit before the answer), the task is done at the next
-   tick.
+   **ottospace itself** (`model/ask_here.rs`). The router is told the settings Ask may change, each with its
+   value now, the commands it may run and the apps with a window; it answers `setting`, `command` or
+   `windows`. A setting is `setting_ask`'s list and a few more (`MORE`), never one that grants, names a
+   program or folder, or is private: always a proposal, written on ↵. Windows go the way of the same words
+   typed (`desktop_act`), at once: Undo takes them back; an app the words do not name waits, unless
+   it runs and is only brought forward (`Model::app_runs`: a name misheard harms nothing; placed too, or a "no" in the words, it waits). A command of
+   `QUICK` runs at once, one of `ASKED` (it closes, stops or covers) on ↵, any other never. A toggle that
+   stands as asked is said, not toggled. A device's `say` gets none of these. In the background too, what
+   waits for ↵ waits in its task. A yes changes the file as it is then, and the card says it saved once the
+   file is read back; one that closes acts only on the pane that had the focus as it was asked, and never
+   ends an agent in a terminal.
+
+   **Its two look-ups.** Ask's kept router, and it alone (never a device's, nor a router started for one
+   ask), may look up `tasks` (every task, open first, the snoozed too) and `brief` (what one was asked, its last summary,
+   its handoff) when what it was given is not enough; its prompt says so (`lookups::TOLD`). They are a tool
+   server of the app's own (`ottospace-agents/src/lookups.rs`), not a filtered copy of an agent's: MCP over
+   the pipes the app already holds to the CLI (an `sdk` server in `--mcp-config`, `mcp_message` control
+   lines; checked with Claude Code 2.1.358), so no process, socket or file. What it reads may try to steer
+   it, so they are held to twice: the CLI starts with no built-in tool, no settings, no other server and
+   these two allowed (`--tools ""`, `--strict-mcp-config`, `--allowedTools`), and the server answers any
+   other tool, argument, method or server with a refusal. The answer is the core's (`Model::look_up`), which
+   changes nothing: quoted behind a made-up fence and labelled as data, passes and credentials hidden, 8,000
+   bytes of it at most, saying what it left out. Never given: a pane, a capture, a call's members, what a call's
+   agents came to while they work apart, or what a quick note's agent wrote (it may name a meeting). Eight
+   an ask at most, inside the ask's own 30 s. A router that failed after looking something up is
+   replaced by a one-shot that saw none of it: its block shows none (what the search found, below, both are given).
+
+   A look-up counts as a say towards the router's end (its context grows with both).
+
+   **What is searched first** (`model/ask_search.rs`). A router seldom looks before it files a question as new
+   work, so the core looks: pure, over what the model holds, before the ask is sent. The ask's words but the
+   empty ones ("the", "what", "task"), by their stems, against each task a look-up may tell of: its title and
+   2,000 bytes of each text its brief tells, nothing the brief keeps back. A task that shares two words and half
+   of them is close: up to 5 titles go with the ask. A brief goes only when the user asks something or speaks of
+   a task (`question.rs`) and the match is strong: two of the words side by side in it too, three of them and two
+   thirds of all, or both of two in its title; "fix", "add" and the like count for none of these. Two briefs, 8,000
+   bytes in all, fenced as `brief`'s; more than four tasks that match alike: titles alone. It must
+   match in what the brief will show, its credentials hidden and its cut made. "What time does the
+   database backup run" and "the one about the token cache" bring one; "split the pane right", "open slack" and
+   "fix the login" none. All that is given is in the ask itself, so the one-shot asked in a failed router's place
+   has it too. A brief given so is a brief read (`Looks::read_brief`), titles are not. A line each: `Found
+   <title>`, `Searched the tasks`. In release 600 tasks of 7 KB each take 1 to 3 ms, on the main thread. A device's
+   say is not searched for: its router is told no more than before.
+
+   **A question starts nothing** (`question.rs`, `say_decided`). `new_task` for the user's question is `No answer`
+   (`Did::NoAnswer`) with Make it a task. ↵ makes it
+   too, as on any answer, but only where a plain ↵ does nothing else (`Model::ask_makes`: an empty pane, a
+   conversation with nothing to send or answer), armed 500 ms after it is painted in front (`AskBarDrawn`), and no
+   more once the user types or clicks elsewhere (`AskBarElsewhere`). A request in a question's form ("can you", "what about", "why don't we") starts as before; what may be either ("is there a way to", a
+   question and an order, words said to a question that asks back) is a proposal. By the words' form, in English: other
+   languages read as requests but for a `?`, which waits for ↵. On a device a question's new task, and one that may be
+   a question's, comes back as a proposal, no longer carried out at once.
+
+   **After a brief, it asks.** A brief is others' words (an agent's handoff, a pasted report). Once an ask read
+   one, whatever it answers waits for ↵ on the card (`ask_decide`), the user's own words too: `Split the pane
+   right?`, its line saying `Read the brief of Bump the auth crate · so it asks first`. So does what replies to such an answer
+   (`Context::read`): its words go with it. A yes given later is for the pane it was asked of. A reply or a question
+   does nothing, so it is just shown. Claude's router is not kept after one, nor after such a reply: a plain ask's
+   has never been told it.
+
+   Each is a line, in its order, with its time: `Listed the tasks`, `Read the brief of <title>`, or `Asked for
+   something it was not given`; on the card as it comes, while the dispatcher still answers (`AskBarLooked`), then
+   in the block. A line opens to plain words, a brief's parts by name or a list's tasks a row each (how it stands, its title, its repository), what was
+   left out said under them; `Exact text the dispatcher was given`, one click further, is that text, fence and
+   all. The words of a part are set in under its first line, there and for the dispatcher: none planted in it
+   passes for the next part; a look-up kept by a version that did not is shown as its exact text. A tool the CLI itself refuses (it has no Bash to call) never reaches the server and
+   leaves no line; more than eight are told once it has answered.
+
+   Measured (Claude Code 2.1.358, a stand-in for the model's API, so the CLI's time alone; median, min to
+   max; 20 routers each way): an ask that looks nothing up, its router warmed 3 s before: 11 ms (10 to 19)
+   without the two, 11 ms (10 to 30) with; a later one 4 ms (3 to 14), then 5 ms (3 to 51); the first of a cold
+   router 72 ms (70 to 123), then 78 ms (73 to 96). The model is sent 938 bytes more (2,899 to 3,837).
+   With the real model (`claude-haiku-5-5`, 2026-12-27, made-up tasks) an ask that looked something up took
+   3.12 s (1.92 to 4.72, 6 asks), a plain one 1.18 s (0.90 to 1.27, 6). What the 938 bytes and `why` add is
+   too small to see in three runs each.
+
+   **While it asks.** Its foot is an answer's, so no button moves as the answer lands: Reply (⌘⌘: more of the
+   same ask), Make it a task, Cancel. Esc, ⌥Esc or × cancels: a late answer lands nowhere. Make it a task
+   (`Offer::Task` on the ask still waiting) ends the wait the same way and starts the user's words as a task, as on
+   an answer: its repository, its worktree, what it replied to, a busy Mac's question, the receipt. It is a click
+   only: an early ↵ starts no agent. The ask waits (`AskBar::asked`) until the click or the answer takes it, so one
+   of the two happens; the page's click counts only on the step it was painted at, and the buttons that take
+   its place then (Send, Drop, a choice) do nothing for 500 ms.
+
+   **Left alone, a proposal is kept in a task.** A message or a new task not answered in 30 s (`PROPOSAL_MS`)
+   goes to a task of the dispatcher's (`Model::ask_bar_keep`, `dispatched`, titled with the words), which needs you
+   (⌘J, the status bar's `needs you`); `ask_bar::Dispatch` holds it while the app runs, never in the state. That
+   task's conversation shows a Dispatcher preamble in place of an agent (`Model::ask_preamble`): the words, how long
+   the dispatcher took, its proposal or what it did, and the task it went on in. Only the user's Send there carries
+   it out, checked again (`Action::AskTaskAnswer`); Drop sends nothing. A conversation on it goes over to the task it
+   messaged or filed, a new one named there once filed (`Action::AskTaskFiled`). After a restart it is an open task.
 
    **Its block in the conversation.** In the web build each run that sent a task its words is a block
    right above the message it sent (`Model::dispatch_rows`, a `board::Board` as a call's): a step bar,
    then a line for each thing that happened, with its time from when it was heard. A click opens a line
-   to its exact text; nothing nests deeper. What the user said is a line of the block, never a You card:
+   to its exact text, a look-up to plain words with that beside them; nothing nests deeper. What the user said is a line of the block, never a You card:
    that is always what the agent received. The lines: the words heard (what the dispatcher was given
    under them), a local match done while it waited, its reason or its own words (its exact answer under
    them), then what was done. Its reason (`"why"`, asked for with every decision, `say.rs`) is a model's:
@@ -274,10 +354,7 @@ come first.
    `AskTaskAnswer` as the ask's own task; its click names the ask). A Send the model refuses meanwhile
    stays, `Not done`, with why; a proposal whose own task was dismissed shows none. A block is open until
    the user leaves the conversation, then a row; their click opens or folds it (`Action::RunFold`).
-   A snooze leaves no block, one line under the conversation (`Model::dispatch_note`). Undo is offered
-   only where it is real: a snooze, woken only while it is still that snooze (anything else that snoozes
-   or wakes the task ends both), and Redo snoozes again (`Action::AskUndo`, its `redo` as offered: a
-   second Undo never redoes). One agent handing its task to the next (`HandoffContinue`, an agent picked
+   A snooze leaves no block. One agent handing its task to the next (`HandoffContinue`, an agent picked
    in the model menu) leaves the same block: `claude → codex`, the checkpoint saved, the next one started.
    The ask's own task keeps the native preamble (it has no transcript for the page to hold).
 
@@ -285,12 +362,28 @@ come first.
    task's own file, whose folder may be shared, has the facts alone (`Run::facts`): what was done, whose
    words, the times. The words are in a private file, `<home>/runs/<task>.json` (0600, whatever `tasks`
    says): what was heard, the reason, what was sent, and for the last 5 what the dispatcher was given
-   (24,000 bytes at most) and its exact answer (8,000), a line saying what was cut or is gone. They quote
+   (24,000 bytes at most), its exact answer (8,000) and what each look-up gave (9,000 each), a line saying what was cut or is gone. They quote
    other tasks' titles and the end of the conversation looked at: passes are hidden as they are sent
    (`pass::hide`), credential-shaped parts as they are written (`secrets`), and none is in the state,
    so no agent, device or client reads it there. The file goes when the task is dismissed, or 30 days
    after it was last written once its task's file is gone (at a start). Without it (gone, or another machine) the lines stay and say
-   their text is not kept here. The dispatcher's standing instructions are not kept, and the line says so.
+   their text is not kept here. A proposal that waits in its task for Send (`Task::waits`) is in that file too, its
+   words whole, as Send sends them: it waits again after a restart, one on the card as ottospace quits too. A
+   window, a setting, a command or a snooze is not kept: stale by then. The dispatcher's standing instructions are not kept, and the line says so.
+
+   **On Codex.** A `dispatcher.md` with `runner: codex` answers Ask (`agents::dispatcher`, `thread.rs`): one
+   `codex app-server` kept warm, a new ephemeral thread an ask, opened ahead, so no ask hears an earlier one.
+   Held three times: `isolatedDynamicTools` and no environment as the thread starts, refused unless its answer
+   says so; every request but the two look-ups refused here; an item of any other kind ends the ask, not tried again. Checked
+   2026-12-27 with codex-cli 0.179.0-alpha.3 against a stand-in API, in a home whose config was full access
+   with an `AGENTS.md`, a skill, hooks, an MCP server and a `notify` program: none was read or run, and 15
+   calls the stand-in made up (shell, patch, files, web, MCP, agents) were refused. The mode is experimental.
+   The config's model provider still counts: it is how the user signs in, and where the words go.
+   Real asks over made-up tasks, once each, median (range): `gpt-6-luna` at `low` 6 of 6 plain in 1.91 s
+   (1.22 to 2.16), 5 of 8 that need a look-up; `claude-haiku-5-5` 6 of 8. The misses looked nothing up.
+   Seven later asks a model, once each: `gpt-6.1-terra` and `gpt-6.2-sol` at `low` 5 right, Haiku 4, Luna 2.
+   So a file that names no `model:` runs Terra: as many right as Sol, a little faster. A small sample: it
+   does not tell those two apart. A file's own `model:` and `effort:` win.
 
    **What is shown is what is sent.** `remote_say_check` writes a message's text, and a new task's title and
    text, as they are drawn (`transcript::clean`: no escape or control character, hidden and reordering
@@ -299,21 +392,79 @@ come first.
    **The slip on Ask's card.** In the web build Ask's card is the same slip, drawn by the
    conversation page in its slip mode (`chat_page/ask_slip.rs`, `body.ask`, `drawSlip`; styles in
    `page.css`), in the float panel and in a test run's window alike. It draws `Model::ask_slip`
-   (`chat_page::AskSlip`): listening (the words, the meter, the clock), the pill while it asks
-   (seconds), then the block's steps and lines, quoting the words heard: held with Send, Drop and the key
-   hint, or what it did. One line opens at a time; opened, the card waits to be read
+   (`chat_page::AskSlip`): its head says the step, and who has the
+   keyboard (`Keys::at`: `keys here`, `keys in your app`, `keys in your pane`; a bright border when
+   the card has it); its foot names each act with its key. It is one element while Ask is open: a
+   step eases its height (200 ms) and never its width or top. `ask-slip` is its box with 20 pt round it
+   (`ROOM`), so neither its glow nor its confetti is cut. A task started flies its mark off along
+   the top edge with the seal's confetti, an idea kept throws stars: once, over a card that is
+   already done, never under Reduce Motion. Between head and foot are the block's steps and lines,
+   quoting the words heard. One line opens at a time; opened, the card waits to be read
    (`Action::AskBarRead`: a proposal its 30 s again, a receipt two minutes). The page is kept warm while Ask is on; each time the card
    opens the native card draws until the page painted it (laid out unseen under it meanwhile), then
    the page's picture takes its place at its box's size (`ask-slip`). The keys stay Ask's
-   (`AskBarKey`, #1250): the page never has them. Send, Drop, Background and × are the user's clicks only,
+   (`AskBarKey`, #1250): the page never has them. Send, Drop, Reply, Make it a task, its choices and × are the user's clicks only,
    checked again by the core (`Action::AskBarAnswer`: the proposal on show, by id, Send once armed;
-   `AskBarLater`, `AskBarClose`). The lite build, and a run with no browser, keep the native card.
-2. **Point**: `window_read` and `window_point` at See, drawn with comment-anywhere's overlay
+   `AskBarOffer`, `AskBarClose`). The lite build, and a run with no browser, keep the native card.
+   **In view (owner, 2026-12-29).** An agent reads, and later acts on, a window only while the user can see
+   it: on screen and uncovered, its app at the level. Not the frontmost app alone: that is the one the user
+   types in. "Uncovered" to read is half or more of the window (`desktop::in_view`), checked as the read
+   starts and as it ends; to act it will be the control itself. No tool brings a window forward, activates
+   an app or takes the focus: one out of view is refused, and the agent asks the user. Under the
+   screen saver or a locked screen no window is in view; another app's floating window covers one too.
+
+   **Behind the Curtain and the filled display (2026-12-30; reads, then acts).** While the Curtain is up, or
+   ottospace's window fills its display (the same Space: no native full screen), it and the Curtain cover
+   nothing for a read or an act (the side rail's windows still do) (`Model::looks_behind`): the desktop as the user left it is what counts. macOS calls a window
+   under an opaque one hidden, and a browser view in it stops. Tried with a probe's windows built as GPUI's are, the size
+   of a display: under an opaque one at alpha 1, hidden; at 0.999, visible; under two, only when both are at 0.999.
+   A GPUI window made transparent (the main one once a live code city was drawn, a blurred Curtain) hides none. So ottospace's main window and the
+   Curtain's go to 0.999 (`window::LETS_BEHIND_DRAW`) while a task's agent works and an app at See has a window
+   (`Model::keeps_behind`), else stay at 1: nothing else is kept awake.
+
+   **Tried on UiPath Studio (Avalonia, 2026-12-29), read only.** The app's own reader gave 652 nodes, 152 of
+   them controls, in 1.6 s, the window covered and in the background. Its panels, tabs, tool buttons and
+   trees are there by name. The designer of a case plan is not (an empty tab), so no canvas is read. Its
+   first answer after a long time in the background took over a second: a first read may find no window.
+   Asked for its fuller tree (`AXManualAccessibility`, `AXEnhancedUserInterface`) it refuses both, and the
+   tree stays as it was: `window_look` is the way to see its designer.
+   **Audit (owner, 2026-12-30).** Every read, look and act is kept with its picture for the user to go over
+   (`ottospace-core::audit`, the shell's `audit.rs`): 7 days, gone sooner with the task; one picture while the
+   window does not change. An act has two, right before and 0.4 s after it; its step is on disk before it is done, and
+   its reply waits for the second, so the agent's next act is not in it. Acts go behind the Curtain and
+   the filled display too, only with the first picture kept (owner, 2026-12-30). **What it did** in the task's
+   menu steps through them (`web::Page::Steps`, `assets/steps/page.html`): a page of ours in a pane, as a report is, since it is
+   text, two pictures and a layout that folds; the words and what counts as an act are the core's (`audit::shown`).
+   A conversation's rows open their step there, by the use's time, its step's; a turn that acted or was refused ends in a
+   line that opens its first (`chat_page::acted`). **Delete record…** asks, then deletes the task's (`Action::AuditDelete`).
+
+2. **Point**: `window_read` (built) and `window_point` at See, drawn with comment-anywhere's overlay
    (click-through, Esc clears, gone when the window moves or closes).
-3. **Act**: `window_press`, `window_set`, the stop, risky presses to ⌘J.
-4. **Look without parking**: check that ScreenCaptureKit pictures a covered, unhosted window
-   (neither consult tested it). Yes: `window_look` replaces the parked picture. No: hosting keeps
-   that job, and stage 5 waits.
+3. **Act**: `window_press`, `window_set` (built, 2026-12-29). The control whole and uncovered (the Dock, a
+   menu and a notification cover it too), the user not in that window or in one of its app's over it (a sheet is a
+   window of its own), one task a window (its turn outlasts another's read), checked again right before the press; the task's ghost cursor over the window
+   ([ghost-cursor.md](ghost-cursor.md#over-a-desktop-window)). Clicking into the window takes it back. A flag of its
+   own, `desktop_act`: an app set to See and act while that only saw does not start being acted on
+   because reading was turned on. **Still to come**: a Stop on the window, risky presses to ⌘J.
+   **Shown on the second display**: the window itself placed there, in the code city's place.
+   **Later, the keyboard on loan** (owner, 2026-12-29): presses and fields take no shortcuts or typing. A task
+   asks for the keyboard for under 30 s, with why and its steps; it types into that window alone, and any key
+   or pointer move of the user's ends it. With the user away (idle, the screen not locked) only for an app
+   allowed ahead. Never a password field, a terminal or System Settings. First: do keys posted to a visible
+   app land without it coming forward? They did not for a parked one (#101).
+   **Tried (2026-12-29), ottospace in front throughout**, keys and clicks posted to the app's process:
+
+   | | Studio | TextEdit |
+   |---|---|---|
+   | Letters, where the cursor already is | land | land |
+   | Its selection set by accessibility, then letters | not tried (the field is not in its tree) | land there |
+   | A click | no effect seen | no effect (its window was covered) |
+   | ⌘Z | no effect | no effect |
+
+   So typing may not need the loan; clicks and shortcuts still do.
+4. **Look without parking**: `window_look` (built), ScreenCaptureKit's one-off picture of an unhosted
+   window, that window alone: a part another window covers is in it. In view only, as `window_read`; it
+   shows all the window does, a password shown in clear too.
 5. **A pane points at a window** instead of holding it (a slot as a reference); then live
    placement and parking go. Only once stage 4 said yes.
    The app pane goes after #1300 and agents reading and acting on desktop windows (stages 2 to 4,

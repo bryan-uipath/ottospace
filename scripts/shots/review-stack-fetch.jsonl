@@ -1,0 +1,35 @@
+# A stack whose top, #685, is not on this Mac: Fetch stack in Review, then its change read. Made-up content.
+{"env": {"OTTOSPACE_FEATURES": "-side_rail", "OTTOSPACE_GH": "{ROOT}/gh"}}
+{"write": "repos/notes/src/lib.rs", "text": "pub mod store;\n"}
+{"write": "repos/notes/README.md", "text": "# Notes\n"}
+{"write": "repos/notes/Cargo.lock", "text": "# made up\nversion = 3\n"}
+{"commit": "repos/notes", "remote": "git@github.com:o/notes.git"}
+{"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub struct Store {\n    next: u32,\n}\n"}
+{"write": "repos/notes/README.md", "text": "# Notes\n\nA made-up store.\n"}
+{"commit": "repos/notes", "branch": "store"}
+{"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub struct Store {\n    pub next: u32,\n}\n\nimpl Store {\n    pub fn new() -> Self {\n        Store { next: 1 }\n    }\n}\n"}
+{"write": "repos/notes/src/store_test.rs", "text": "use super::store::Store;\n\n#[test]\nfn a_store_starts_at_one() {\n    assert_eq!(Store::new().next, 1);\n}\n"}
+{"commit": "repos/notes", "branch": "store-new"}
+{"write": "repos/notes/docs/store.md", "text": "# The store\n\n`take` gives the next number.\n"}
+{"commit": "repos/notes", "branch": "store-docs"}
+{"write": "repos/notes/src/lib.rs", "text": "pub mod store;\n#[cfg(test)]\nmod store_test;\n"}
+{"commit": "repos/notes", "branch": "store-next", "from": "store-new"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/notes"}
+{"cmd": "section", "section": "repos"}
+{"until": "repos_bar.0"}
+{"settle": 2500}
+{"cmd": "open_repo", "path": "{ROOT}/repos/notes"}
+{"cmd": "close"}
+{"cmd": "key", "keys": "cmd-shift-p r e v i e w space c h a n g e s enter", "as": "user"}
+{"until": "reviews.2.status", "is": "read"}
+{"settle": 1500}
+{"cmd": "key", "keys": "] s", "as": "user"}
+{"settle": 1500}
+{"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}
+{"shot": "missing"}
+{"click": "stack:2:fetch"}
+{"until": "reviews.2.status", "is": "read"}
+{"settle": 1200}
+{"cmd": "key", "keys": "down enter", "as": "user"}
+{"settle": 1200}
+{"shot": "fetched"}

@@ -109,6 +109,16 @@ tokens! {
     SkylineCommits = 0x3c326e / 0xc9c3ea,
     SkylineMark = 0xa77bea / 0x7a4bc4,
     CityTenanted = 0x1a1830 / 0xe2e1f4,
+    FactoryProduce = 0x8a78c4 / 0x9a86d8,
+    FactoryQueue = 0x7f8ba3 / 0x9aa5ba,
+    FactoryAct = 0xb8719f / 0xd488ba,
+    FactoryInspect = 0x6b82c9 / 0x829ae0,
+    FactoryPad = 0x1b202b / 0xe3e7ef,
+    FactoryWall = 0x262c39 / 0xd3d9e5,
+    FactoryBelt = 0x2b3240 / 0xc6cddb,
+    FactoryBeltEdge = 0x3b4456 / 0xaab4c6,
+    FactoryArrow = 0x76839c / 0x5f6b82,
+    FactorySign = 0x12151d / 0x1b1f2a,
 }
 
 /// A value, `0xRRGGBB`, for every token. Design: `docs/ai/theming.md`.
@@ -198,7 +208,7 @@ pub const COMPOSE: Token = Token::Compose;
 pub const LIST: Token = Token::List;
 /// The quit question is up.
 pub const CONFIRM: Token = Token::Confirm;
-/// A mark has the keyboard.
+/// A name or a comment being typed in place has the keyboard.
 pub const MARK: Token = Token::Mark;
 /// The command palette is open.
 pub const COMMAND: Token = Token::Command;
@@ -348,7 +358,7 @@ pub fn identity(colour: Option<u8>) -> Token {
 /// The one colour that changes with the mode. It marks the status pill and the focused pane.
 pub fn accent(mode: Mode) -> Token {
     match mode {
-        Mode::Normal => Token::ModeNormal,
+        Mode::Normal | Mode::Code => Token::ModeNormal,
         Mode::App => APP,
         Mode::Pick => PICK,
         Mode::Palette | Mode::Clone => COMMAND,
@@ -358,7 +368,7 @@ pub fn accent(mode: Mode) -> Token {
         Mode::Compose => COMPOSE,
         Mode::Sneak => SNEAK,
         Mode::Confirm => CONFIRM,
-        Mode::Mark => MARK,
+        Mode::Inline => MARK,
         // The amber of what is drawn. Sneak mode, the other amber, is never on with it.
         Mode::Annotate => SNEAK,
         // Keys go to another program, as in an app pane.

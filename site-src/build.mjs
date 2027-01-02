@@ -23,7 +23,7 @@ const RENAME = { agents: 'agent', skills: 'skill' };
 const files = readdirSync(join(repo, icons)).filter(f => f.endsWith('.svg'));
 const tools = files.filter(f => f.startsWith('tool-')).map(f => { const n = f.slice(5, -4); return `<symbol id="i-${RENAME[n] ?? n}" viewBox="0 0 16 16">${inner(at(icons + f))}</symbol>`; }).join('');
 const attrs = s => (s.match(/<svg[^>]*>/)[0].match(/\b(fill|stroke|stroke-width|stroke-linecap|stroke-linejoin)="[^"]*"/g) ?? []).join(' ').replace(/#000\b/g, 'currentColor');
-const USED = [...new Set([...(src('page.html') + src('site.js') + src('demos.js')).matchAll(/ic\('([\w-]+)'/g)].map(m => m[1]).concat('repos', 'tasks', 'agents', 'routines', 'marks', 'changes', 'machines', 'comment', 'split-right', 'split-down', 'fill-expand', 'folder'))];
+const USED = [...new Set([...(src('page.html') + src('site.js') + src('demos.js')).matchAll(/ic\('([\w-]+)'/g)].map(m => m[1]).concat('repos', 'projects', 'tasks', 'agents', 'routines', 'changes', 'comment', 'split-right', 'split-down', 'fill-expand', 'folder'))];
 const sprite = USED.map(n => { const s = at(icons + n + '.svg'); return `<symbol id="ic-${n}" viewBox="${s.match(/viewBox="([^"]*)"/)[1]}"><g ${attrs(s)}>${inner(s)}</g></symbol>`; }).join('');
 
 const js = at(conv + 'page.js').replace('console.log("ottospace-chat:" + JSON.stringify({ ...m, key, rev: revision }))', 'window.__post && window.__post({ ...m, key, rev: revision })');
@@ -40,5 +40,5 @@ const lit = p => fill(src(p), beacon).replace(/\{\{BEACON_\w+\}\}/, k => { throw
 
 const rust = at('crates/ottospace-core/src/routines.rs'), css = rust.match(/const REPORT_CSS: &str = "([\s\S]*?)";/)[1].replace(/\\\n\s*/g, '');
 // The page, its scripts, and the demos (with the app's page in them), read when near.
-const out = { 'index.html': fill(src('page.html'), { VARS: vars, CSS: lit('style.css'), SPRITE: sprite, ICON: inner(at('crates/ottospace/assets/icon.svg')) }), 'site.js': lit('site.js'), 'city.js': read(join(here, 'city.js'), 'utf8'), 'panes.js': `const CHAT_PAGE = ${JSON.stringify(page)};\nconst REPORT_CSS = ${JSON.stringify(css)};\n` + src('demos.js') };
+const out = { 'icon.svg': at('crates/ottospace/assets/icon-small.svg'), 'index.html': fill(src('page.html'), { VARS: vars, CSS: lit('style.css'), SPRITE: sprite }), 'site.js': lit('site.js'), 'city.js': read(join(here, 'city.js'), 'utf8'), 'panes.js': `const CHAT_PAGE = ${JSON.stringify(page)};\nconst REPORT_CSS = ${JSON.stringify(css)};\n` + src('demos.js') };
 for (const [name, text] of Object.entries(out)) { writeFileSync(join(site, name), text); console.log(`${name} ${(text.length / 1024).toFixed(0)} KB`); }

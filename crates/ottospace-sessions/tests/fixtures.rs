@@ -322,6 +322,78 @@ fn claude_says_where_its_main_loop_moves() {
     assert_eq!(tally.tally.cwd.as_deref(), Some(std::path::Path::new("/work/app-3/src")));
 }
 
+/// Both runners' pull requests: named by a command, opened by one (its output's link, not another
+/// call's), and a folder that is gone still finds its session.
+#[test]
+fn a_tally_has_the_pull_requests_its_commands_named_and_opened() {
+    let config = temp("prs");
+    let gone = Path::new("/work/gone-tree");
+    let id = "55555555-5555-4555-8555-555555555555";
+    let project = config.join("projects").join(ottospace_sessions::claude::slug(gone));
+    fs::create_dir_all(&project).unwrap();
+    let call = |id: &str, command: &str| {
+        serde_json::json!({"type": "assistant", "message": {"id": id, "content": [
+            {"type": "tool_use", "id": id, "name": "Bash", "input": {"command": command}}]}})
+    };
+    let result = |id: &str, text: &str| {
+        serde_json::json!({"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": id, "content": text}]}})
+    };
+    let url = |n: u32| format!("https://github.com/o/r/pull/{n}\n");
+    let records = [
+        call("a", "gh pr view 5 -R o/r"),
+        result("a", &url(6)),
+        call("b", "git push && gh pr create --draft"),
+        call("c", "rg 'gh pr create'"),
+        result("c", &url(8)),
+        result("b", &url(7)),
+    ];
+    let write = |path: &Path, records: &[serde_json::Value]| {
+        fs::write(path, records.iter().map(|record| format!("{record}\n")).collect::<String>()).unwrap();
+    };
+    write(&project.join(format!("{id}.jsonl")), &records);
+    let claude = Claude::new(vec![config.to_path_buf()]);
+    let path = claude.path_of(gone, id).expect("its folder is gone, its file is not");
+    let prs = |runner: &dyn SessionReader, path: std::path::PathBuf| {
+        let session = SessionRef { path, ..list(&Claude::new(vec![fixtures().join("claude")]), "/work/app").remove(0) };
+        let mut tally = Reader::default();
+        tally.advance(runner, &session, ALL).unwrap();
+        tally.tally.prs.into_iter().map(|link| (link.repo.unwrap(), link.number, link.own)).collect::<Vec<_>>()
+    };
+    let want = [("o/r".to_string(), 5, false), ("o/r".to_string(), 7, true)];
+    assert_eq!(prs(&claude, path), want);
+
+    let item = |payload: serde_json::Value| serde_json::json!({"type": "response_item", "payload": payload});
+    let exec = |id: &str, input: &str| {
+        item(serde_json::json!({"type": "custom_tool_call", "call_id": id, "name": "exec", "input": input}))
+    };
+    let output = |id: &str, text: &str| {
+        let output = [serde_json::json!({"type": "input_text", "text": text})];
+        item(serde_json::json!({"type": "custom_tool_call_output", "call_id": id, "output": output}))
+    };
+    // As a function call: a shell's words, a here-document's text not run.
+    let shell = |id: &str, command: serde_json::Value| {
+        let arguments = serde_json::json!({ "command": command }).to_string();
+        item(serde_json::json!({"type": "function_call", "call_id": id, "name": "shell", "arguments": arguments}))
+    };
+    let day = config.join("sessions/2026/01/02");
+    fs::create_dir_all(&day).unwrap();
+    let rollout = day.join(format!("rollout-2026-01-02T03-04-05-{id}.jsonl"));
+    let records = [
+        exec("a", r#"await tools.exec_command({cmd:"gh pr view 5 --repo o/r"})"#),
+        output("a", &url(6)),
+        shell("c", serde_json::json!("cat > a <<'EOF'\ngh pr create\ngh pr view 9 -R o/r\nEOF")),
+        output("c", &url(8)),
+        shell("b", serde_json::json!(["bash", "-lc", "GH_TOKEN=x gh pr create --draft"])),
+        output("b", &serde_json::json!({"output": url(7)}).to_string()),
+    ];
+    let meta = serde_json::json!({"type": "session_meta", "payload": {"id": id, "cwd": gone}});
+    write(&rollout, &[vec![meta], records.to_vec()].concat());
+    let codex = Codex::new(config.to_path_buf());
+    let path = codex.path_of(gone, id).expect("by its id alone");
+    assert_eq!(prs(&codex, path), want);
+}
+
 #[test]
 fn claude_finds_the_cwd_behind_a_long_head() {
     // 60 settings records and a 2 MB request log come before the first record with a cwd.
@@ -960,9 +1032,10 @@ fn each_runners_reader_is_found_by_its_id_and_keeps_to_its_spec() {
     // No folder for Codex: no reader.
     let none = ottospace_sessions::ConfigDirs { claude: Vec::new(), codex: None };
     assert!(ottospace_sessions::reader(RunnerId::Codex, &none).is_none());
-    // Claude's file follows from where it started and its id; Codex's does not.
+    // Claude's file follows from where it started and its id; Codex's from its id alone.
     let claude = ottospace_sessions::reader(RunnerId::Claude, &dirs).unwrap();
     let codex = ottospace_sessions::reader(RunnerId::Codex, &dirs).unwrap();
-    assert_eq!(codex.path_of(&fixtures(), CODEX_NEW), None);
+    assert!(codex.path_of(Path::new("/no/such/dir"), CODEX_NEW).is_some());
+    assert_eq!(codex.path_of(&fixtures(), CLAUDE_MAIN), None);
     assert_eq!(claude.path_of(Path::new("/no/such/dir"), CLAUDE_MAIN), None);
 }

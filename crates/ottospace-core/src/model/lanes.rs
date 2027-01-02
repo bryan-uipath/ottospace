@@ -14,9 +14,20 @@ use crate::talk::Subject;
 use crate::tasks::{Pasted, TaskId};
 use crate::transcript::Notice;
 
-/// The board's row, and a member's first one: ids no transcript's entry reaches, and JS keeps whole.
+/// The first board's row, and a member's first one: ids no transcript's entry reaches, and JS keeps whole.
 pub const BOARD: u64 = 1 << 52;
 const RULE: u64 = BOARD + 1;
+/// A later board's row is this and its place among its task's calls: past every run's (`dispatch_rows`).
+const ROUNDS: u64 = BOARD + (1 << 40);
+
+/// The row is a call's board.
+pub fn is_board(id: u64) -> bool {
+    id == BOARD || id > ROUNDS
+}
+
+fn board_row(at: usize) -> u64 {
+    if at == 0 { BOARD } else { ROUNDS + at as u64 }
+}
 
 pub const NOBODY: &str = "nobody in the call takes a message now: not sent";
 
@@ -176,7 +187,7 @@ impl Model {
         let mediator = lane(host, self.agent_of(host), own);
         let members = call.members.iter().filter_map(|m| {
             let id = m.task?;
-            Some(lane(id, m.name.clone(), self.member_line(call, m, id)))
+            Some(lane(id, m.called().to_string(), self.member_line(call, m, id)))
         });
         std::iter::once(mediator).chain(members).collect()
     }
@@ -205,7 +216,7 @@ impl Model {
     }
 
     fn member_line(&self, call: &Call, member: &Member, id: TaskId) -> (HeadState, String, String) {
-        let name = &member.name;
+        let name = member.called();
         let tip = format!("{name}'s own conversation");
         let spent = clock(member.spent);
         let (state, line) = match &member.seat {
@@ -220,12 +231,22 @@ impl Model {
         (state, line, tip)
     }
 
-    /// The call of task `host` as its board; none before it begins.
-    pub fn call_board(&self, host: TaskId) -> Option<Board> {
-        let (_, call) = self.call_of(&Subject::Task(host)).filter(|(id, _)| *id == host)?;
+    /// The calls of task `host`, the last one's last, each its board's row; none before it begins.
+    fn calls_drawn(&self, host: TaskId) -> impl Iterator<Item = (u64, &Call)> {
+        let task = self.tasks.get(host);
+        let calls = task.into_iter().flat_map(|task| task.rounds.iter().chain(&task.board)).enumerate();
+        calls.filter(|(_, call)| call.phase != Phase::Filed).map(|(at, call)| (board_row(at), call))
+    }
+
+    /// Each call of task `host` as its board, by its row.
+    pub fn call_boards(&self, host: TaskId) -> Vec<(u64, Board)> {
+        self.calls_drawn(host).map(|(id, call)| (id, self.call_board(host, call))).collect()
+    }
+
+    fn call_board(&self, host: TaskId, call: &Call) -> Board {
         let mediator = self.agent_of(host);
         let names: Vec<(String, String)> =
-            call.members.iter().map(|m| (m.name.clone(), self.agent_css(&m.name))).collect();
+            call.members.iter().map(|m| (m.called().to_string(), self.agent_css(&m.name))).collect();
         let mut what = vec![("Call with ".to_string(), None)];
         for (at, (name, colour)) in names.iter().enumerate() {
             let gap = if at == 0 {
@@ -242,39 +263,54 @@ impl Model {
         let (apart, answer) = match call.phase {
             Phase::Answer => (StepState::Done, StepState::On),
             Phase::Over if call.answered => (StepState::Done, StepState::Done),
+            // Stopped as the handoff was saved: nobody was called.
+            Phase::Over if call.members.iter().all(|m| m.task.is_none()) => (StepState::Todo, StepState::Todo),
             // Stopped, or cut by a quit as the mediator answered.
             Phase::Over => (StepState::Done, StepState::Todo),
             Phase::Paused if begun => (StepState::Done, StepState::Todo),
+            Phase::Handoff => (StepState::Todo, StepState::Todo),
             _ => (StepState::On, StepState::Todo),
         };
         let time = clock(call.ended.unwrap_or(self.now).saturating_sub(call.began));
         let said = call.said().count();
-        let meta = match call.phase.waits() {
+        let meta = match call.phase.waits() || call.phase == Phase::Handoff {
             true => {
                 let of = call.members.iter().filter(|m| m.seat == Seat::Through).count();
                 format!("{of} of {} answered", names.len())
             }
             false => format!("{said} {}", if said == 1 { "post" } else { "posts" }),
         };
-        Some(Board {
+        let mut steps = vec![Step::new("Apart", apart)];
+        match &call.round {
+            Some(round) => {
+                let saved = match call.phase {
+                    Phase::Handoff => StepState::On,
+                    _ if round.handed => StepState::Done,
+                    _ => StepState::No,
+                };
+                steps.insert(0, Step::new("Handoff", saved));
+                steps.push(Step::new(format!("{mediator} sums up"), answer));
+            }
+            None => steps.push(Step::new(format!("{mediator} answers"), answer)),
+        }
+        Board {
             what,
             meta,
             time,
-            steps: vec![Step::new("Apart", apart), Step::new(format!("{mediator} answers"), answer)],
+            steps,
             posts: self.call_posts(call, &mediator),
             lines: Vec::new(),
             held: None,
             note: self.call_note(call, &mediator),
-        })
+        }
     }
 
     fn call_posts(&self, call: &Call, mediator: &str) -> Vec<Post> {
         let given = matches!(call.phase, Phase::Answer | Phase::Over);
         let mut posts: Vec<Post> = (call.posts.iter())
             .map(|post| {
-                let member = |id: TaskId| call.member(id).map_or("a member", |m| m.name.as_str());
-                let others: Vec<&str> =
-                    call.members.iter().filter(|m| m.task != post.by).map(|m| m.name.as_str()).collect();
+                let member = |id: TaskId| call.member(id).map_or("a member", |m| m.called());
+                let others: Vec<&str> = call.members.iter().filter(|m| m.task != post.by).map(|m| m.called()).collect();
                 let status = match post.by {
                     None => String::new(),
                     _ if given => format!("for {mediator}"),
@@ -306,13 +342,14 @@ impl Model {
             let (status, text) = match &member.seat {
                 Seat::Through => continue,
                 Seat::Out(why) => ("out", why.clone()),
+                _ if call.phase == Phase::Handoff => ("no answer yet", "Waits for the handoff".into()),
                 _ if !call.phase.waits() => ("no answer", "Stopped before it answered".into()),
                 Seat::Making => ("no answer yet", "Getting its worktree".into()),
                 Seat::Working => ("no answer yet", doing()),
             };
             posts.push(Post {
                 n: None,
-                who: member.name.clone(),
+                who: member.called().to_string(),
                 to: None,
                 colour: self.agent_token(&member.name),
                 status: status.into(),
@@ -326,20 +363,17 @@ impl Model {
         let both = if call.members.len() == 2 { "both are" } else { "all are" };
         let builds = if call.no_builds { " No builds: the disk is nearly full." } else { "" };
         match call.phase {
+            Phase::Handoff => Some(format!("{mediator} saves a handoff for them first.{builds}")),
+            Phase::Paused if call.round.is_some() => {
+                Some(format!("Paused. Start {mediator} again: it sums up what is here."))
+            }
             Phase::Apart if call.members.len() == 1 => Some(format!("{mediator} takes it from there.{builds}")),
             Phase::Apart => Some(format!("None sees another's answer. {mediator} reads them once {both} in.{builds}")),
             Phase::Closing => Some(format!("{mediator} starts now.")),
-            Phase::Paused => Some(format!("Paused as ottospace quit. Start: {mediator} goes on with what is here.")),
+            Phase::Paused => Some(format!("Paused as Taloplex quit. Start: {mediator} goes on with what is here.")),
             Phase::Over if !call.answered => Some(format!("Stopped before {mediator} answered.")),
             _ => None,
         }
-    }
-
-    /// The board on `subject`'s own tab, and whether it is open: by itself until the mediator has
-    /// answered; `toggled`: the user's click on it.
-    fn board_on_show(&self, subject: &Subject, toggled: bool) -> Option<(bool, Board)> {
-        let (_, call) = self.call_of(subject)?;
-        Some(((call.phase != Phase::Over) != toggled, self.call_board(subject.task()?)?))
     }
 
     /// Not started is not paused in a call: its members work, or this one never came up.
@@ -347,18 +381,16 @@ impl Model {
         self.call_of(subject).is_some_and(|(host, call)| subject.task() != Some(host) || call.phase.waits())
     }
 
-    /// What a call adds to the rows of `subject`'s conversation: the board under the mediator's
-    /// first message, a line naming a member's worktree. `toggled`: the user's click on the board.
-    pub fn lane_rows(&self, subject: &Subject, toggled: bool, rows: &mut Vec<Row>) {
-        let Some((host, call)) = self.call_of(subject) else { return };
+    /// What its calls add to the rows of `subject`'s conversation: a board under the message that called each, open
+    /// by itself until it is answered; a line naming a member's worktree. `toggled`: the user's click on a board.
+    pub fn lane_rows(&self, subject: &Subject, toggled: impl Fn(u64) -> bool, rows: &mut Vec<Row>) {
         let Some(id) = subject.task() else { return };
+        self.board_rows(id, toggled, rows);
+        let Some((host, call)) = self.call_of(subject) else { return };
         if self.lane_unpaused(subject) {
             rows.retain(|row| !matches!(row, Row::Notice { notice: Notice::Paused, .. }));
         }
         if id == host {
-            let Some((open, board)) = self.board_on_show(subject, toggled) else { return };
-            let first = rows.iter().take(2).position(|row| matches!(row, Row::You { .. })).map_or(0, |at| at + 1);
-            rows.insert(first, Row::Board { id: BOARD, open, board });
             return;
         }
         let made = self.tasks.get(id).and_then(|task| task.made.as_ref());
@@ -366,9 +398,39 @@ impl Model {
             let gone = if made.removed { " · gone, its branch kept" } else { "" };
             rows.insert(
                 0,
-                Row::Rule { id: RULE, text: format!("{}'s own worktree · {}{gone}", member.name, made.branch) },
+                Row::Rule { id: RULE, text: format!("{}'s own worktree · {}{gone}", member.called(), made.branch) },
             );
         }
+    }
+
+    /// Task `id`'s boards, each under its message: a round's by its words, from its place among the user's then.
+    fn board_rows(&self, id: TaskId, toggled: impl Fn(u64) -> bool, rows: &mut Vec<Row>) {
+        let yours: Vec<(usize, &str)> = (rows.iter().enumerate())
+            .filter_map(|(at, row)| if let Row::You { text, .. } = row { Some((at, text.trim())) } else { None })
+            .collect();
+        let mut made: Vec<(usize, Row)> = Vec::new();
+        for (row, call) in self.calls_drawn(id) {
+            let place = match &call.round {
+                None => rows.iter().take(2).position(|row| matches!(row, Row::You { .. })).map_or(0, |at| at + 1),
+                Some(round) => {
+                    let message = crate::transcript::clean(&round.message);
+                    let same = |n: &usize| yours[*n].1 == message.trim();
+                    let from = round.before.map_or(0, |n| n as usize).min(yours.len());
+                    // Its conversation read again may hold fewer: then the last of the same words.
+                    let n = (from..yours.len()).find(same).or_else(|| (0..from).rev().find(same));
+                    match n {
+                        Some(n) => yours[n].0 + 1,
+                        // Gone from memory with its message, or not read yet.
+                        None if call.phase == Phase::Over => continue,
+                        None => 0,
+                    }
+                }
+            };
+            let open = (call.phase != Phase::Over) != toggled(row);
+            made.push((place, Row::Board { id: row, open, board: self.call_board(id, call) }));
+        }
+        made.sort_by_key(|(place, _)| *place);
+        made.into_iter().rev().for_each(|(place, row)| rows.insert(place, row));
     }
 
     /// The composer's chip at `subject`'s place while its call goes on: `to everyone`, `to bob`.
@@ -384,7 +446,7 @@ impl Model {
     pub fn asker(&self, of: &Subject) -> Option<(String, String)> {
         let (_, call) = self.call_of(of)?;
         let member = call.member(of.task()?)?;
-        Some((member.name.clone(), self.agent_css(&member.name)))
+        Some((member.called().to_string(), self.agent_css(&member.name)))
     }
 
     /// Whose request waits at `subject`'s conversation, where none is drawn: `Its agent waits`, `bob and
@@ -401,7 +463,7 @@ impl Model {
     /// Whom a message at the mediator's tab names: `bob`, or `bob and alice`; none of a call at work.
     pub fn everyone(&self, subject: &Subject) -> Option<String> {
         let (_, call) = self.call_told(subject)?;
-        let names: Vec<&str> = call.members.iter().map(|m| m.name.as_str()).collect();
+        let names: Vec<&str> = call.members.iter().map(|m| m.called()).collect();
         Some(super::rounds::and(&names))
     }
 
@@ -409,9 +471,9 @@ impl Model {
     pub(super) fn call_tags(&self, subject: &Subject) -> Vec<Handover> {
         let Some((_, call)) = self.call_told(subject) else { return Vec::new() };
         let tag = |m: &Member| Handover {
-            key: m.name.clone(),
+            key: m.called().to_string(),
             tag: m.name.clone(),
-            name: m.name.clone(),
+            name: m.called().to_string(),
             colour: self.colour_named(&m.name),
         };
         call.members.iter().map(tag).collect()
@@ -462,10 +524,10 @@ impl Model {
     /// While the members work, whose work the mediator's header says: one that asks, else one at work.
     pub fn call_at_work(&self, subject: &Subject) -> Option<(Subject, String)> {
         let (_, call) = self.call_told(subject)?;
-        let members = || call.members.iter().filter_map(|m| Some((m.task?, &m.name)));
+        let members = || call.members.iter().filter_map(|m| Some((m.task?, m.called())));
         let asks = members().find(|(id, _)| self.asks_now(*id));
         let (id, name) = asks.or_else(|| members().find(|(id, _)| self.turn_time(*id).is_some()))?;
-        Some((Subject::Task(id), name.clone()))
+        Some((Subject::Task(id), name.to_string()))
     }
 
     /// The mediator's header's Stop: every agent of the call.
@@ -507,7 +569,7 @@ mod tests {
 
     fn board(m: &Model, toggled: bool) -> (bool, Board, usize) {
         let mut rows = m.chat(&HOST).map(|chat| crate::chat_page::rows(&chat.transcript, &look())).unwrap_or_default();
-        m.lane_rows(&HOST, toggled, &mut rows);
+        m.lane_rows(&HOST, |_| toggled, &mut rows);
         assert!(!rows.iter().any(|row| matches!(row, Row::Notice { notice: Notice::Paused, .. })), "not paused");
         let found = rows.iter().enumerate().find_map(|(at, row)| match row {
             Row::Board { open, board, .. } => Some((*open, board.clone(), at)),
@@ -524,10 +586,13 @@ mod tests {
             repo: None,
             place: None,
             elsewhere: false,
+            audited: false,
             win: None,
+            away: None,
             now: 2_000,
             calm: false,
             still: true,
+            activity: true,
         }
     }
 
@@ -554,6 +619,24 @@ mod tests {
     }
 
     #[test]
+    fn a_calls_tabs_share_their_tasks_dial_and_no_member_that_ended_is_called_read_only() {
+        let (mut m, _) = working();
+        show(&mut m, 2);
+        let was = m.dial_collapsed(&HOST);
+        assert!(!was, "open while they work: Stop is in it");
+        m.update(Action::DialToggle);
+        assert_eq!(m.dial_collapsed(&HOST), !was, "on bob's tab");
+        show(&mut m, 3);
+        m.update(Action::DialToggle);
+        assert_eq!(m.dial_collapsed(&HOST), was, "on alice's");
+        show(&mut m, 2);
+        says(&mut m, BOB, "38 queries");
+        gone(&mut m, BOB);
+        assert!(!m.agent_runs(&BOB));
+        assert_eq!(m.talk_note(), None);
+    }
+
+    #[test]
     fn the_composer_writes_to_the_tabs_agent_and_the_mediators_to_everyone_or_the_one_named() {
         let (mut m, _) = working();
         assert_eq!(m.addressed_words(&HOST).as_deref(), Some("to everyone"));
@@ -576,7 +659,7 @@ mod tests {
         assert_eq!(m.addressed_words(&ALICE).as_deref(), Some("to alice"));
         let effects = send(&mut m, "and the index?");
         assert!(queued(&m, &ALICE) > before || sent(&effects) == [&ALICE], "{effects:?}");
-        assert_eq!(m.call_board(1).map(|b| b.posts.iter().filter(|p| p.who == "you").count()), Some(2));
+        assert_eq!(m.call_boards(1)[0].1.posts.iter().filter(|p| p.who == "you").count(), 2);
     }
 
     #[test]
@@ -954,7 +1037,7 @@ mod tests {
         let half = vec![Event::TurnStarted, Event::Text { text: crate::transcript::Text::new("Looking.") }];
         system(&mut m, Action::AgentEvents { task: HOST, events: half, at: 1_500 });
         gone(&mut m, HOST);
-        m.tasks.get_mut(1).unwrap().board.as_mut().unwrap().end(Phase::Paused, "ottospace quit", 1_000);
+        m.tasks.get_mut(1).unwrap().board.as_mut().unwrap().end(Phase::Paused, "Taloplex quit", 1_000);
         m.agents.push(HOST);
         m.chat_mut(&HOST).unwrap().transcript.started(true);
         system(&mut m, Action::Tick { now: 61_000 });
@@ -973,7 +1056,7 @@ mod tests {
         }
         system(&mut m, Action::Tick { now: 60_000 });
         up(&mut m, HOST);
-        m.tasks.get_mut(1).unwrap().board.as_mut().unwrap().end(Phase::Paused, "ottospace quit", 1_000);
+        m.tasks.get_mut(1).unwrap().board.as_mut().unwrap().end(Phase::Paused, "Taloplex quit", 1_000);
         system(&mut m, Action::AgentEvents { task: HOST, events: vec![Event::TurnStarted], at: 1_500 });
         assert_eq!(m.call_phase(1), Some(Phase::Answer));
         says(&mut m, HOST, "Fixed.");
@@ -1024,7 +1107,7 @@ mod tests {
     fn a_members_tab_names_its_worktree() {
         let (m, _) = working();
         let mut rows = crate::chat_page::rows(&Transcript::default(), &look());
-        m.lane_rows(&BOB, false, &mut rows);
+        m.lane_rows(&BOB, |_| false, &mut rows);
         assert!(matches!(&rows[..], [Row::Rule { text, .. }] if text.starts_with("bob's own worktree · ")));
         let mut m = filed();
         assert_eq!(m.lanes(&HOST), [], "no tab before the call begins");

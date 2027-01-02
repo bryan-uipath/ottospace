@@ -10,7 +10,7 @@ use crate::commands::Command;
 /// Why a client's count of a key, or reset of the counts, is refused.
 pub const USERS_ALONE: &str = "only the user's own keys are counted";
 /// Why a client's counts are refused: the shell reads them from `keys.json`.
-pub const READ_ALONE: &str = "only ottospace reads keys.json";
+pub const READ_ALONE: &str = "only Taloplex reads keys.json";
 
 /// A key the user can learn, by a stable id (`keys.json`'s): one row of the key reference.
 /// Arrows and H J K L of one move are one binding, as is a numbered family (⌘1–9).
@@ -59,13 +59,15 @@ pub enum Binding {
     SidebarToggle,
     /// ⌘⇧G, the Changes section (`changes`).
     ShowChanges,
+    /// ⌃⌘C, the code view (`side_rail`).
+    ShowCode,
+    /// ⌃⌘O, a pane to the second display and back (`side_rail`).
+    MovePane,
     DialToggle,
     NextChat,
     HideSpace,
     /// ⌃-, ⌃= (also ⌃+, ⌃⇧-): back and forward through the spaces visited.
     GoBack,
-    MarkJump,
-    MarkNumber,
     Copy,
     Paste,
     VisualMode,
@@ -117,12 +119,12 @@ pub const ALL: &[Binding] = &[
     Binding::DrawerWide,
     Binding::SidebarToggle,
     Binding::ShowChanges,
+    Binding::ShowCode,
+    Binding::MovePane,
     Binding::DialToggle,
     Binding::NextChat,
     Binding::HideSpace,
     Binding::GoBack,
-    Binding::MarkJump,
-    Binding::MarkNumber,
     Binding::Copy,
     Binding::Paste,
     Binding::VisualMode,
@@ -173,11 +175,12 @@ impl Binding {
             Binding::DrawerWide => &[C::DrawerWide],
             Binding::SidebarToggle => &[C::SidebarToggle],
             Binding::ShowChanges => &[C::ShowChanges],
+            Binding::ShowCode => &[C::ShowCode],
+            Binding::MovePane => &[C::MovePane],
             Binding::DialToggle => &[C::DialToggle],
             Binding::NextChat => &[C::NextChat, C::PrevChat],
             Binding::HideSpace => &[C::HideSpace],
             Binding::GoBack => &[C::GoBack, C::GoForward],
-            Binding::MarkJump => &[C::MarkJump],
             Binding::VisualMode => &[C::VisualMode],
             Binding::ListMode => &[C::ListMode],
             Binding::SneakMode => &[C::SneakMode],
@@ -191,7 +194,6 @@ impl Binding {
             Binding::AgentMenu => &[C::AgentMenu],
             Binding::MoveToTab
             | Binding::TabNumber
-            | Binding::MarkNumber
             | Binding::Copy
             | Binding::Paste
             | Binding::Palette
@@ -226,7 +228,9 @@ impl Binding {
             | B::SwapWay
             | B::MoveToTab
             | B::SidebarToggle
-            | B::ShowChanges => Group::Panes,
+            | B::ShowChanges
+            | B::ShowCode
+            | B::MovePane => Group::Panes,
             B::NextChat
             | B::HideSpace
             | B::GoBack
@@ -234,9 +238,7 @@ impl Binding {
             | B::TabNumber
             | B::NextTab
             | B::CloseTab
-            | B::ZoomOut
-            | B::MarkJump
-            | B::MarkNumber => Group::Tabs,
+            | B::ZoomOut => Group::Tabs,
             B::NewTask
             | B::QuickNote
             | B::JotIdea
@@ -285,8 +287,6 @@ impl Binding {
             B::NextTab => "Next / previous tab",
             B::CloseTab => "Close tab",
             B::ZoomOut => "Every tab at once / back in",
-            B::MarkJump => "Go to mark by letter",
-            B::MarkNumber => "Go to mark",
             B::NewTask => "New task",
             B::QuickNote => "Quick note: filed for later, its context as pills",
             B::JotIdea => "New idea, right / below / in a new workspace",
@@ -296,6 +296,8 @@ impl Binding {
             B::DrawerWide => "Pull drawer out over the panes / back",
             B::SidebarToggle => "Collapse / open sidebar",
             B::ShowChanges => "Open / close the Changes section",
+            B::ShowCode => "The city and its changes, over the panes / back",
+            B::MovePane => "This pane to the second display / back",
             B::DialToggle => "Open / close agent dial",
             B::NextChat => "Next / previous in the drawer's rail",
             B::HideSpace => "Hide tab group",
@@ -312,7 +314,7 @@ impl Binding {
             B::ShowKeys => "This list",
             B::EditSettings => "Settings",
             B::FillDisplay => "Fill the display, over the menu bar and Dock",
-            B::Zen => "Zen: this pane alone, full screen / back",
+            B::Zen => "Zen: this pane, or the ⌃G editor, alone, full screen / back",
             B::ReturnKey => "Back here, from any app",
             B::SayAnything => "Say anything, from any app",
             B::Hide => "Hide",
@@ -325,7 +327,6 @@ impl Binding {
         Some(match self {
             Binding::TabNumber => "⌘1–9",
             Binding::MoveToTab => "⌘⇧⌥1–9",
-            Binding::MarkNumber => "⌘⌥1–9",
             _ => return None,
         })
     }
@@ -374,7 +375,7 @@ impl Group {
             Group::Panes => &[("Drag a header", "Split, swap, move")],
             Group::Text => &[
                 ("⇧PgUp ⇧PgDn", "Scroll a page"),
-                ("⌃G", "Compose in your editor"),
+                ("⌃G", "Compose in your editor; ⌘⇧↵ there: zen"),
                 ("⌥⌘N", "New task: its own workspace, or this one"),
             ],
             Group::List => &[
@@ -382,7 +383,6 @@ impl Group {
                 ("↵ ⇧↵", "Open / open below"),
                 ("Tab ⇧Tab", "Next / previous section"),
                 ("S H X U", "Task: snooze, hold, dismiss, undo"),
-                ("R M ⇧J ⇧K", "Mark: rename, letter, move"),
                 ("A space", "Workspace: add tab, list tabs"),
                 ("← → T", "Calendar: day back, on, today"),
                 ("← → A", "Repos: fold, unfold, new worktree"),
@@ -774,6 +774,8 @@ mod tests {
                 "move_to_tab",
                 "sidebar_toggle",
                 "show_changes",
+                "show_code",
+                "move_pane",
                 "split_down 0.2",
                 "close_pane 0.4",
                 "Drag a header",

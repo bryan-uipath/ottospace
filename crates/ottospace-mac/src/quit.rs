@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 use objc2::ffi::class_addMethod;
 use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
 use objc2::{MainThreadMarker, msg_send, sel};
-use objc2_app_kit::NSApplication;
+use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
 
 /// What a quit does, asked as it starts (`hold`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -54,6 +54,19 @@ extern "C-unwind" fn should_terminate(_: *mut AnyObject, _: Sel, _: *mut AnyObje
             }
             0
         }
+    }
+}
+
+/// Every window of the app off the screen, still open: a quit looks done while it waits.
+/// Main thread only.
+pub fn off_screen() {
+    if let Some(mtm) = MainThreadMarker::new() {
+        let app = NSApplication::sharedApplication(mtm);
+        app.windows().iter().for_each(|window| window.orderOut(None));
+        // The next app gets the keyboard now; `hide` hands it over only at the run loop's next turn.
+        app.setActivationPolicy(NSApplicationActivationPolicy::Prohibited);
+        // Else they go only at the run loop's next turn, which the wait holds off.
+        objc2_quartz_core::CATransaction::flush();
     }
 }
 

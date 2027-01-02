@@ -54,6 +54,7 @@ impl Model {
             let done = task.state == State::Done;
             (task, Group::Done, if done { "Done" } else { "Dismissed" }.to_string())
         });
+        let read = self.prs_by_number();
         for (task, group, state) in undone.chain(past) {
             let of = self.task_space(task.id);
             let mut said = vec![Said::new(What::State, &state)];
@@ -72,7 +73,8 @@ impl Model {
             said.push(Said::new(What::Prompt, &format!("{line} {}", task.body.as_deref().unwrap_or_default())));
             let at = [task.created, task.started_at, task.ended_at, task.finished_at].into_iter().flatten().max();
             let (place, state) = (Place::Task(task.id), Some(group));
-            rows.push((PlaceRow { place, name, detail, folder, current: false, state, at, said }, Some(of)));
+            let prs = self.said_prs(task, &read);
+            rows.push((PlaceRow { place, name, detail, folder, current: false, state, at, said, prs }, Some(of)));
         }
         let plain = |place, name, detail, folder, said| PlaceRow {
             place,
@@ -83,6 +85,7 @@ impl Model {
             state: None,
             at: None,
             said,
+            prs: Vec::new(),
         };
         for book in self.workbooks.listed() {
             let of = self.workbooks.space_of(&Owner::Workbook { id: book.id });

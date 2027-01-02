@@ -6,7 +6,7 @@ use super::Model;
 use crate::ax::Frame;
 
 /// Why anyone but the shell's watcher may not say what the displays are.
-pub const SHELLS_ALONE: &str = "only ottospace reads the displays";
+pub const SHELLS_ALONE: &str = "only Taloplex reads the displays";
 
 /// A display, as the shell read it. `uid` is its UUID: the same monitor keeps it across
 /// unplugs and restarts. Never in the state: it names the user's hardware.

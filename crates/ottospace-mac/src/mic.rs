@@ -31,7 +31,7 @@ pub enum NotOpened {
 impl std::fmt::Display for NotOpened {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::Denied => "ottospace may not use the microphone: System Settings, Privacy & Security, Microphone",
+            Self::Denied => "Taloplex may not use the microphone: System Settings, Privacy & Security, Microphone",
             Self::TestRun => "no microphone in a test run",
             Self::NoInput => "no microphone to hear",
             Self::Failed => "the microphone did not start",

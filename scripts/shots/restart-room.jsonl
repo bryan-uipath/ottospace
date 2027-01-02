@@ -1,0 +1,10 @@
+# After a restart, the limit 3 (`max_running_tasks`): the three agents gone on with were sent nothing, so they wait for
+# the user and hold no place. A task started now starts, rather than wait in line for them.
+{"settle":6000}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"keys_typed":"speed up the tests"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"settle":2500}
+{"cmd":"section","section":"tasks"}
+{"settle":1000}
+{"shot":"started"}

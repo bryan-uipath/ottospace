@@ -13,5 +13,6 @@
 {"settle":600}
 {"shot":"notes"}
 {"cmd":"key","keys":"tab"}
+{"cmd":"key","keys":"tab"}
 {"settle":600}
 {"shot":"file"}

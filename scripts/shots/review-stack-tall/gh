@@ -1,0 +1,25 @@
+#!/bin/sh
+# A stand-in for gh: logged in; the stack's pull requests, each at its branch's commit.
+[ "$1" = auth ] && exit 0
+pr() {
+  printf '%s{"number":%s,"title":"%s","headRefName":"%s","baseRefName":"%s","headRefOid":"%s","isDraft":false,' \
+    "$5" "$1" "$2" "$3" "$4" "$(git rev-parse "$3")"
+  printf '"headRepository":{"name":"notes"},"headRepositoryOwner":{"login":"o"},"isCrossRepository":false,'
+  printf '"url":"https://github.com/o/notes/pull/%s"}' "$1"
+}
+printf '['
+pr 1717 "store: step 1" store-01 main
+pr 1718 "store: step 2" store-02 store-01 ,
+pr 1719 "store: step 3" store-03 store-02 ,
+pr 1720 "store: step 4" store-04 store-03 ,
+pr 1721 "store: step 5" store-05 store-04 ,
+pr 1722 "store: step 6" store-06 store-05 ,
+pr 1723 "store: step 7" store-07 store-06 ,
+pr 1724 "store: step 8" store-08 store-07 ,
+pr 1725 "store: step 9" store-09 store-08 ,
+pr 1726 "store: step 10" store-10 store-09 ,
+pr 1727 "store: step 11" store-11 store-10 ,
+pr 1728 "store: step 12" store-12 store-11 ,
+pr 1729 "store: step 13" store-13 store-12 ,
+pr 1730 "store: step 14" store-14 store-13 ,
+printf ']'

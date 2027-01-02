@@ -44,9 +44,9 @@ impl Kept {
     }
 }
 /// Why a client's word on the day is refused.
-pub const DAY_SHELLS: &str = "only ottospace says when the day began";
+pub const DAY_SHELLS: &str = "only Taloplex says when the day began";
 /// Why a client's report of a worktree removed is refused.
-pub const SHELLS_ALONE: &str = "only ottospace says what git did with a worktree";
+pub const SHELLS_ALONE: &str = "only Taloplex says what git did with a worktree";
 /// How long "Done · <task>" offers its Undo, in milliseconds: as every other Undo.
 pub const DONE_MS: u64 = crate::tasks::NOTICE_MS;
 
@@ -119,8 +119,12 @@ impl Model {
         self.finish.away.contains(&id)
     }
 
-    /// True if the user snoozed the task and it has not needed them since.
+    /// True if the user snoozed the task and it has not needed them since, or their reply to it waits for room.
     pub fn snoozed(&self, id: TaskId) -> bool {
+        self.put_off(id) || self.reply_in_line(id)
+    }
+
+    fn put_off(&self, id: TaskId) -> bool {
         self.finish.snoozed.iter().any(|snooze| snooze.task == id)
     }
 
@@ -151,10 +155,10 @@ impl Model {
 
     /// The person's message or answer to a snoozed task ends its snooze, header's and row's: they
     /// took it up again, so it is under Running, not Later.
-    pub(super) fn end_snooze(&mut self, subject: &Subject) {
+    pub(crate) fn end_snooze(&mut self, subject: &Subject) {
         // A member's is the snooze of the task it shows as.
         let Some(id) = subject.task().map(|id| self.tasks.host(id)) else { return };
-        if self.snoozed(id) || self.tasks.get(id).is_some_and(|t| t.snoozed_until().is_some()) {
+        if self.put_off(id) || self.tasks.get(id).is_some_and(|t| t.snoozed_until().is_some()) {
             self.bring_back(id);
             // One held too is back as its agent is: at work, not needing them.
             self.chat_state(&Subject::Task(id));
@@ -205,12 +209,40 @@ impl Model {
     /// ⌘↵ in the conversation: its Done, while its agent and its members' idle. Mid-turn ⌘↵ sends now: a second
     /// press must not stop the turn it just went into; the header's Done does.
     pub fn done_key(&self) -> Option<Action> {
-        let talk = self.talk.as_ref().filter(|talk| talk.open && talk.keys)?;
-        let id = talk.task.task()?;
+        let id = self.talk.as_ref().filter(|talk| talk.open && talk.keys)?.task.task()?;
+        self.key_finishes(id).then_some(Action::TaskDone { id })
+    }
+
+    /// ⌘↵ in the conversation of a task never started: its Start agent, over the limit too, never its Done.
+    pub fn start_key(&self) -> Option<Action> {
+        let id = self.talk.as_ref().filter(|talk| talk.open && talk.keys)?.task.task()?;
+        self.key_starts(id).then_some(Action::TalkStart)
+    }
+
+    /// Whether ⌘↵ in task `id`'s conversation starts it: its Start says the key.
+    pub fn key_starts(&self, id: TaskId) -> bool {
+        self.unbegun(id) && self.resumes(&Subject::Task(id)) == Some(false)
+    }
+
+    /// Task `id`, no call's, never started: ⌘↵ is never its Done, though nothing here can start it.
+    fn unbegun(&self, id: TaskId) -> bool {
+        self.never_started(id) && self.tasks.host(id) == id && self.call(id).next().is_none()
+    }
+
+    /// Whether ⌘↵ in task `id`'s conversation is its Done: its Done says the key. Not while it sends what is
+    /// written or waits (`talk_sends`), nor while its agent is on its way: a second press of the start.
+    pub fn key_finishes(&self, id: TaskId) -> bool {
+        let subject = Subject::Task(id);
+        let comes = self.worktree_making(id)
+            || self.starting.iter().any(|(of, _)| *of == subject)
+            || self.awaiting.contains(&subject)
+            || self.finish.resume.contains(&id)
+            || self.resume_reads.contains(&id);
+        let sends = self.talk.as_ref().is_some_and(|talk| talk.task == subject) && self.talk_sends();
         let idle = !self.call_waits(id)
-            && !self.works(&talk.task)
+            && !self.works(&subject)
             && !self.call(id).any(|task| self.works(&Subject::Task(task.id)));
-        (idle && self.finish(&talk.task)?.done).then_some(Action::TaskDone { id })
+        idle && !comes && !sends && !self.unbegun(id) && self.finish(&subject).is_some_and(|buttons| buttons.done)
     }
 
     /// The seal of the user's Done plays on while its task is done and put away: an Undo, or the
@@ -420,12 +452,26 @@ impl Model {
     /// Undo offered. Its conversation on show stays so, the run kept on the rail as done: put
     /// away, its space would move the drawer on (`follow_space`) under the user.
     pub(super) fn verdict_done(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
+        // A note it leaves a routine waits for the user first (`verdict_waited`).
+        if self.board_asks(id).next().is_some() {
+            return;
+        }
         // As Done's: a Later ends, else its agent stopped would wake it.
         self.finish.snoozed.retain(|snooze| snooze.task != id);
         self.stop_call(id, effects);
         self.tasks.set_state(id, State::Done);
         if !self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == Subject::Task(id)) {
             self.set_aside(id, effects);
+        }
+    }
+
+    /// Run `id`'s last note answered: its `normal` verdict, held for it, makes it done now.
+    pub(crate) fn verdict_waited(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
+        let normal = |t: &&crate::tasks::Task| {
+            t.state == State::NeedsYou && t.verdict.as_ref().is_some_and(|v| v.level == crate::routines::Level::Normal)
+        };
+        if self.tasks.live(id).filter(normal).is_some() && self.run_over(id) {
+            self.verdict_done(id, effects);
         }
     }
 
@@ -647,7 +693,8 @@ impl Model {
     /// Done's tip: what Done does, and with the task's worktree, before the user presses it.
     /// e.g. "I'm done: stop the agent, finish the task · Removes worktree fix-login, unless it has changes · ⌘↵".
     pub fn done_tip(&self, id: TaskId) -> String {
-        format!("{} · ⌘↵", self.done_does(id))
+        let key = if self.key_finishes(id) { " · ⌘↵" } else { "" };
+        format!("{}{key}", self.done_does(id))
     }
 
     fn done_does(&self, id: TaskId) -> String {
@@ -849,6 +896,9 @@ impl Model {
         let resumes = self.finish.resume.contains(&id);
         self.finish.resume.retain(|task| *task != id);
         if !added {
+            if resumes {
+                self.reply_holds(&Subject::Task(id));
+            }
             return true;
         }
         if let Some(task) = self.tasks.get_mut(id) {
@@ -1952,10 +2002,8 @@ mod tests {
         m.update(Action::OpenCompose { text: "fix login".into() });
         m.update(Action::ComposeEnter);
         let tip = "I'm done: stop the agent, finish the task · Closes its workspace";
-        assert_eq!(
-            m.done_tip(1),
-            format!("{tip} · Removes worktree swift-robin once made, unless it has changes · ⌘↵")
-        );
+        // On its way: ⌘↵ is not its Done (a start pressed twice).
+        assert_eq!(m.done_tip(1), format!("{tip} · Removes worktree swift-robin once made, unless it has changes"));
         let made = Action::WorktreeAdded {
             repo: "/code/app".into(),
             path: WORKTREE.into(),
@@ -1964,11 +2012,11 @@ mod tests {
             repos: app(&[WORKTREE]),
         };
         m.update(made.sent_by(Origin::System));
-        assert_eq!(m.done_tip(1), format!("{tip} · Removes worktree swift-robin, unless it has changes · ⌘↵"));
+        assert_eq!(m.done_tip(1), format!("{tip} · Removes worktree swift-robin, unless it has changes"));
         let mut switched = app(&[WORKTREE]);
         switched[0].worktrees[0].branch = Some("login-v2".into());
         m.update(Action::SetRepos { repos: switched }.sent_by(Origin::System));
-        assert_eq!(m.done_tip(1), format!("{tip} · Keeps worktree login-v2: no longer as the task made it · ⌘↵"));
+        assert_eq!(m.done_tip(1), format!("{tip} · Keeps worktree login-v2: no longer as the task made it"));
         assert!(!removes(&m.update(Action::TaskDone { id: 1 })));
     }
 
@@ -1992,6 +2040,7 @@ mod tests {
             name: "swift-robin".into(),
             slug: Some("o/app".into()),
             tracked: false,
+            upstream: None,
             oid: Some("c1".into()),
             prs,
         };
@@ -2142,6 +2191,38 @@ mod tests {
         effects.iter().any(
             |e| matches!(e, Effect::AddWorktree { path, root, fresh: false, .. } if path == WORKTREE && root == ROOT),
         )
+    }
+
+    /// Its worktree went (a lander's) while a reply waited for room: added back, then its agent; failing, held.
+    #[test]
+    fn a_reply_in_line_brings_its_worktree_back_first() {
+        for added in [true, false] {
+            let mut m = in_its_worktree();
+            m.update(Action::AgentExited { task: ONE }.sent_by(Origin::System));
+            m.update(Action::SetRepos { repos: app(&[]) });
+            let queued = m.queued("go on".into(), Vec::new());
+            m.queue_mut(&ONE).unwrap().push(queued);
+            m.chat_mut(&ONE).unwrap().lined = true;
+            let read = |m: &mut Model| {
+                let (runner, id) = m.session_of(&ONE).unwrap();
+                m.update(Action::SessionRead { runner, id, found: None, past: Vec::new() }.sent_by(Origin::System))
+            };
+            read(&mut m);
+            let mut effects = Vec::new();
+            m.reply_go(1, &mut effects);
+            assert!(adds_back(&effects) && m.running_here() == 1, "{effects:?}");
+            assert!(!effects.iter().any(|e| matches!(e, Effect::StartAgent { .. })), "{effects:?}");
+            let (repo, path, asked) = ("/code/app".into(), WORKTREE.into(), WORKTREE.into());
+            let answer = if added {
+                Action::WorktreeAdded { repo, path, asked, fresh: false, repos: app(&[WORKTREE]) }
+            } else {
+                Action::WorktreeFailed { asked, fresh: false, taken: false, repos: app(&[]) }
+            };
+            let mut effects = m.update(answer.sent_by(Origin::System));
+            effects.extend(read(&mut m));
+            assert_eq!(effects.iter().any(|e| matches!(e, Effect::StartAgent { .. })), added, "{effects:?}");
+            assert_eq!(m.chat(&ONE).unwrap().held, !added);
+        }
     }
 
     /// Undo while git still removes it: once it is gone, it is added back, and the workspace's
@@ -2354,6 +2435,60 @@ mod tests {
         assert!(m.done_here());
         m.update(Action::SpaceOpen { space: Owner::Home });
         assert!(!m.done_here());
+    }
+
+    /// A done task's workspace that Done left on show closes once left and its Undo over; one
+    /// holding a terminal stays, and its row in Tasks opens a closed one again.
+    #[test]
+    fn a_done_tasks_workspace_closes_once_left_unless_something_is_in_it() {
+        let of = Owner::Task { id: 1 };
+        let there = |m: &Model| m.spaces().iter().any(|space| space.of == of);
+        // Whether the shell's next look closes it: a tick only once due.
+        let looked = |m: &mut Model| {
+            if m.due(m.now) {
+                m.update(Action::Tick { now: m.now }.sent_by(Origin::System));
+            }
+            there(m)
+        };
+        let done = || {
+            let mut m = idle();
+            m.update(Action::TaskDone { id: 1 });
+            m.update(Action::AgentExited { task: ONE }.sent_by(Origin::System));
+            m
+        };
+        let left = |m: &mut Model| {
+            m.update(Action::SpaceOpen { space: Owner::Home });
+        };
+        let mut m = idle();
+        left(&mut m);
+        assert!(looked(&mut m), "its task is not done");
+        let mut m = done();
+        left(&mut m);
+        assert!(looked(&mut m), "its Undo is offered");
+        let said = m.done_notice().expect("its Undo");
+        m.update(Action::NoticeDismiss { notice: said.kind, text: said.text });
+        assert!(!looked(&mut m));
+        m.update(Action::TaskTalk { id: 1 });
+        assert_eq!(m.space(), &of, "its row opens it again");
+        // Kept: on show, a terminal in it, a box pinned to it, its agent to resume, its box.
+        let over = |m: &mut Model| {
+            m.update(Action::Tick { now: m.now + DONE_MS }.sent_by(Origin::System));
+        };
+        let mut m = done();
+        over(&mut m);
+        assert!(looked(&mut m), "on show");
+        m.update(Action::Split { axis: crate::Axis::Right, kind: crate::model::Kind::Terminal });
+        left(&mut m);
+        assert!(looked(&mut m), "a terminal");
+        let mut m = done();
+        over(&mut m);
+        m.resume_left.push(1);
+        left(&mut m);
+        assert_eq!(m.spent_spaces(), [], "to resume");
+        m.resume_left.clear();
+        assert_eq!(m.spent_spaces(), [of.clone()]);
+        m.compose_to = Some((u32::MAX, of.clone()));
+        assert_eq!(m.spent_spaces(), [], "the box is pinned to it");
     }
 
     /// New task here is the user's alone: a client's or a timer's is refused and opens no box.

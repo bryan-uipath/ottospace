@@ -1,0 +1,26 @@
+# An app of the user's that asks for the network (`apps` flag): the card over it, the page once allowed (a stand-in
+# for curl answers), and the ⋯ of its pane and of its row, which take that back.
+{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"apps","OTTOSPACE_CURL":"{ROOT}/bin/curl"}}
+{"write":"bin/curl","text":"#!/bin/sh\ncat > /dev/null\nprintf 'High water at 14:20'\nprintf 200 >&2\n","executable":true,"first":true}
+{"write":"home/apps/tides/app.json","text":"{\"name\": \"Tides\", \"uses\": {\"network\": {\"api.example.com\": {\"access\": \"read\"}}}}","first":true}
+{"write":"home/apps/tides/index.html","text":"<body style='padding:200px 32px'><h1>Tides</h1><p id=said>Not read yet.</p><script type=module>taloplex.ready(); said.textContent = (await taloplex.fetch('https://api.example.com/tides')).body</script>","first":true}
+{"section":"apps"}
+{"until":"apps_bar.rows","len":1}
+{"cmd":"key","keys":"enter","as":"user"}
+{"until":"apps_bar.cards","len":1}
+{"sleep_ms":1500}
+{"shot":"asks"}
+{"click":"applet-allow:1"}
+{"until":"apps_bar.cards","len":0}
+{"sleep_ms":800}
+{"shot":"allowed"}
+{"click":"slot-dots:1"}
+{"settle":300}
+{"shot":"pane-menu"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"section":"apps"}
+{"settle":300}
+{"hover":"applet-menu:0"}
+{"click":"applet-menu:0"}
+{"settle":300}
+{"shot":"menu"}

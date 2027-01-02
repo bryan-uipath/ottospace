@@ -1,0 +1,169 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Taloplex logo editor</title>
+<style>
+*{box-sizing:border-box}body{margin:0;padding:20px;background:#0c0c12;color:#e9e4f5;font:14px/1.45 -apple-system,sans-serif}
+h1{font-size:18px;margin:0 0 12px}h2{font-size:14px;margin:18px 0 8px}
+.cols{display:flex;gap:24px;flex-wrap:wrap}.left{flex:1 1 420px;max-width:680px}.right{flex:1 1 320px;max-width:460px}
+.stage{position:relative;aspect-ratio:1;background:#16151f;border-radius:12px;overflow:hidden}.stage>div,.stage>svg{position:absolute;inset:0;width:100%;height:100%}.stage>div svg{width:100%;height:100%;display:block}
+#over{touch-action:none}.h{cursor:grab;outline:none}.h circle.v{fill:#fff;stroke:#111;stroke-width:4}.h:hover .v,.h:focus .v,.h.on .v{fill:#ffe14d}.h text{font:600 24px -apple-system,sans-serif;fill:#fff;stroke:#000;stroke-width:6;paint-order:stroke;display:none}.h:hover text,.h:focus text,.h.on text{display:block}
+button,select{font:inherit;color:inherit;background:#24222f;border:1px solid #4a4560;border-radius:7px;padding:6px 11px}button{cursor:pointer}button[aria-pressed=true]{background:#5b2fb0;border-color:#a274ff}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 12px}label.s{display:grid;grid-template-columns:120px 1fr 40px;gap:10px;align-items:center;margin:5px 0}label.s output{text-align:right;color:#b3abc8}
+.dock{display:flex;align-items:end;gap:14px;padding:12px;border-radius:10px;margin-bottom:8px;background:#23212c}.dock.l{background:#e8e6ee;color:#222}.dock figure{margin:0;text-align:center;font-size:11px}.dock img{display:block;margin:0 auto 4px}
+canvas{image-rendering:pixelated;width:128px;height:128px;background:#23212c;border-radius:8px}textarea{width:100%;height:84px;background:#16151f;color:#cfc8e2;border:1px solid #4a4560;border-radius:7px;font:12px ui-monospace,monospace;padding:8px}
+p{color:#b3abc8;margin:8px 0}#said{color:#7be6ff;min-height:20px}
+#ideas{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}#ideas button{padding:6px;font-size:12px}#ideas img{width:100%;display:block;margin-bottom:4px}
+</style>
+<h1>Taloplex logo editor</h1>
+<div class="cols"><div class="left">
+<div class="row"><button id="t-main">Main logo</button><button id="t-small">Small icon</button><span style="flex:1"></span><button id="undo">Undo</button><button id="reset">Reset this one</button></div>
+<div class="stage"><div id="art"></div><svg id="over" viewBox="0 0 1024 1024"></svg></div>
+<h2>Compare on your proportions (click to use)</h2><div id="ideas"></div><p>Drag a dot; the other side mirrors it. Arrow keys nudge the selected dot, with Shift for bigger steps.</p>
+</div><div class="right">
+<div class="row"><label><input type="checkbox" id="cheeks"> Straight cheeks</label><label><input type="checkbox" id="flat"> Flat eye bar</label><label><input type="checkbox" id="stemlock"> Straight stem</label><label><input type="checkbox" id="dots" checked> Dots</label></div>
+<div id="sliders"></div>
+<div class="row"><label id="sunbox"><input type="checkbox" id="sunOn"> Sun</label><span>Finish</span><select id="finish"></select><span>Multiple</span><select id="multi"></select></div>
+<div class="row" id="stylebox"><span>Small icon style</span><select id="style"><option value="sun">Sun fills the tile</option><option value="night">Dark tile, helmet only</option><option value="face">Bronze tile, just the T</option></select></div>
+<h2>Real sizes</h2>
+<div class="row"><span>Use the small icon up to</span><select id="upto"><option>32</option><option>64</option></select><span>px</span></div>
+<div class="dock" id="dark"></div><div class="dock l" id="light"></div>
+<h2>Actual pixels, enlarged</h2><div class="row"><figure style="margin:0"><canvas id="c16" width="16" height="16"></canvas><br>16 px</figure><figure style="margin:0"><canvas id="c32" width="32" height="32"></canvas><br>32 px</figure></div>
+<h2>Settings</h2>
+<div class="row"><button id="copy">Copy settings</button><button id="load">Load from box</button><button id="save">Download this SVG</button></div>
+<textarea id="json" spellcheck="false" aria-label="Settings"></textarea><div id="said" role="status"></div>
+</div></div>
+<script>
+// x values are distances from the centre line, so both sides always match.
+const DEF = {
+ main:{"top":218,"side":[209,460],"jaw":[209,759],"stem":[39,855],"barTop":[178,466],"barBot":[120,521],"neck":[39,521],"dome":63,"helmetR":0,"teeR":0,"line":16,"scale":108,"horizon":700,"sun":362,"cheeks":true,"flat":true,"stemlock":true,"sunOn":false,"multi":"rank"},
+ small:{"top":218,"side":[256,450],"jaw":[256,762],"stem":[58,862],"barTop":[206,434],"barBot":[160,546],"neck":[58,546],"dome":66,"helmetR":0,"teeR":0,"line":20,"scale":112,"horizon":700,"sun":362,"cheeks":true,"flat":true,"stemlock":true,"sunOn":false,"multi":"one"},
+ style:'night', upto:32, finish:'sunset'};
+const FINISH=[['night','Dock: night'],['neon','Dock: synthwave'],['bronze','Dock: bronze'],['sunset','Dock: sunset'],['dusk','Dock: dusk'],['pop','Dock: hot pink'],['ink','Poster (outlined)']];
+const KEY='taloplex-logo-editor', $=id=>document.getElementById(id), clone=o=>JSON.parse(JSON.stringify(o));
+const MULTI=[['one','One helmet'],['rank','Rank of three'],['echo','Neon echoes'],['panes','T split in three panes']];
+let S=clone(DEF), tab='main', past=[], drag=null, focus=null;
+const valid=o=>o&&['main','small'].every(t=>o[t]&&Object.entries(DEF[t]).every(([k,v])=>Array.isArray(v)?Array.isArray(o[t][k])&&o[t][k].length===2&&o[t][k].every(Number.isFinite):typeof o[t][k]===typeof v)&&MULTI.some(m=>m[0]===o[t].multi))&&['sun','night','face'].includes(o.style)&&[32,64].includes(o.upto)&&FINISH.some(f=>f[0]===(o.finish??='sunset'));
+try{const o=JSON.parse(localStorage.getItem(KEY)); if(valid(o)) S=o}catch{}
+
+// A polyline with its inner corners rounded by r (0 keeps them sharp).
+function line(pts,r,closed){
+  const n=pts.length, out=[];
+  for(let i=0;i<n;i++){
+    const p=pts[i], a=pts[(i+n-1)%n], b=pts[(i+1)%n], end=!closed&&(i===0||i===n-1);
+    if(!r||end){out.push(`${out.length?'L':''}${p[0]} ${p[1]}`);continue}
+    const to=q=>{const d=Math.hypot(q[0]-p[0],q[1]-p[1])||1,k=Math.min(r,d/2)/d;return [p[0]+(q[0]-p[0])*k,p[1]+(q[1]-p[1])*k].map(v=>v.toFixed(1))};
+    const s=to(a),e=to(b); out.push(`${out.length?'L':''}${s[0]} ${s[1]}Q${p[0]} ${p[1]} ${e[0]} ${e[1]}`);
+  }
+  return out.join('')+(closed?'Z':'');
+}
+const R=([x,y])=>[512+x,y], L=([x,y])=>[512-x,y];
+function helmet(p){
+  const k=p.dome/100,[w,h]=p.side,c=h-(h-p.top)*k;
+  return `M${512-w} ${h}C${512-w} ${c} ${512-w*k} ${p.top} 512 ${p.top}S${512+w} ${c} `+line([R(p.side),R(p.jaw),R(p.stem),L(p.stem),L(p.jaw),L(p.side)],p.helmetR,false)+'Z';
+}
+const tee=p=>'M'+line([L(p.barTop),R(p.barTop),R(p.barBot),R(p.neck),R(p.stem),L(p.stem),L(p.neck),L(p.barBot)],p.teeR,true);
+function floor(h){
+  let d=''; for(let i=-14;i<15;i++) d+=`M${512+i*34} ${h}L${512+i*190} 924`;
+  for(let k=0;k<8;k++) d+=`M100 ${(h+(924-h)*(k/7)**2).toFixed(0)}H924`;
+  return `<rect x="100" y="${h}" width="824" height="${924-h}" fill="#0b0518"/><path d="${d}" stroke="#c23bff" stroke-width="9" filter="url(#soft)" opacity=".6"/><path d="${d}" stroke="#c23bff" stroke-width="4"/><path d="M90 ${h}H934" stroke="#ff4fa3" stroke-width="14" filter="url(#glow)"/><path d="M90 ${h}H934" stroke="#ffb3d6" stroke-width="7"/>`;
+}
+// macOS's own look: a plain lit tile, soft layers and pale rims; no outlines, grid or hard shading.
+function dock(which,change){
+  const f=change?.finish??S.finish, p={...S[which],...change}, small=which==='small', H=helmet(p), T=tee(p), m=mid(p), w=p.side[0];
+  const [t0,t1,lit]={night:['#5a35b8','#1c0d4a','#ff4fb0'],neon:['#ff6fae','#6a2be0','#ffc27a'],bronze:['#ffc878','#b4561c','#fff0c0'],sunset:['#ffb04f','#7a1fc4','#ff5fd0'],dusk:['#5a35b8','#1c0d4a','#ff4fb0'],pop:['#ff5fa8','#7a22d8','#ff9ad0']}[f], via={sunset:'#ff3f8e'}[f];
+  const pale=!['night','neon'].includes(f); // a pale helmet with a dark T reads best small
+  const metal=f==='bronze'?['#fffaf0','#ffe3b4','#e0a463']:pale?['#fff6df','#ffd796','#d98a45']:['#ffd999','#d9853a','#8a3f1c'];
+  const [v0,v1]=pale?['#3b1a78','#1a0b3f']:['#f2feff','#4fd0ff'];
+  const grad=(id,a,b,stops,x=0)=>`<linearGradient id="${id}" ${x?`x1="${a}" y1="0" x2="${b}" y2="0"`:`x1="0" y1="${a}" x2="0" y2="${b}"`} gradientUnits="userSpaceOnUse">${stops.map(([o,c,k=1])=>`<stop offset="${o}" stop-color="${c}" stop-opacity="${k}"/>`).join('')}</linearGradient>`;
+  const defs='<defs>'+grad('tileg',100,924,via?[[0,t0],[.5,via],[1,t1]]:[[0,t0],[1,t1]])+grad('metal',p.top,p.stem[1],[[0,metal[0]],[.42,metal[1]],[1,metal[2]]])
+    +grad('round',512-w,512+w,[[0,'#5a1f30',.38],[.22,'#5a1f30',0],[.7,'#5a1f30',0],[1,'#5a1f30',.5]],1)
+    +grad('rim',p.top,p.stem[1],[[0,'#fff',.95],[.35,'#fff',.25],[1,'#fff',.4]])+grad('edge',100,924,[[0,'#fff',.6],[.3,'#fff',.12],[1,'#fff',.28]])
+    +grad('visor',p.barTop[1],p.stem[1],[[0,v0],[1,v1]])+grad('ghost',p.top,p.stem[1],f==='night'?[[0,'#2a1168',.85],[1,'#14073c',.92]]:pale&&f!=='dusk'?[[0,'#5a1a9e',.62],[1,'#3a0f80',.7]]:[[0,'#fff',.62],[1,'#fff',.16]])
+    +`<radialGradient id="pool" cx="512" cy="924" r="520" gradientUnits="userSpaceOnUse"><stop stop-color="${lit}" stop-opacity=".6"/><stop offset="1" stop-color="${lit}" stop-opacity="0"/></radialGradient>`
+    +`<filter id="drop" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="14" stdDeviation="18" flood-color="#12042e" flood-opacity=".45"/></filter><filter id="tiledrop" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity=".3"/></filter><filter id="neon" x="-40%" y="-200%" width="180%" height="500%"><feGaussianBlur stdDeviation="14"/></filter><filter id="lift" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="${p.line*.5}" stdDeviation="${p.line*.75}" flood-color="#3a0f2c" flood-opacity=".9"/></filter>`
+    +`<clipPath id="tile"><rect x="100" y="100" width="824" height="824" rx="205"/></clipPath><clipPath id="hm"><path d="${H}"/></clipPath><clipPath id="tc"><path d="${T}"/></clipPath></defs>`;
+  const at=(dx,k,inner)=>`<g transform="translate(${512+dx} ${m}) scale(${k}) translate(-512 ${-m})">${inner}</g>`;
+  let b='';
+  if(p.multi==='rank') for(const d of [-1,1]) b+=at(d*w*.84,.8,`<path fill-rule="evenodd" d="${H}${tee({...p,stem:[p.stem[0],p.neck[1]]})}" fill="url(#ghost)"/><g clip-path="url(#hm)"><path d="${H}" stroke="url(#rim)" stroke-width="10" opacity="${f==='night'?.45:.7}"/></g>`+(f==='night'?`<path d="${tee({...p,stem:[p.stem[0],p.neck[1]]})}" fill="#ff4fb0" filter="url(#neon)" opacity=".8"/><path d="${tee({...p,stem:[p.stem[0],p.neck[1]]})}" fill="#ff7cc8"/>`:''));
+  if(p.multi==='echo') for(const [k,o] of [[1.24,.16],[1.12,.26]]) b+=at(0,k,`<path d="${H}" fill="#fff" fill-opacity="${o}"/><g clip-path="url(#hm)"><path d="${H}" stroke="url(#rim)" stroke-width="10"/></g>`);
+  b+=`<path d="${H}" fill="url(#metal)" filter="url(#drop)"/><path d="${H}" fill="url(#round)"/><g clip-path="url(#hm)"><path d="${H}" stroke="url(#rim)" stroke-width="${small?16:12}"/></g>`;
+  // The T is a raised glass piece: a soft shadow on the bronze sets it apart, not a line.
+  b+=`<g clip-path="url(#hm)"><path d="${T}" fill="#3a0f2c" filter="url(#lift)"/></g>`;
+  if(p.multi==='panes'){const y=p.neck[1],g=small?26:16; b+=`<g clip-path="url(#tc)"><rect width="512" height="${y}" fill="#6ff0ff"/><rect x="512" width="512" height="${y}" fill="#ff7cc6"/><rect y="${y}" width="1024" height="1024" fill="#8a63ff"/><path d="M512 0V${y}M0 ${y}H1024" stroke="url(#metal)" stroke-width="${g}"/></g>`}
+  else b+=`<path d="${T}" fill="url(#visor)"/>`;
+  b+=`<g clip-path="url(#tc)"><path d="${T}" stroke="url(#rim)" stroke-width="${small?12:9}"/></g>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">${defs}<rect x="100" y="100" width="824" height="824" rx="205" fill="url(#tileg)" filter="url(#tiledrop)"/><g clip-path="url(#tile)"><rect x="100" y="100" width="824" height="824" fill="url(#pool)"/><g transform="${move(p,small)}">${b}</g><rect x="100" y="100" width="824" height="824" rx="205" stroke="url(#edge)" stroke-width="${small?16:10}"/></g></svg>`;
+}
+function svg(which,change){
+  if((change?.finish??S.finish)!=='ink') return dock(which,change);
+  const p={...S[which],...change}, small=which==='small', style=small?S.style:'main', H=helmet(p), T=tee(p), ink=`stroke="#2a0f14" stroke-width="${p.line}" stroke-linejoin="miter"`;
+  const defs=`<defs><linearGradient id="bronze" x1="0" y1="200" x2="0" y2="880" gradientUnits="userSpaceOnUse"><stop stop-color="#ffe2a8"/><stop offset=".3" stop-color="#e69a45"/><stop offset="${small?.75:.68}" stop-color="${small?'#b8642a':'#a5561f'}"/><stop offset="1" stop-color="${small?'#7a3a1c':'#5a2716'}"/></linearGradient><linearGradient id="sun2" x1="0" y1="${small?100:150}" x2="0" y2="${small?924:874}" gradientUnits="userSpaceOnUse"><stop stop-color="#ff5aa5"/><stop offset=".55" stop-color="#d034dc"/><stop offset="1" stop-color="#${small?'5a22c8':'8444ff'}"/></linearGradient><linearGradient id="visor" x1="0" y1="${p.barTop[1]}" x2="0" y2="${p.stem[1]}" gradientUnits="userSpaceOnUse"><stop stop-color="#d6fbff"/><stop offset=".3" stop-color="${small?'#5cf0ff':'#19e3ff'}"/><stop offset="1" stop-color="${small?'#19b8ff':'#7a3cff'}"/></linearGradient><linearGradient id="sky" x1="0" y1="100" x2="0" y2="924" gradientUnits="userSpaceOnUse"><stop stop-color="#1b0d3d"/><stop offset="1" stop-color="#07050f"/></linearGradient><filter id="glow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="20"/></filter><filter id="soft" x="-20%" y="-60%" width="140%" height="220%"><feGaussianBlur stdDeviation="8"/></filter><clipPath id="tile"><rect x="100" y="100" width="824" height="824" rx="186"/></clipPath><clipPath id="hm"><path d="${H}"/></clipPath><clipPath id="up"><rect x="100" y="100" width="824" height="${p.horizon-100}"/></clipPath></defs>`;
+  const back={main:(p.sunOn?`<circle cx="512" cy="512" r="${p.sun}" fill="url(#sun2)" filter="url(#glow)" opacity=".45"/><circle cx="512" cy="512" r="${p.sun}" fill="url(#sun2)" clip-path="url(#up)"/>`:'')+floor(p.horizon), sun:'<rect x="100" y="100" width="824" height="824" fill="url(#sun2)"/>', night:'', face:'<rect x="100" y="100" width="824" height="824" fill="url(#bronze)"/><rect x="512" y="100" width="412" height="824" fill="#2a0a1e" opacity=".25"/>'}[style];
+  let b='';
+  const m=mid(p), at=(dx,k,inner)=>`<g transform="translate(${512+dx} ${m}) scale(${k}) translate(-512 ${-m})">${inner}</g>`;
+  if(style!=='face'&&p.multi==='rank') for(const d of [-1,1]) b+=at(d*Math.max(120,p.side[0]-p.stem[0]*.8-8),.8,`<path d="${H}" fill="url(#bronze)"/><path d="${H}" fill="#1a0830" opacity=".5"/><path d="${H}" ${ink}/><path d="${T}" fill="#ff4fb0" ${ink}/>`);
+  if(style!=='face'&&p.multi==='echo') for(const [k,c] of [[1.24,'#8a4dff'],[1.12,'#ff4fb0']]) b+=at(0,k,`<path d="${H}" stroke="${c}" stroke-width="22" filter="url(#soft)" opacity=".6"/><path d="${H}" stroke="${c}" stroke-width="${small?18:9}"/>`);
+  if(style!=='face') b+=`<path d="${H}" fill="url(#bronze)"/><rect x="512" y="100" width="420" height="824" clip-path="url(#hm)" fill="#2a0a1e" opacity="${small?.22:.3}"/>`+(small?'':`<path d="M${512-p.side[0]+36} ${p.side[1]-46}C${512-p.side[0]*.75} ${p.top+96} ${512-p.side[0]*.43} ${p.top+44} 496 ${p.top+36}" stroke="#fff3d0" stroke-width="12" stroke-linecap="round" opacity=".7"/>`)+`<path d="${H}" ${ink}/>`;
+  if(!small) b+=`<path d="${T}" fill="#19e3ff" filter="url(#glow)" opacity=".8"/>`;
+  if(p.multi==='panes'){
+    const y=p.neck[1], g=Math.max(14,p.line*1.2);
+    b+=`<clipPath id="tc"><path d="${T}"/></clipPath><g clip-path="url(#tc)"><rect x="0" y="0" width="512" height="${y}" fill="#3fe9ff"/><rect x="512" y="0" width="512" height="${y}" fill="#ff5fb8"/><rect x="0" y="${y}" width="1024" height="1024" fill="#9a6bff"/><path d="M512 0V${y}M0 ${y}H1024" stroke="#2a0f14" stroke-width="${g}"/></g><path d="${T}" ${ink}/>`;
+  } else b+=`<path d="${T}" fill="url(#visor)" ${ink}/>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">${defs}<g clip-path="url(#tile)"><rect x="100" y="100" width="824" height="824" fill="url(#sky)"/>${back}<g transform="${move(p,small)}">${b}</g></g><rect x="102" y="102" width="820" height="820" rx="184" stroke="#6b3fa8" stroke-opacity=".55" stroke-width="4"/></svg>`;
+}
+// Scaling keeps the helmet's own middle in place; the small icon sits in the tile's middle.
+const mid=p=>(p.top+p.stem[1])/2, move=(p,small=p===S.small)=>`translate(512 ${small||S.finish!=='ink'?512:mid(p)}) scale(${p.scale/100*(p.multi==='echo'&&S.finish!=='ink'?.84:1)}) translate(-512 ${-mid(p)})`;
+
+const POINTS=[['top','Top of helmet'],['side','Side, where the dome starts'],['jaw','Helmet bottom corner'],['stem','Chin and T foot'],['barTop','T bar, top corner'],['barBot','T bar, bottom corner'],['neck','T inner corner']];
+const SLIDERS=[['helmetR','Helmet corners',0,80],['teeR','T corners',0,40],['dome','Dome roundness',35,100],['line','T shadow',0,40],['scale','Helmet size %',70,140],['horizon','Horizon height',560,860],['sun','Sun size',260,400]];
+const clamp=(v,a,b)=>Math.min(b,Math.max(a,v)), round=Math.round;
+function put(key,x,y){
+  const p=S[tab]; x=round(clamp(x,8,400)); y=round(clamp(y,110,920));
+  if(key==='top') p.top=Math.min(y,p.side[1]-40); else p[key]=[x,y];
+  if(p.cheeks){ if(key==='jaw') p.side[0]=x; if(key==='side') p.jaw[0]=x }
+  if(p.flat){ if(key==='neck') p.barBot[1]=y; if(key==='barBot') p.neck[1]=y }
+  if(p.stemlock){ if(key==='neck') p.stem[0]=x; if(key==='stem') p.neck[0]=x }
+}
+const keep=()=>{past.push(clone(S)); if(past.length>100) past.shift()};
+const src=(w,c)=>'data:image/svg+xml,'+encodeURIComponent(svg(w,c));
+let tick=0;
+function draw(){
+  const p=S[tab], ink=S.finish==='ink'; $('art').innerHTML=svg(tab);
+  $('over').innerHTML=$('dots').checked?`<g id="space" transform="${move(p)}">`+POINTS.filter(([k])=>!(tab==='small'&&S.finish==='ink'&&S.style==='face'&&['top','side','jaw'].includes(k))).map(([k,n])=>{
+    const [x,y]=k==='top'?[0,p.top]:p[k];
+    return (k==='top'?'':`<circle cx="${512-x}" cy="${y}" r="6" fill="#fff" opacity=".6"/>`)+`<g class="h${drag===k?' on':''}" data-k="${k}" tabindex="0" role="button" aria-label="${n}"><circle cx="${512+x}" cy="${y}" r="26" fill="transparent"/><circle class="v" cx="${512+x}" cy="${y}" r="11"/><text x="${512+x+(x>120?-20:20)}" y="${y-22}" text-anchor="${x>120?'end':'start'}">${n}</text></g>`}).join('')+'</g>':'';
+  if(focus){const f=$('over').querySelector(`[data-k=${focus}]`); if(f) f.focus({preventScroll:true})}
+  for(const t of ['main','small']) $('t-'+t).setAttribute('aria-pressed',t===tab);
+  for(const k of ['cheeks','flat','stemlock']) $(k).checked=p[k];
+  for(const [k] of SLIDERS){$('s-'+k).value=p[k]; $('o-'+k).textContent=p[k]; $('s-'+k).parentNode.style.display=(tab==='small'||!ink)&&(k==='horizon'||k==='sun')?'none':''}
+  $('finish').value=S.finish; $('sunOn').checked=p.sunOn; $('multi').value=p.multi; $('sunbox').style.display=tab==='small'||!ink?'none':'';
+  $('stylebox').style.display=tab==='small'&&ink?'':'none'; $('style').value=S.style; $('upto').value=S.upto;
+  $('json').value=JSON.stringify(S); try{localStorage.setItem(KEY,$('json').value)}catch{}
+  cancelAnimationFrame(tick); tick=requestAnimationFrame(previews);
+}
+function previews(){
+  const u={main:src('main'),small:src('small')};
+  for(const d of ['dark','light']) $(d).innerHTML=[128,64,32,16].map(z=>`<figure><img src="${u[z<=S.upto?'small':'main']}" width="${z}" height="${z}" alt="">${z}</figure>`).join('');
+  $('ideas').innerHTML=FINISH.filter(([f])=>f!=='ink').flatMap(([f,fn])=>MULTI.map(([m,n])=>`<button data-m="${m}" data-f="${f}" aria-pressed="${S[tab].multi===m&&S.finish===f}"><img alt="" src="${src(tab,{multi:m,finish:f})}">${n}, ${fn.slice(6)}</button>`)).join('');
+  for(const z of [16,32]){const i=new Image; i.onload=()=>{const c=$('c'+z).getContext('2d'); c.imageSmoothingQuality='high'; c.clearRect(0,0,z,z); c.drawImage(i,0,0,z,z)}; i.src=u.small}
+}
+$('sliders').innerHTML=SLIDERS.map(([k,n,a,b])=>`<label class="s">${n}<input type="range" id="s-${k}" min="${a}" max="${b}"><output id="o-${k}"></output></label>`).join('');
+for(const [k] of SLIDERS){let live=false; const s=$('s-'+k); s.oninput=()=>{if(!live){keep();live=true} S[tab][k]=+s.value; draw()}; s.onchange=()=>{live=false}}
+for(const t of ['main','small']) $('t-'+t).onclick=()=>{tab=t;focus=null;draw()};
+$('cheeks').onchange=e=>{keep();const p=S[tab];p.cheeks=e.target.checked;if(p.cheeks)p.jaw[0]=p.side[0];draw()};
+$('flat').onchange=e=>{keep();const p=S[tab];p.flat=e.target.checked;if(p.flat)p.neck[1]=p.barBot[1];draw()};
+$('stemlock').onchange=e=>{keep();const p=S[tab];p.stemlock=e.target.checked;if(p.stemlock)p.stem[0]=p.neck[0];draw()};
+$('multi').innerHTML=MULTI.map(([k,n])=>`<option value="${k}">${n}</option>`).join('');
+$('multi').onchange=e=>{keep();S[tab].multi=e.target.value;draw()}; $('sunOn').onchange=e=>{keep();S[tab].sunOn=e.target.checked;draw()};
+$('ideas').onclick=e=>{const b=e.target.closest('button');if(!b)return;keep();S[tab].multi=b.dataset.m;S.finish=b.dataset.f;draw()};
+$('finish').innerHTML=FINISH.map(([k,n])=>`<option value="${k}">${n}</option>`).join(''); $('finish').onchange=e=>{keep();S.finish=e.target.value;draw()};
+$('dots').onchange=draw; $('style').onchange=e=>{keep();S.style=e.target.value;draw()}; $('upto').onchange=e=>{keep();S.upto=+e.target.value;draw()};
+$('undo').onclick=()=>{if(past.length){S=past.pop();draw()}}; $('reset').onclick=()=>{keep();S[tab]=clone(DEF[tab]);draw()};
+const over=$('over');
+over.onpointerdown=e=>{const h=e.target.closest('.h'); if(!h)return; e.preventDefault(); keep(); drag=focus=h.dataset.k; over.setPointerCapture(e.pointerId); draw()};
+over.onpointermove=e=>{if(!drag)return; const q=new DOMPoint(e.clientX,e.clientY).matrixTransform($('space').getScreenCTM().inverse()); put(drag,q.x-512,q.y); draw()};
+over.onpointerup=over.onpointercancel=()=>{drag=null;draw()};
+over.onkeydown=e=>{const m={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key],h=e.target.closest('.h'); if(!m||!h)return; e.preventDefault(); const k=focus=h.dataset.k,p=S[tab],[x,y]=k==='top'?[8,p.top]:p[k],n=e.shiftKey?10:1; keep(); put(k,x+m[0]*n,y+m[1]*n); draw()};
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText($('json').value);$('said').textContent='Copied. Paste it to Claude to rebuild the logo files.'}catch{$('json').select();$('said').textContent='Press ⌘C to copy the selected settings.'}};
+$('load').onclick=()=>{let o;try{o=JSON.parse($('json').value)}catch{} if(valid(o)){keep();S=o;draw();$('said').textContent='Loaded.'}else $('said').textContent='Those settings are not complete.'};
+$('save').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([svg(tab)],{type:'image/svg+xml'}));a.download=`taloplex-${tab}.svg`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);$('said').textContent=`Saved taloplex-${tab}.svg, if this browser allows downloads.`};
+draw();
+</script></html>

@@ -1,0 +1,21 @@
+# An app of the user's deleted (`apps` flag): its row's ⋯, Delete app…, the question, and the list without it.
+{"env":{"OTTOSPACE_FEATURES":"apps"}}
+{"cmd":"split","kind":"empty"}
+{"write":"home/apps/tea-timer/index.html","text":"<title>Tea timer</title><h1>3:00</h1>"}
+{"write":"home/apps/tea-timer/app.json","text":"{\"name\": \"Tea timer\"}"}
+{"write":"home/apps/stand-up/index.html","text":"<title>Stand-up Roulette</title><h1>Who starts?</h1>"}
+{"write":"home/apps/stand-up/app.json","text":"{\"name\": \"Stand-up Roulette\"}"}
+{"section":"apps"}
+{"until":"apps_bar.rows","len":2}
+{"settle":300}
+{"hover":"applet-menu:1"}
+{"click":"applet-menu:1"}
+{"settle":300}
+{"shot":"menu"}
+{"click":"row-menu:1"}
+{"settle":300}
+{"shot":"question"}
+{"cmd":"key","keys":"cmd-enter","as":"user"}
+{"until":"apps_bar.rows","len":1}
+{"settle":300}
+{"shot":"deleted"}

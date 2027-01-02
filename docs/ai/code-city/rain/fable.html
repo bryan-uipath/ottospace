@@ -1,0 +1,547 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sediment: rain made of file edits</title>
+<style>
+  :root { --ink:#cfcce6; --dim:#8f8cc0; --line:rgba(150,140,230,.22); --amber:#ffb224; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; overflow:hidden; }
+  body {
+    background:
+      radial-gradient(120% 70% at 50% 108%, #1a1440 0%, rgba(26,20,64,0) 60%),
+      linear-gradient(#090818, #0c0a22 55%, #100d2c);
+    color:var(--ink);
+    font:12px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  canvas { position:fixed; inset:0; width:100vw; height:100vh; display:block; }
+  .pane {
+    position:fixed; background:rgba(10,9,26,.82); border:1px solid var(--line); border-radius:8px;
+    overflow:hidden; box-shadow:0 12px 40px rgba(0,0,0,.35);
+  }
+  .pane header {
+    display:flex; align-items:center; gap:8px; padding:6px 10px; color:var(--dim);
+    border-bottom:1px solid var(--line); font-size:11px; letter-spacing:.02em;
+  }
+  .pane pre { margin:0; padding:10px 12px; font:12.5px/1.55 ui-monospace, "SF Mono", Menlo, monospace; color:#d6d3ec; white-space:pre-wrap; }
+  .pane .mut { color:#8a87b4; } .pane .add { color:#9be9c8; } .pane .del { color:#f0a3c0; } .pane .ask { color:var(--amber); }
+  .dot { width:7px; height:7px; border-radius:50%; display:inline-block; }
+  body.nopanes .pane { display:none; }
+  #strip {
+    position:fixed; left:50%; bottom:8px; transform:translateX(-50%); display:flex; align-items:center; gap:14px;
+    padding:5px 12px; background:rgba(10,9,26,.78); border:1px solid var(--line); border-radius:999px;
+    font-size:11px; color:var(--dim); white-space:nowrap; user-select:none;
+  }
+  #strip button {
+    all:unset; cursor:pointer; padding:1px 7px; border-radius:999px; color:var(--dim);
+  }
+  #strip button:hover { color:var(--ink); }
+  #strip button[aria-pressed="true"] { color:#0c0a22; background:#b9b4ee; }
+  #strip .sep { width:1px; height:12px; background:var(--line); }
+  #meter { font-variant-numeric:tabular-nums; color:var(--ink); min-width:150px; text-align:right; }
+  #legend span { margin-right:9px; } #legend .dot { margin-right:4px; }
+  #proposal {
+    position:fixed; right:14px; bottom:44px; width:430px; max-height:calc(100vh - 70px); overflow:auto;
+    padding:14px 18px; background:rgba(10,9,26,.94); border:1px solid var(--line); border-radius:10px;
+    font:12.5px/1.55 -apple-system, "Helvetica Neue", sans-serif; color:#d6d3ec; display:none;
+  }
+  #proposal.open { display:block; }
+  #proposal h2 { margin:0 0 6px; font-size:14px; letter-spacing:.02em; }
+  #proposal p { margin:7px 0; } #proposal ul { margin:6px 0; padding-left:16px; } #proposal li { margin:2px 0; }
+  #proposal b { color:#fff; font-weight:600; }
+  #tip {
+    position:fixed; pointer-events:none; display:none; padding:3px 8px; background:rgba(10,9,26,.95);
+    border:1px solid var(--line); border-radius:5px; font-size:11px; color:var(--ink); white-space:nowrap;
+  }
+</style>
+</head>
+<body>
+<canvas id="still"></canvas>
+<canvas id="live"></canvas>
+
+<div class="pane" style="left:5%; top:13%; width:37%; height:44%">
+  <header><span class="dot" style="background:#58d6ff"></span>wren · core/model</header>
+<pre><span class="mut">$</span> cargo test -p tidewater-core split
+   Compiling tidewater-core v0.4.1
+    Finished test profile in 3.82s
+running 6 tests
+test model::split::keeps_focus_on_the_new_pane ... ok
+test model::split::refuses_a_pane_too_small ... ok
+test model::split::undo_restores_the_ratio ... ok
+test layout::tiles::a_closed_pane_gives_its_room_back ... ok
+
+<span class="add">+    let ratio = self.ratio.clamp(MIN_RATIO, 1.0 - MIN_RATIO);</span>
+<span class="del">-    let ratio = self.ratio;</span>
+<span class="mut">wren: clamped the ratio; running the property tests next.</span>
+<span class="mut">$</span> cargo test -p tidewater-core -- prop</pre>
+</div>
+
+<div class="pane" style="left:47%; top:8%; width:46%; height:36%">
+  <header><span class="dot" style="background:#ff6aa9"></span>moss · render</header>
+<pre><span class="mut">moss: reading render/atlas.rs and render/quads.rs</span>
+<span class="mut">$</span> rg -n "glyph_quad" render/
+render/atlas.rs:41:    pub fn glyph_quad(&amp;self, ch: char) -> Quad {
+render/quads.rs:118:        let q = atlas.glyph_quad(cell.ch);
+render/frame.rs:77:    // one instance per glyph_quad, no layout
+<span class="add">+        instances.push(Instance { at, uv: q.uv, tint });</span>
+<span class="mut">2 files changed, 14 insertions(+), 3 deletions(-)</span></pre>
+</div>
+
+<div class="pane" style="left:54%; top:50%; width:37%; height:33%">
+  <header><span class="dot" style="background:#a78bff"></span>ibis · sessions</header>
+<pre><span class="mut">$</span> git status --short
+ M sessions/reader.rs
+ M sessions/events.rs
+?? sessions/snapshot_tests.rs
+<span class="ask">ibis needs you: keep the old event names for one release, or rename now?</span>
+<span class="mut">  1. keep both (recommended)   2. rename now</span></pre>
+</div>
+
+<div id="proposal">
+  <h2>Sediment</h2>
+  <p>The window is the repository laid flat: <b>one column per file</b>, folders side by side, always in the same place. Rain is what agents do; what settles is <code>git status</code>.</p>
+  <ul>
+    <li><b>edit</b>: each changed line falls down its file's column as its own characters, in the agent's colour (removed lines struck through), and settles as one glyph, the line's first character. Stack height is uncommitted lines.</li>
+    <li><b>read</b>: the file's name skims down, fast and dim, and leaves a thin rail that fades by events, not by the clock.</li>
+    <li><b>search</b>: the query sits in the agent's sky row; a cursor crosses the scope; hits get rails.</li>
+    <li><b>shell</b>: the command falls in the agent's gutter, far left, and stays.</li>
+    <li><b>commit</b>: that agent's stacks sink through the ground into a bedrock tick; the hash is printed beneath.</li>
+    <li><b>needs you</b>: the agent's column and initial turn amber, still. Nothing else is ever amber.</li>
+  </ul>
+  <p><b>A glance:</b> tall stacks are unsaved work, colour says whose, ▾ says where each agent is, bright is recent. Speed is kind: reads fast, writes slow.</p>
+  <p><b>With the city:</b> a layer of it: its sky or far wall, or the whole background where a place is too small for a city.</p>
+  <p><b>Cost:</b> one atlas quad per glyph, a few hundred when busy; a column redraws only when an event touches it. No events, no frames.</p>
+  <p><b>Rejected:</b> random katakana (means nothing); clock fading (needs an idle loop); green; glow and blur (cost, fights terminals); scrolling columns (break recall).</p>
+</div>
+
+<div id="tip"></div>
+
+<div id="strip">
+  <span id="legend"></span>
+  <span class="sep"></span>
+  <span id="rates">
+    <button data-rate="hold">hold</button><button data-rate="quiet">quiet</button><button data-rate="normal" aria-pressed="true">normal</button><button data-rate="busy">busy</button>
+  </span>
+  <span class="sep"></span>
+  <button id="rm" aria-pressed="false">reduce motion</button>
+  <button id="panes" aria-pressed="true">panes</button>
+  <button id="prop" aria-pressed="false">proposal</button>
+  <span class="sep"></span>
+  <span id="meter">0.00 ms · 0 frames/s</span>
+</div>
+
+<script>
+'use strict';
+// ---------- made-up repository and agents ----------
+let seed = 20261223;
+function rnd() { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }
+const pick = a => a[rnd() * a.length | 0];
+
+const AGENTS = [
+  { name: 'wren', hex: '#58d6ff', focus: 0 },
+  { name: 'moss', hex: '#ff6aa9', focus: 5 },
+  { name: 'ibis', hex: '#a78bff', focus: 7 },
+  { name: 'kite', hex: '#6ef0c2', focus: 9 },
+].map((a, i) => ({ ...a, i, col: null, last: null, needs: false, query: null, hash: null, shell: null, shellOrd: 0 }));
+const AMBER = 4, NEUTRAL = 5;
+const COLORS = [...AGENTS.map(a => a.hex), '#ffb224', '#8f8cc0'];
+
+const FOLDERS = [
+  ['core/model', 'rs', 20], ['core/layout', 'rs', 16], ['core/rules', 'rs', 14], ['shell/views', 'rs', 22],
+  ['shell/input', 'rs', 14], ['render', 'rs', 18], ['mac', 'swift', 14], ['sessions', 'rs', 16],
+  ['remote', 'rs', 14], ['tests', 'rs', 20], ['docs', 'md', 16], ['scripts', 'sh', 16],
+];
+const STEMS = ['tiles', 'focus', 'split', 'panes', 'undo', 'ratio', 'zoom', 'slots', 'marks', 'drawer', 'palette', 'notice',
+  'badge', 'cursor', 'scroll', 'atlas', 'quads', 'frame', 'camera', 'beam', 'reader', 'events', 'snapshot', 'wire',
+  'token', 'route', 'feed', 'clock', 'theme', 'keys', 'mouse', 'pinch', 'drag', 'hover', 'toast', 'queue', 'digest',
+  'brief', 'origin', 'effect', 'action', 'bounds', 'grid', 'label', 'glyph', 'tint', 'layer', 'church', 'rain', 'ledger'];
+const columns = [];
+const folders = FOLDERS.map(([name, ext, n], fi) => {
+  const used = new Set(), files = [];
+  while (files.length < n) {
+    const s = pick(STEMS); if (used.has(s)) continue; used.add(s);
+    const c = { path: name + '/' + s + '.' + ext, base: s + '.' + ext, folder: fi, band: 0, x: 0, slot: 0,
+      cells: [], bed: [], railA: -1, railOrd: -1e9, next: Infinity, dirty: true };
+    files.push(c); columns.push(c);
+  }
+  return { name, files };
+});
+
+const IDENT = ['pane', 'ratio', 'focus', 'bounds', 'origin', 'effects', 'queue', 'cursor', 'atlas', 'quad', 'tint', 'slot', 'model', 'frame', 'event', 'reader'];
+const CALL = ['clamp', 'len', 'iter', 'take', 'clone', 'is_empty', 'split_at', 'push', 'next', 'rect'];
+const TYPES = ['Rect', 'Effect', 'PaneId', 'Option<Slot>', 'Vec<Quad>', 'bool'];
+const LINES = [
+  () => `let ${pick(IDENT)} = self.${pick(IDENT)}.${pick(CALL)}();`,
+  () => `fn ${pick(IDENT)}_${pick(CALL)}(&self) -> ${pick(TYPES)} {`,
+  () => `if ${pick(IDENT)}.is_empty() { return None; }`,
+  () => `self.${pick(IDENT)}.push(${pick(IDENT)});`,
+  () => `match ${pick(IDENT)}.${pick(CALL)}() {`,
+  () => `assert_eq!(${pick(IDENT)}.len(), ${1 + (rnd() * 6 | 0)});`,
+  () => `use crate::${pick(IDENT)}::${pick(TYPES).replace(/<.*/, '')};`,
+  () => `// ${pick(IDENT)} keeps its ${pick(IDENT)} after a ${pick(CALL)}`,
+  () => `pub ${pick(IDENT)}: ${pick(TYPES)},`,
+  () => `}`,
+  () => `#[test]`,
+  () => `Some(${pick(IDENT)}) => effects.push(Effect::Draw(${pick(IDENT)})),`,
+];
+const SHELL = ['cargo test -p core', 'git status --short', 'cargo clippy --locked', 'cargo fmt --check', 'git diff --stat',
+  'rg -n TODO core/', 'scripts/shot tiles', 'cargo build -p shell'];
+
+// ---------- layout and glyph atlas ----------
+const still = document.getElementById('still'), live = document.getElementById('live');
+const S = still.getContext('2d'), D = live.getContext('2d');
+const atlas = document.createElement('canvas'), A = atlas.getContext('2d');
+let dpr = 1, W = 0, H = 0, cw = 11, ch = 16, x0 = 0, bands = [], fallRows = 0, maxCells = 0, bedH = 0, slotMap = new Map();
+const GUTTER = AGENTS.length + 1, SKY = AGENTS.length;
+const VARIANTS = 7; // 0 head, 1..4 bright to faint, 5..6 struck (a removed line)
+const ALPHA = [1, 1, .68, .42, .22, .6, .36];
+const TRI = 94; // '▾' after ASCII 33..126
+
+function pack(B) {
+  const total = GUTTER + columns.length + folders.length, target = Math.ceil(total / B) * 1.06, out = [[]];
+  let cur = GUTTER;
+  for (const f of folders) {
+    const size = f.files.length + 1;
+    if (cur + size > target && out.length < B && out[out.length - 1].length) { out.push([]); cur = 0; }
+    out[out.length - 1].push(f); cur += size;
+  }
+  return out;
+}
+function layout() {
+  dpr = window.devicePixelRatio || 1; W = Math.round(innerWidth * dpr); H = Math.round(innerHeight * dpr);
+  for (const c of [still, live]) { c.width = W; c.height = H; }
+  let packed, maxSlots;
+  for (let B = 1; B <= 4; B++) {
+    packed = pack(B);
+    maxSlots = Math.max(...packed.map((fs, b) => (b ? 0 : GUTTER) + fs.reduce((n, f) => n + f.files.length + 1, 0)));
+    cw = Math.min(Math.floor(W / (maxSlots + 2)), Math.round(14 * dpr));
+    if (cw >= Math.round(9 * dpr)) break;
+  }
+  cw = Math.max(cw, 4); ch = Math.round(cw * 1.5); x0 = (W - maxSlots * cw) >> 1;
+  const usable = H - Math.round(40 * dpr), bandH = Math.floor(usable / packed.length), pad = Math.round(8 * dpr);
+  bedH = Math.round(20 * dpr);
+  fallRows = Math.max(4, Math.floor((bandH - pad - (SKY + 1) * ch - bedH - 2 * ch - Math.round(6 * dpr)) / ch));
+  maxCells = Math.floor(fallRows * .55);
+  slotMap = new Map();
+  bands = packed.map((fs, b) => {
+    const top = b * bandH + pad, fallTop = top + (SKY + 1) * ch, ground = fallTop + fallRows * ch;
+    const L = { top, fallTop, ground, hashY: ground + bedH, labelY: ground + bedH + ch, folders: [] };
+    let slot = b ? 0 : GUTTER;
+    for (const f of fs) {
+      L.folders.push({ f, slot });
+      for (const c of f.files) { c.band = b; c.slot = slot; c.x = x0 + slot * cw; c.dirty = true; slotMap.set(b * 4096 + slot, c); slot++; }
+      slot++;
+    }
+    return L;
+  });
+  for (const c of columns) if (c.cells.length > maxCells) c.cells.splice(0, c.cells.length - maxCells);
+  buildAtlas(); drawFrame0(); agentsDirty = true; kick();
+}
+function buildAtlas() {
+  atlas.width = cw * 95; atlas.height = ch * COLORS.length * VARIANTS;
+  A.clearRect(0, 0, atlas.width, atlas.height);
+  A.font = `500 ${Math.round(cw * 1.3)}px ui-monospace, "SF Mono", Menlo, Consolas, monospace`;
+  A.textAlign = 'center'; A.textBaseline = 'middle';
+  COLORS.forEach((hex, ci) => {
+    for (let v = 0; v < VARIANTS; v++) {
+      const y = (ci * VARIANTS + v) * ch;
+      A.globalAlpha = ALPHA[v]; A.fillStyle = v ? hex : mix(hex, .6);
+      for (let i = 0; i < 95; i++) {
+        A.fillText(i === TRI ? '▾' : String.fromCharCode(33 + i), i * cw + cw / 2, y + ch / 2 + dpr);
+        if (v >= 5) A.fillRect(i * cw + 1, y + (ch >> 1), cw - 2, Math.max(1, dpr | 0));
+      }
+    }
+  });
+  A.globalAlpha = 1;
+}
+function mix(hex, k) {
+  const n = parseInt(hex.slice(1), 16), f = s => Math.round(((n >> s) & 255) * (1 - k) + 255 * k);
+  return `rgb(${f(16)},${f(8)},${f(0)})`;
+}
+// One atlas quad: the only way a glyph is drawn after the atlas is built.
+function quad(ctx, code, color, variant, x, y) {
+  const i = code === 9662 ? TRI : code - 33;
+  if (i < 0 || i > 94) return;
+  ctx.drawImage(atlas, i * cw, (color * VARIANTS + variant) * ch, cw, ch, x, y, cw, ch);
+}
+function text(ctx, str, color, variant, x, y, maxX) {
+  for (let i = 0; i < str.length && x + cw <= maxX; i++, x += cw) quad(ctx, str.charCodeAt(i), color, variant, x, y);
+}
+
+// ---------- the still layer: what happened lately ----------
+let ord = 0, agentsDirty = true;
+function drawFrame0() { // folder names: drawn once a layout
+  S.clearRect(0, 0, W, H);
+  for (const L of bands) for (const { f, slot } of L.folders)
+    text(S, f.name, NEUTRAL, 3, x0 + slot * cw, L.labelY, x0 + (slot + f.files.length) * cw);
+}
+function drawCol(c) {
+  const L = bands[c.band], top = fallRows - c.cells.length, mid = c.x + (cw >> 1);
+  let next = Infinity;
+  S.clearRect(c.x, L.fallTop, cw, fallRows * ch + bedH);
+  // rail: an agent looked here; amber and full while that agent needs the person
+  if (AGENTS.some(a => a.needs && a.col === c)) {
+    S.globalAlpha = .75; S.fillStyle = COLORS[AMBER]; S.fillRect(mid, L.fallTop, Math.max(1, dpr | 0), top * ch);
+  } else if (c.railA >= 0) {
+    const age = ord - c.railOrd, a = age < 6 ? .5 : age < 30 ? .28 : age < 120 ? .13 : 0;
+    if (a) { S.globalAlpha = a; S.fillStyle = COLORS[c.railA]; S.fillRect(mid, L.fallTop, Math.max(1, dpr | 0), top * ch); }
+    next = c.railOrd + (age < 6 ? 6 : age < 30 ? 30 : age < 120 ? 120 : Infinity);
+  }
+  S.globalAlpha = 1;
+  // sediment: one glyph a changed line, uncommitted; newest on top
+  for (let i = 0; i < c.cells.length; i++) {
+    const k = c.cells[i], age = ord - k.ord, v = age < 10 ? 1 : age < 60 ? 2 : 3;
+    quad(S, k.code, k.agent, k.removed ? (v < 3 ? 5 : 6) : v, c.x, L.fallTop + (fallRows - 1 - i) * ch);
+    if (age < 60) next = Math.min(next, k.ord + (age < 10 ? 10 : 60));
+  }
+  // ground dot: a file is here; bedrock ticks: its commits, newest on top
+  S.globalAlpha = .4; S.fillStyle = COLORS[NEUTRAL];
+  S.fillRect(mid - (dpr | 0), L.ground + dpr, Math.max(2, 2 * dpr | 0), Math.max(1, dpr | 0));
+  S.globalAlpha = .6;
+  for (let i = 0; i < c.bed.length; i++) {
+    S.fillStyle = COLORS[c.bed[i]];
+    S.fillRect(c.x + 1, L.ground + (4 + i * 3) * dpr, cw - 2, Math.max(1, 2 * dpr | 0));
+  }
+  S.globalAlpha = 1; c.next = next; c.dirty = false;
+}
+function drawAgents() {
+  for (const L of bands) {
+    S.clearRect(0, L.top, W, (SKY + 1) * ch); S.clearRect(0, L.hashY, W, ch);
+  }
+  const L0 = bands[0];
+  S.clearRect(x0, L0.fallTop, AGENTS.length * cw, fallRows * ch);
+  for (const a of AGENTS) {
+    const color = a.needs ? AMBER : a.i;
+    if (a.query) { // last search, at its scope's first file, in the agent's own sky row
+      const c = a.query.col, L = bands[c.band];
+      text(S, a.query.text, a.i, ord - a.query.ord < 20 ? 2 : 3, c.x, L.top + a.i * ch, W - x0);
+    }
+    if (a.col) { // where the agent is
+      const L = bands[a.col.band];
+      quad(S, a.needs ? 63 : 9662, color, 1, a.col.x, L.top + SKY * ch);
+    }
+    if (a.hash) text(S, a.hash.text, a.i, ord - a.hash.ord < 20 ? 2 : 3, a.hash.col.x, bands[a.hash.col.band].hashY, W - x0);
+    // gutter: the agent's initial, and its last shell command, read downward
+    const gx = x0 + a.i * cw;
+    quad(S, a.name.toUpperCase().charCodeAt(0), color, 1, gx, L0.top + SKY * ch);
+    if (a.shell) {
+      const s = a.shell.slice(-fallRows), v = ord - a.shellOrd < 20 ? 2 : 3;
+      for (let i = 0; i < s.length; i++) quad(S, s.charCodeAt(i), a.i, v, gx, L0.fallTop + (fallRows - s.length + i) * ch);
+    }
+  }
+  agentsDirty = false;
+}
+
+// ---------- the live layer: what is falling now ----------
+let drops = [], sweeps = [], reduce = false;
+function pushCell(c, cell) { c.cells.push(cell); if (c.cells.length > maxCells) c.cells.shift(); c.dirty = true; }
+function codes(s) { const out = []; for (let i = 0; i < s.length; i++) out.push(s.charCodeAt(i)); return out; }
+function fall(kind, c, agent, str, speed, t0, extra) {
+  drops.push({ kind, c, x: c ? c.x : x0 + agent * cw, fallTop: bands[c ? c.band : 0].fallTop, agent, text: codes(str), speed, t0, landed: false, ...extra });
+}
+function stepDrops(now) {
+  for (const d of drops) D.clearRect(d.x, d.fallTop, cw, fallRows * ch);
+  for (const s of sweeps) if (s.px >= 0) D.clearRect(s.px, s.py, cw, ch);
+  let keep = [];
+  for (const d of drops) {
+    const e = (now - d.t0) / 1000;
+    if (e < 0) { keep.push(d); continue; }
+    if (d.kind === 'sink') { // a commit: this agent's glyphs go under the ground
+      const off = e * 45 | 0; let any = false;
+      for (const k of d.cells) {
+        const r = k.row + off;
+        if (r < fallRows) { any = true; quad(D, k.code, d.agent, e < .12 ? 0 : 2, d.x, d.fallTop + r * ch); }
+      }
+      if (any) keep.push(d);
+      continue;
+    }
+    const r = e * d.speed | 0, n = d.text.length;
+    let limit = d.c ? fallRows - d.c.cells.length : fallRows;
+    if (!d.landed && r >= limit - 1) {
+      d.landed = true;
+      if (d.kind === 'edit') { pushCell(d.c, d.cell); limit--; }
+      if (d.kind === 'shell') { AGENTS[d.agent].shell = d.str; agentsDirty = true; continue; }
+    }
+    if (r - n >= limit) continue;
+    for (let i = 0; i < n; i++) { // head lowest, so the line reads downward
+      const row = r - i; if (row < 0) break; if (row >= limit) continue;
+      const v = d.removed ? (i < 4 ? 5 : 6) : d.kind === 'read' ? (i ? 3 : 1) : i === 0 ? 0 : i < 3 ? 1 : i < 8 ? 2 : 3;
+      quad(D, d.text[n - 1 - i], d.agent, v, d.x, d.fallTop + row * ch);
+    }
+    keep.push(d);
+  }
+  drops = keep;
+  sweeps = sweeps.filter(s => {
+    const i = (now - s.t0) / 1000 * 420 | 0;
+    while (s.done < Math.min(i, s.cols.length)) { // hits light as the cursor passes
+      const c = s.cols[s.done++];
+      if (s.hits.has(c)) { rail(c, s.agent); fall('read', c, s.agent, s.q, 150, now); }
+    }
+    if (i >= s.cols.length) { s.px = -1; return false; }
+    const c = s.cols[i]; s.px = c.x; s.py = bands[c.band].top + s.agent * ch;
+    D.globalAlpha = .8; D.fillStyle = COLORS[s.agent]; D.fillRect(s.px, s.py + ch - 3 * dpr, cw, 2 * dpr); D.globalAlpha = 1;
+    return true;
+  });
+}
+
+// ---------- the frame loop: runs only while something moves ----------
+let pending = false, asked = [], costs = [], meterTimer = 0;
+function kick() {
+  if (pending) return;
+  pending = true; asked.push(performance.now()); requestAnimationFrame(frame);
+  if (!meterTimer) meterTimer = setInterval(showMeter, 250);
+}
+function frame() {
+  pending = false;
+  const t0 = performance.now();
+  stepDrops(t0);
+  for (const c of columns) if (c.dirty) drawCol(c);
+  if (agentsDirty) drawAgents();
+  costs.push([t0, performance.now() - t0]);
+  if (drops.length || sweeps.length) kick();
+}
+const meter = document.getElementById('meter');
+function showMeter() {
+  const now = performance.now();
+  asked = asked.filter(t => now - t < 1000); costs = costs.filter(c => now - c[0] < 1000);
+  const mean = costs.length ? costs.reduce((s, c) => s + c[1], 0) / costs.length : 0;
+  meter.textContent = `${mean.toFixed(2)} ms · ${asked.length} frames/s`;
+  if (!asked.length) { clearInterval(meterTimer); meterTimer = 0; } // the meter rests too
+}
+
+// ---------- events ----------
+function rail(c, agent) { c.railA = agent; c.railOrd = ord; c.dirty = true; }
+function moveTo(a, c) { a.col = c; a.last = c; rail(c, a.i); }
+function emit(ev, instant) {
+  ord++;
+  const a = AGENTS[ev.agent], now = performance.now(), still = instant || reduce;
+  if (ev.kind === 'read') {
+    moveTo(a, ev.file);
+    if (!still) fall('read', ev.file, a.i, ev.file.base, 150, now);
+  } else if (ev.kind === 'edit') {
+    moveTo(a, ev.file);
+    let t = now;
+    for (const [sign, line] of ev.lines) {
+      const cell = { code: line.charCodeAt(0), agent: a.i, removed: sign === '-', ord };
+      if (still) pushCell(ev.file, cell);
+      else { const s = line.slice(0, 18); fall('edit', ev.file, a.i, s, 62, t, { cell, removed: cell.removed }); t += (s.length + 2) / 62 * 1000; }
+    }
+  } else if (ev.kind === 'search') {
+    a.query = { text: ev.query, col: ev.scope[0], ord };
+    if (still) for (const c of ev.hits) rail(c, a.i);
+    else sweeps.push({ agent: a.i, cols: ev.scope, hits: ev.hits, q: ev.query, t0: now, done: 0, px: -1, py: 0 });
+  } else if (ev.kind === 'shell') {
+    a.shellOrd = ord;
+    if (still) a.shell = ev.cmd; else fall('shell', null, a.i, ev.cmd, 70, now, { str: ev.cmd });
+  } else if (ev.kind === 'commit') {
+    let first = null;
+    drops = drops.filter(d => { // its edits still falling are in the commit too
+      if (d.kind !== 'edit' || d.agent !== a.i || d.landed) return true;
+      D.clearRect(d.x, d.fallTop, cw, fallRows * ch); pushCell(d.c, d.cell); return false;
+    });
+    for (const c of columns) {
+      const mine = []; let i = 0;
+      c.cells = c.cells.filter(k => { const row = fallRows - 1 - i++; if (k.agent !== a.i) return true; mine.push({ code: k.code, row }); return false; });
+      if (!mine.length) continue;
+      first = first || c; c.bed.unshift(a.i); c.bed.length = Math.min(c.bed.length, 5); c.dirty = true;
+      if (!still) drops.push({ kind: 'sink', c, x: c.x, fallTop: bands[c.band].fallTop, agent: a.i, cells: mine, t0: now });
+    }
+    if (first) a.hash = { text: ev.hash, col: first, ord };
+  } else if (ev.kind === 'needs') {
+    a.needs = ev.on; if (a.col) a.col.dirty = true;
+  }
+  for (const c of columns) if (c.next <= ord) c.dirty = true; // a recency tier passed: by events, never by the clock
+  agentsDirty = true;
+  if (!instant) kick();
+}
+
+// ---------- the simulated stream ----------
+function fileFor(a) {
+  const r = rnd();
+  if (a.last && r < .3) return a.last;
+  return pick(r < .85 ? folders[a.focus].files : columns);
+}
+function makeEvent(a, allowNeeds) {
+  const r = rnd(), agent = a.i;
+  if (r < .42) return { kind: 'read', agent, file: fileFor(a) };
+  if (r < .72) {
+    const n = 1 + (rnd() * rnd() * 12 | 0), lines = [];
+    for (let i = 0; i < n; i++) lines.push([rnd() < .3 ? '-' : '+', pick(LINES)()]);
+    return { kind: 'edit', agent, file: a.last && rnd() < .7 ? a.last : fileFor(a), lines };
+  }
+  if (r < .81) {
+    const scope = rnd() < .6 ? folders[a.focus].files : columns, hits = new Set();
+    for (const c of scope) if (rnd() < (scope === columns ? .05 : .16)) hits.add(c);
+    hits.add(pick(scope));
+    return { kind: 'search', agent, scope, hits, query: `rg "${pick(IDENT)}_${pick(CALL)}"` };
+  }
+  if (r < .91) return { kind: 'shell', agent, cmd: pick(SHELL) };
+  if (r < .928 && columns.some(c => c.cells.some(k => k.agent === agent)))
+    return { kind: 'commit', agent, hash: (rnd() * 0xfffffff | 0).toString(16).padStart(7, '0') };
+  if (allowNeeds && !AGENTS.some(x => x.needs)) return { kind: 'needs', agent, on: true };
+  return { kind: 'read', agent, file: fileFor(a) };
+}
+const MEAN = { quiet: 5000, normal: 650, busy: 110 };
+let rate = 'normal', timer = 0;
+function answerLater(a) { setTimeout(() => { if (a.needs) emit({ kind: 'needs', agent: a.i, on: false }); }, 8000 + rnd() * 5000); }
+function tick() {
+  const free = AGENTS.filter(a => !a.needs);
+  if (free.length) {
+    const ev = makeEvent(pick(free), true);
+    emit(ev);
+    if (ev.kind === 'needs') answerLater(AGENTS[ev.agent]);
+  }
+  schedule();
+}
+function schedule() {
+  clearTimeout(timer);
+  if (rate !== 'hold') timer = setTimeout(tick, -Math.log(1 - rnd()) * MEAN[rate]);
+}
+function settle() { // Reduce Motion, or a resize: what is falling lands at once
+  for (const d of drops) {
+    if (d.kind === 'edit' && !d.landed) pushCell(d.c, d.cell);
+    if (d.kind === 'shell') AGENTS[d.agent].shell = d.str;
+  }
+  for (const s of sweeps) for (const c of s.hits) rail(c, s.agent);
+  drops = []; sweeps = []; D.clearRect(0, 0, W, H); agentsDirty = true; kick();
+}
+
+// ---------- controls ----------
+const $ = id => document.getElementById(id);
+$('legend').innerHTML = AGENTS.map(a => `<span><i class="dot" style="background:${a.hex}"></i>${a.name}</span>`).join('') +
+  `<span><i class="dot" style="background:var(--amber)"></i>needs you</span>`;
+function setRate(r) {
+  rate = r;
+  for (const b of document.querySelectorAll('#rates button')) b.setAttribute('aria-pressed', b.dataset.rate === r);
+  schedule();
+}
+$('rates').onclick = e => { if (e.target.dataset.rate) setRate(e.target.dataset.rate); };
+function toggle(id, fn) { $(id).onclick = () => { const on = $(id).getAttribute('aria-pressed') !== 'true'; $(id).setAttribute('aria-pressed', on); fn(on); }; }
+function setReduce(on) { reduce = on; $('rm').setAttribute('aria-pressed', on); if (on) settle(); }
+toggle('rm', setReduce);
+toggle('panes', on => document.body.classList.toggle('nopanes', !on));
+toggle('prop', on => $('proposal').classList.toggle('open', on));
+if (matchMedia('(prefers-reduced-motion: reduce)').matches) setReduce(true);
+
+const tip = $('tip');
+addEventListener('mousemove', e => { // which file a column is: no frame asked
+  const x = e.clientX * dpr, y = e.clientY * dpr, b = bands.findIndex(L => y >= L.top && y < L.labelY + ch);
+  const c = b < 0 ? null : slotMap.get(b * 4096 + Math.floor((x - x0) / cw));
+  if (!c || e.target.closest('.pane, #strip, #proposal')) { tip.style.display = 'none'; return; }
+  const who = [...new Set(c.cells.map(k => AGENTS[k.agent].name))].join(', ');
+  tip.textContent = `${c.path} · ${c.cells.length} uncommitted line${c.cells.length === 1 ? '' : 's'}${who ? ' · ' + who : ''} · ${c.bed.length} commit${c.bed.length === 1 ? '' : 's'}`;
+  tip.style.display = 'block';
+  tip.style.left = Math.min(e.clientX + 12, innerWidth - tip.offsetWidth - 8) + 'px'; tip.style.top = (e.clientY + 14) + 'px';
+});
+let resizeTimer = 0;
+addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { settle(); layout(); }, 80); });
+
+// ---------- start: a session already under way ----------
+layout();
+for (let i = 0; i < 420; i++) emit(makeEvent(pick(AGENTS), false), true);
+emit({ kind: 'needs', agent: 2, on: true }, true); answerLater(AGENTS[2]);
+kick(); schedule();
+</script>
+</body>
+</html>

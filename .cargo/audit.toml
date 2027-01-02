@@ -1,3 +1,12 @@
 # cargo audit (.github/workflows/deps.yml): advisories ignored, each dated, as deny.toml's.
 [advisories]
-ignore = []
+ignore = [
+    # 2026-12-30: zbus 5.19.0 and zvariant 5.15.1, via gpui, in no shipped app or worker (Linux and FreeBSD only). 5.19.2
+    # and 5.15.2 fix them, past the cooldown on 2027-01-05: then `cargo update -p zbus -p zvariant`, and drop these.
+    "RUSTSEC-2026-0724",
+    "RUSTSEC-2026-0740",
+    "RUSTSEC-2026-0741",
+    # 2026-12-31: zbus again, as above. 5.19.3 fixes it, past the cooldown on 2027-01-08: then `cargo update -p zbus`,
+    # and drop this.
+    "RUSTSEC-2026-0752",
+]

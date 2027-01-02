@@ -1,0 +1,7 @@
+# After a restart, atlas's three jobs taken up again (`workers` flag): two had ended their turn and need the user, one
+# was at work and runs.
+{"cmd": "split", "kind": "empty"}
+{"section": "tasks"}
+{"click": "tasks-view:machine"}
+{"settle": 1500}
+{"shot": "restarted"}

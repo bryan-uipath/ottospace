@@ -25,7 +25,10 @@ impl Model {
             Some(Kind::Conversation { subject }) if Some(subject) != shown => Some((id, subject.clone())),
             _ => None,
         };
-        self.shown_panes().into_iter().filter_map(kept).collect()
+        let mut on_show = self.shown_panes();
+        // On the side rail's display, whatever workspace is in front.
+        on_show.extend(self.stage().filter(|pane| !on_show.contains(pane)));
+        on_show.into_iter().filter_map(kept).collect()
     }
 
     /// The kept conversations in Terminal view (`talks_kept`), each read from its session's file to
@@ -99,11 +102,11 @@ impl Model {
         let shown = self.layout.as_ref().map(|layout| layout.leaves()).unwrap_or_default();
         let at = self.focused.filter(|id| shown.contains(id));
         // An empty pane on show (a workbook's kept conversation comes back as one): the focused first.
-        // Not one a mark's pane waits to fill (seed 1497).
+        // Not one that waits to be filled (seed 1497).
         let empty = |id: &PaneId| {
             self.pane(*id).is_some_and(|p| p.kind == Kind::Empty)
                 && !self.offer_waits(*id)
-                && !self.marks.unfilled().iter().any(|waiting| waiting.pane == *id)
+                && !self.unfilled.iter().any(|waiting| waiting.pane == *id)
                 && self.stack_of(*id).is_none()
         };
         let empty = at.filter(empty).or_else(|| shown.iter().copied().find(empty));
@@ -163,15 +166,13 @@ impl Model {
     }
 
     /// `city_beside_task`: a city pane right of new task conversation pane `id`, unless its tab
-    /// shows one, the side rail shows it, a live window is on show, or there is no checkout to draw. The caller sets the focus after.
+    /// shows one, there is a side rail on a second display (its code view is the city's place, open or not), a live window is
+    /// on show, or there is no checkout to draw. The caller sets the focus after.
     fn city_beside(&mut self, id: PaneId, effects: &mut Vec<Effect>) {
         // Not while a live window is on show: the conversation waits behind it, and the city would split it.
-        // The side rail's follows the user there, but for another checkout pinned to it.
-        let here = self.empty_folder(super::city::At::Pane(id));
-        let railed = self.side_rail_code_frame().is_some()
-            && (self.rail_pick_kept() != Some(true) || self.empty_folder(super::city::At::Rail) == here);
-        let shown = self.city_beside_task && self.live.is_none() && !self.city_pane_shown() && !railed;
-        if !shown || here.is_none() {
+        let shown =
+            self.city_beside_task && self.live.is_none() && !self.city_pane_shown() && self.side_rail_apart().is_none();
+        if !shown || self.empty_folder(super::city::At::Pane(id)).is_none() {
             return;
         }
         let city = self.add(Kind::City, Some(id), Axis::Right);

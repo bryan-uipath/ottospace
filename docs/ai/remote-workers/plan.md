@@ -34,13 +34,16 @@ Mac, compare six digits, Pair); one **Machines** pane for workers, remote UIs an
 5. **Policy is a ceiling only the worker's local user changes.** What nothing enforces is refused
    or asked on the main, and the worker says which.
 6. **A worker's events are `Origin::Worker(id)`:** status, and its own jobs' events, nothing
-   else. Pairing, removal and assignment are the user's acts.
+   else; its jobs' agents may also file an unstarted task, as a local agent does (§14). Pairing, removal and assignment are the user's acts.
 7. **Nothing moves by itself.** A task runs on this Mac unless the user picks a worker, or sends
    the dispatcher's proposal naming one; an agent's suggestion is a chip seen before ↵. A started
    task is never re-routed.
-8. **Frames stay on the worker.** Screenshots and image blocks are stripped before sending.
-9. **Codex is refused on workers** (the owner, 2026-12-19): only a runner the worker can confine
-   (`RunnerSpec::confined`, Claude Code).
+8. **Frames stay on the worker; evidence is sent.** Screenshots and image blocks are stripped before sending.
+   Apart from a task's work brought back (§11) and a routine's `Artifacts` (§7: text), a file goes only when the
+   job's agent attaches it by name, from its own worktree (§12). The other way, the user's images go with their
+   message (`Image`, version 13), to the agent as bytes: no file is written there.
+9. **Only a runner the worker can confine** (`RunnerSpec::confined`): Claude Code by its flags, Codex by its thread's
+   own fields (refused until probed, 2026-12-29: §5).
 
 Rejected: SSH to each worker (a whole shell, past the policy; allowed as a carrier only), remote
 MCP, the dev transport, the devices' listener (Wi-Fi only), a relay of our own. iroh/QUIC
@@ -59,7 +62,7 @@ deferred. Chosen: Noise over TCP, any carrier.
 | Main → worker | Worker → main |
 |---|---|
 | `Start{job, runner, model, alias, mode, prompt, policy_rev, effort, told}` | `Hello{pairing, pin, os, arch, version, runners, aliases, apps, policy_rev}` |
-| `Resume{job}`, `Send{job, op, text}` | `Accepted{job}`, `Rejected{job, reason}` |
+| `Resume{job}`, `Image{job, op, data, last}`, `Send{job, op, text}` | `Accepted{job}`, `Rejected{job, reason}` |
 | `Answer{job, ticket, digest, policy_rev, answer}` | `Ev{job, seq, event}`, `Pending{job, tickets}` |
 | `Interrupt{job}`, `Stop{job}` | `Gap{job, from, to}`, `Snapshot{job, …}` |
 | `Ack{job, seq}`, `Renew{jobs}` | `Exited{job, code, signal}`, `Vitals{…}` |
@@ -70,6 +73,8 @@ deferred. Chosen: Noise over TCP, any carrier.
   is `Rejected{stale}`. `Send`'s `op` is applied once.
 - **Reconnect:** a per-job event ring with `seq`; pending approvals resent; a gap too old gets
   `Snapshot`.
+- **Silence:** the main drops a link it has read no byte from for 40 s (`Vitals` come every 5 s), lost since
+  the last.
 - **Leases:** `Renew` keeps a job; disconnected past `offline_limit` it is interrupted, then
   killed. A waiting approval is never answered by time.
 - **Stop** ends the job's tree: a Job Object on Windows. macOS and Linux: every process
@@ -100,9 +105,11 @@ deferred. Chosen: Noise over TCP, any carrier.
   `Match User <fwd>` sets `AllowTcpForwarding local`, `PermitListen none`,
   `AllowStreamLocalForwarding no`, `ForceCommand /usr/bin/false`, `PermitTTY no`. The listener
   binds loopback only.
-- **Finding the main:** addresses learned at pairing (tailnet name, `<host>.local`, last ones, one
-  typed), retried with back-off.
-- **Keys:** macOS Keychain, Windows DPAPI (user scope), Linux `systemd-creds --user` (systemd 256 or later; a
+- **Finding the main:** the address typed at pairing and those added since, one a network (home, work;
+  the window's *Add address…*, `ottospace-worker address add`), the last that worked first, retried with back-off.
+  Pairing again keeps them. Only the main's key passes, so another machine at one of them is no main. Not built:
+  found by name (`<host>.local`), or one the main moved to.
+- **Keys:** macOS login Keychain (not the data protection one: it refuses a binary no Apple team signed), Windows DPAPI (user scope; the machine's where SSH signed in with a key, as Windows then refuses the user's: the home's DACL keeps it), Linux `systemd-creds --user` (systemd 256 or later; a
   server has no Secret Service).
   No secure store: offline, and it says why.
 - **Starts at login,** per user, no admin: a LaunchAgent, an `HKCU\…\Run` value, a systemd user
@@ -162,7 +169,7 @@ Sealed on the worker, edited only there; `Policy::decide` refuses every policy a
 | `network` for the agent's children | on |
 | `bypass`, per folder | off |
 | `offline_limit` | 1 h |
-| `full`: *Full access*, the home folder as `~` and everything unasked | off; `access full` there, or the user's menu over SSH |
+| `access`, per runner: ask / auto / full; `full` is the home folder as `~`, there while a runner has full | ask; `access <level> [<runner>]` there, or the user's menu over SSH |
 
 **Variables** (`ottospace-worker variables set | remove`, its user's alone): `.env` text on stdin, given to every job
 in its environment, a resumed one too. Kept as the static key is (Keychain, `systemd-creds --user`, DPAPI), never in an argument,
@@ -170,11 +177,27 @@ the journal, a log or a message to a main; a listing says names alone. The agent
 its conversation is on the Mac. Refused by name: what the worker or its runner is held by (`PATH`, `LD_*`, `CLAUDE_*`, a sign-in's).
 Not readable: the job does not start and says why, never without them.
 
-**Full access** is for a machine that is itself the boundary (a VM kept for agents). Every file, command and address
-is allowed there and the runner still asks the user its questions. No file is kept from it, the worker's own neither, as
-a command reaches any: its key and journal are the agents' to read. A main still cannot give it over the link: the Mac's
-menu runs `ottospace-worker access full` over the provider's SSH, as its user. The greeting says it (`Hello.full`), so an
-older Mac sends no task to the home folder. Taken back, every job running there is stopped. Not with the shell off.
+**A runner's level** (`Policy::level`) is its default for every job; the levels share one account, so one runner's full
+access reaches another's sign-in. `Hello.access` says them. Lower than it was, that runner's jobs running there are stopped.
+Neither auto nor full with the shell off.
+
+- **Auto** starts the runner in its own auto mode (`Flags.auto`), without the rules that ask of each command. What it
+  still asks is decided as ever; what it approves itself never reaches `Policy::decide`, so no path check holds it
+  (probed 2026-12-29: `touch ../x` ran unasked). The user's words say so.
+- **Codex** is pinned as its thread opens (`codex::Pins`), in the worker's `CODEX_HOME`, shed of settings, rules and skills: ask is
+  `untrusted`, auto `on-request`, both in `workspace-write` with no network or temp folder; full is `never` with
+  `danger-full-access`. The folder is named untrusted, or `workspace-write` trusts it by itself and loads its MCP servers and
+  rules. A thread that opens as anything else runs no turn. Its sandbox reads any file, its sign-in too. Signed in by the
+  worker's own `login codex` alone. Probed with codex-cli 0.179.0-alpha.3 and a made-up model; an older one is refused.
+- **Full access** is for a machine that is itself the boundary (a VM kept for agents). Every file, command and address
+  is allowed there and the runner still asks the user its questions. No file is kept from it, the worker's own neither, as
+  a command reaches any: its key and journal are the agents' to read. `Hello.full` says it to an older Mac.
+
+A main still cannot give either over the link: the Mac's menu runs `ottospace-worker access` over the provider's SSH, as its user.
+
+**One task's level** (`Start.mode`: `ask`, `auto`, `full`; `msg::TASKS`) is less than its runner's always, more only from a main
+in `Policy.raises`: `join` puts it there, as it runs over that user's own SSH, `access tasks off` is remembered, a pairing by
+code clears it. It is the user's ↵ alone, kept in the job's record; the task's file never holds more than `ask`.
 
 **Nothing confines a granted shell to the folders yet.** What holds: the path checks on each file
 request (inside the job's folder, never the worker's own files or runner settings), the CLI's
@@ -267,6 +290,8 @@ Connect is the user's next act. A machine deleted takes its worker here with it.
 task is not). Weighed against running it on the Mac with its commands sent over SSH: no runner documents that, each
 file read would cost a round trip (0.2 s), and the Mac would have to stay awake. The worker says whether a job would
 find a sign-in (`signed-in`); the user's Sign in to Claude… runs its `login` in a terminal, over the provider's `ssh`.
+Sign in to Codex… is the same, where Codex is installed: signed out, no task of its is sent there (`worker_takes`), as its
+sign-in is the worker's own and cannot come back unseen.
 Sign in to GitHub… is the same for that machine's `gh`, offered after Claude's: optional, as only private repositories need it.
 
 The provider's `ssh` gets `-R 127.0.0.1:<there>:127.0.0.1:7879`, so the worker dials its own loopback. `<there>` is a
@@ -293,6 +318,9 @@ Measured on a cloud Linux VM (NixOS, 2026-12-22; an echo server for the listener
 - **Skills:** the runner there loads none (`--disable-slash-commands`), the repository's own neither. A `$skill` that is
   its `SKILL.md` alone goes as words in `told` (24 KB in all: one argument, and a Windows command line is short); its
   `allowed-tools` do not. One with more files, or that runs a command as it loads, stays, and the chat says which.
+- **The machine's notes** (`~/.ottospace/machines/<name>.md`, on the main): its quirks, fenced as data in the first
+  message, so kept in `Start.prompt` there. An agent's own notes stay on this Mac. A job's agent saves
+  one on its machine as it files a task (§14).
 
 Proposed, not built:
 
@@ -302,7 +330,7 @@ Proposed, not built:
   is the Mac's that started it, until handed over. An idle machine is offered for deletion, never deleted by itself.
   Not shared with other people: it holds its user's sign-ins.
 
-Open: a clone stopped from the Mac, and its branch checked out before `Start`; a longer `offline_limit`; Codex, refused on workers, on a VM kept
+Open: a clone stopped from the Mac, and its branch checked out before `Start`; a longer `offline_limit`; on a VM kept
 for agents.
 
 ## 10. Where a routine runs (proposed)
@@ -347,11 +375,21 @@ A task started here goes on on a worker, its work with it; *Bring back* (below) 
   every object checked (`index-pack --strict`). A linked worktree, a sparse checkout, or files past 8 GB or half
   the free disk: refused. One move at a time from a main; a stop while it lands starts nothing. Changes not committed here are
   not committed there either.
+- **Listed and removed** (link version 7): `ReadTrees` answers with each worktree in `<folder>/.ottospace/worktrees`, its job,
+  files not committed and commits on no other branch. `DropTree` names one and that count of files: another count, an agent
+  in it, or commits on no branch, and it stays. Its branch goes only with no such commit. The user's word alone, in Machines.
 - **What the agent there knows:** the task's words and the handoff, labelled another agent's. Not the conversation:
   a session's file stays on the machine that ran it.
 - **In the conversation:** a row where it moved, `Moved to atlas`: the commits and files that went, what stayed,
   and the branch there. What was said here stays above it, what is said there comes below.
 - **An older worker** (`Hello.version` under 3): not offered; it says to set the machine up again.
+
+**A task started there** has the same place (`Start.own`, a name from its title; `Hello.version` 6): the worker makes a
+branch and worktree at the shared checkout's `HEAD`, then starts the job in it. Many at once, each by its job, unlike
+moves; git runs for one at a time. A note among its events says the branch, so again after a lost connection. None could be
+made (a read-only folder's too): the job works in the shared folder, as before version 6, and the note says why. What is
+said to its agent meanwhile waits here for its `Accepted`; a Stop meanwhile is kept as its end. An older worker: the
+name is taken out and the conversation says so. Not built: removing one once its task is done.
 
 **Bring back** (built):
 
@@ -375,6 +413,93 @@ A task started here goes on on a worker, its work with it; *Bring back* (below) 
   instructions changed, or settings of theirs are there and anything changed (a script they run may be it). The user starts it then.
   Not followed: a file an unchanged `CLAUDE.md` imports (`@notes.md`), text its agent reads as any other there.
 - **An older worker** (`Hello.version` under 5): not offered.
+
+## 12. Evidence from a machine
+
+Built for pictures, video, test logs and `html` pages (there `attach.rs`, version 10; here
+`workers/proof.rs`). A job's agent attaches a file there; it is a piece on the task's shelf here, as
+`task_evidence`'s are.
+
+- **The agent's act, a file at a time:** a `task_evidence` tool of the worker's own, over the pipes it holds to
+  the CLI (as `lookups.rs`; Codex: a dynamic tool, which a thread begun without it never has): `path`, `kind`, `summary`, `subject`, `role`. It attaches
+  files alone: no snippet (its reply says those lines), no list.
+- **There:** only a job with a worktree of its own (`Job.dir`): not one in the shared folder or the home folder,
+  where the user's own files and other jobs' worktrees are. A regular file inside it, by no link out of it,
+  git-ignored or not, at most `evidence::MAX_BYTES`. Opened once, checked and read by that handle; one with a
+  second name (a hard link) is refused: it may be another job's.
+- **The link:** the tool's fields, the file's name and its size, then parts, each after the last is taken, as a
+  moved task's pack; one file a job at a time.
+- **The call answers once the piece is kept here,** or why not, within a bound. No main connected that takes
+  evidence, or the link lost on the way: it fails at once and the agent may attach again. Nothing waits for the
+  Mac (a job held open would be killed at `offline_limit`) and nothing is sent again by itself. Attached again
+  though the first was kept, its answer lost: the same piece, if it is still the newest of its subject: by its
+  bytes, name, kind, subject and role. An older one's bytes again are a new piece.
+- **Versions:** the main says it takes evidence on each connection, only to a worker whose `Hello.version` knows
+  that message; the worker sends a file only to a main that said so. An unknown message ends the session.
+- **Here:** untrusted, so all of it is checked again: `evidence::refusal` on the fields, a size over `MAX_BYTES`
+  refused before a byte is written, no more bytes than it said, its name never a path. Written whole into the
+  task's evidence folder or not at all, only for the task whose job that is. No tree: its status is unknown.
+- **An `html` page is opened sealed** (`web::Page::Sealed`): its kept copy's name says so (`….sealed.html`,
+  `web::sealed`), though its task or its record is gone, and such a page is never `file://`, nor in the browser. It
+  is a page of ours, at `ottospace://sealed/…`, in a context of its own whose network is shut whole. Stricter than a
+  routine's report, which loads public images and opens a clicked link in the browser: `web::local_allows` alone
+  (itself and `data:`), an app's `APP_POLICY`, no other file, no logins, and a link opens nothing. Its scripts run.
+  So it must be self-contained, as `Kind::Html` asks already. By whatever way it is opened: the shelf, an agent's
+  `open_file`, a path in a chat; typed as an address, or linked to or framed by a page here, it is refused. No
+  Chromium: its source.
+- **A picture in a reply** is found by the path its agent attached, sent with it (`Evidence.there`) and matched exactly
+  (`evidence::there`), and drawn from its kept copy; never a file of this Mac's. Each reply keeps
+  where it was made and the newest piece there was then (`Item::there`): a path attached again is a later reply's, and
+  a conversation moved is read right on both sides.
+
+Slices: ~~the tool, the worker's checks and the link; the main and the shelf, for pictures, video and test logs;
+`html`, sealed; a picture named in a reply drawn in the conversation, once attached; Codex's tool~~.
+
+## 13. A machine's change in the code view
+
+The code view of a task on a machine shows its worktree there, never this Mac's checkout. Built (a worker of
+version 11).
+
+- **How:** `Fetch` with `look`: the snapshot *Bring back* takes (§11), with its checks and limits, but while the
+  agent still runs. It may catch a file half written: the next look has it whole.
+- **There:** only a job with a worktree of its own, as evidence (§12): the shared folder holds the user's own files.
+  A move stops a look, and a look waits for a move. The same files give the same commit.
+- **Here:** the snapshot goes in a repository of ours, one a job (`looks/<job>` in our folder), that borrows from
+  this Mac's: nothing is written in the user's, no ref, no object, no file. The last two are kept, and go with the
+  job. The code view reads it from the base branch, as another pull request's commit, so what is not committed there
+  shows with what is.
+- **When:** as the task comes on show, at each turn's end, and while the code view is open. Until the first one is
+  here it says so; offline, the last one stays and says it is old.
+- **An older worker** (`Hello.version` under 11): the view says to set the machine up again.
+
+## 14. A machine's agent files a task
+
+A job's agent sees the workers and files a task, suggesting one, as an agent on this Mac does. Built (a worker of
+version 12; there `query.rs`, here `workers/query.rs`).
+
+- **The agent's act:** `machines` and `task_new` (`line`, `body`, `machine`), tools of the worker's own beside
+  `task_evidence` (§12). Any job has them, in a worktree of its own or not.
+- **The task is the user's to start** (rule 7): captured, unstarted, the machine a chip on it. Its agent is told
+  whose words they are (`agents::filed_by`).
+- **What goes there:** each worker's name, OS, state, folders, runners and load. Never a task's title, nor
+  anything of this Mac. The reply to `task_new` is the task's id alone: its other fields would say which paths and
+  names are here.
+- **Here:** untrusted, so checked again: only for a task whose job that is, the socket's limits on the texts, and at
+  most 20 of one task's not started (`files_there`).
+- **A refusal says nothing of this Mac:** it is decided by the agent's words and the workers alone (`line_there`)
+  before a name is looked up here: `>repo` one of the machine's folders, `@agent` one of its runners. What fails
+  after that (`suggest_check`) is told in fixed words.
+- **The call answers once the task is filed,** or why not, within a minute. No main connected, or the link lost: it
+  fails and nothing is asked again by itself; the agent is told the task may be filed all the same.
+- **Versions:** as evidence: the main says `TakesQueries` on each connection to a worker that knows it.
+
+**A note on its machine** (`agent_memory`, `scope` `machine` alone; a worker of version 14, `TakesNotes`): asked and
+answered the same way. Kept on the main in `machines/<name>.md`, by `agent_memory`'s rules, so the file's size is
+bounded. Its words are untrusted, and reach only later tasks on that machine, as data.
+
+- **That machine's alone** (`memory_there`): a job whose task has moved writes neither another machine's nor this Mac's.
+- **No run nobody attends** saves one, as on this Mac.
+- **A failed write** is told in fixed words, never this Mac's paths.
 
 ## Tests
 
@@ -409,6 +534,8 @@ Linux `check` runs clippy for `x86_64-pc-windows-msvc` too; main's run has a Win
    chosen in the Machines pane (no settings JSON). Signing: open decision 8.
 6b. **Linux worker**, headless: a static binary, its key, unit and stop. No sandbox or overlay (8).
 6c. **Machine providers** (§9): listed and connected as the settings say (`workers/hosts.rs`), then created and deleted, signed in and cloned to.
+    Windows ones too (`workers/there.rs`): PowerShell over the same SSH, a boot task (S4U) in place of the unit; the app
+    carries that worker, built on the Mac (`scripts/worker-windows`).
 7. **The worker's overlay** (Windows first); then routines.
 8. **macOS and Linux workers:** Seatbelt, Landlock or bubblewrap, their overlays; app control per
    OS. Linux overlays: X11 full with app control (AT-SPI); KDE and wlroots full, no app control;
@@ -420,13 +547,15 @@ Linux `check` runs clippy for `x86_64-pc-windows-msvc` too; main's run has a Win
 2. ~~A dedicated user?~~ No: the account that starts the worker (2026-12-21).
 3. **Schedules held by the worker.** Recommended: later, on a Mac Mini, by explicit transfer.
 4. ~~A dedicated worker after reboot.~~ Starts at the user's login (2026-12-19).
-5. **Diffs in the review pane.** Recommended: branches and pull requests first.
+5. ~~Diffs in the review pane.~~ The job's worktree as it is, in the code view (§13).
 6. **One link crate for devices too?** Recommended: devices reuse `ottospace-link`'s frames.
 7. ~~State under a second principal.~~ None (2026-12-21).
 8. **IT's application control** (WDAC, AppLocker, EDR) and an unsigned worker. Recommended: ask
    before 4b ships; sign if required, at the latest for the install (slice 6).
 9. **Unknown messages.** A peer meeting an unknown `msg` tag ends the session. Recommended: the
    main refuses an older `Hello.version` at `Welcome` with a reason (slice 5).
+10. ~~A switch for evidence in the worker's policy~~ (§12)? None: a job's agent can already say what a file in its
+    folder holds (2026-12-30).
 
 ## Later
 

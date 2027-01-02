@@ -193,6 +193,10 @@ fn peeks(c: &Curtain, now: u64) -> (Option<u64>, u64) {
 
 /// The face `now`.
 pub fn face(c: &Curtain, now: u64, still: bool) -> Face {
+    // A city shows instead.
+    if c.city {
+        return HIDDEN;
+    }
     // The pointer's place, once moved: the prompt's squint looks at it too.
     let pointed = c.look.map_or((0., 0.), |l| l.gaze(now, still));
     if c.prompt(now) {
@@ -256,10 +260,11 @@ pub fn lift(t: u64, still: bool) -> Option<(f32, Face)> {
 /// a fade out, the gaze easing to the pointer), else when the next starts. Under Reduce Motion
 /// nothing moves: only a look's end.
 pub fn wake(c: &Curtain, now: u64, still: bool) -> Option<u64> {
-    let look_ends = c.look.map(|l| l.until).filter(|until| *until > now);
+    let look_ends = c.look.map(|l| l.until).filter(|until| *until > now && !c.city);
     if still {
         return look_ends;
     }
+    let turns = c.city.then(|| c.turn.wake(now)).flatten();
     let shown = face(c, now, still);
     let easing = c.look.is_some_and(|l| now < l.at.saturating_add(POINT_MS)) && shown.alpha > 0.;
     // A look's fade only while it is what shows (never under the prompt).
@@ -274,8 +279,8 @@ pub fn wake(c: &Curtain, now: u64, still: bool) -> Option<u64> {
     }
     // The prompt or a look on: their end starts a fade out; peeks wait until after them.
     let next_peek =
-        Some(peeks(c, now).1).filter(|at| *at < u64::MAX && c.prompt_until.is_none() && look_ends.is_none());
-    [c.prompt_until, look_ends, next_peek].into_iter().flatten().min()
+        Some(peeks(c, now).1).filter(|at| *at < u64::MAX && c.prompt_until.is_none() && look_ends.is_none() && !c.city);
+    [c.prompt_until, look_ends, next_peek, turns].into_iter().flatten().min()
 }
 
 /// Eye `side` (0 left, 1 right) as a polygon, in points from the face's middle (y down): a circle
@@ -444,13 +449,16 @@ mod tests {
         m.update(Action::CurtainStir { now: 2_000 }.sent_by(Origin::User));
         let yes = m.update(Action::CurtainAnswer { since: 1_000, ok: true }.sent_by(Origin::System));
         assert_eq!(m.curtain, None, "input reaches the workspace at once");
-        assert!(yes.contains(&Effect::CurtainLift { since: 1_000 }), "{yes:?}");
+        assert!(
+            yes.iter().any(|e| matches!(e, Effect::CurtainLift { curtain, city: None } if curtain.since == 1_000)),
+            "{yes:?}"
+        );
         let no = {
             let (mut m, _) = drawn(7);
             m.update(Action::CurtainStir { now: 2_000 }.sent_by(Origin::User));
             m.update(Action::CurtainAnswer { since: 1_000, ok: false }.sent_by(Origin::System))
         };
-        assert!(!no.contains(&Effect::CurtainLift { since: 1_000 }), "a no lifts nothing");
+        assert!(!no.iter().any(|e| matches!(e, Effect::CurtainLift { .. })), "a no lifts nothing");
         let (veil0, wink) = lift(0, false).expect("plays");
         assert_eq!((veil0, wink.phase, wink.alpha), (1., Phase::Wink, 1.));
         let (_, shut) = lift(150, false).expect("plays");
@@ -513,6 +521,21 @@ mod tests {
         let mut m2 = drawn(7).0;
         m2.update(Action::CurtainPoint { now: 10_000, dx: 5, dy: 5 }.sent_by(Origin::Socket));
         assert_eq!(m2.curtain.and_then(|c| c.look), None);
+    }
+
+    #[test]
+    fn over_a_city_it_never_shows_nor_asks_for_frames() {
+        // Its city long there.
+        let c = Curtain { city: true, since: 100_000, peeks_from: 101_500, ..drawn(7).1 };
+        let rest = c.since + FADE_IN_MS;
+        assert_eq!(wake(&c, c.since, false), Some(c.since + FRAME_MS), "the curtain still fades in");
+        assert_eq!((face(&c, c.peeks_from + 600, false), wake(&c, rest, false)), (HIDDEN, None), "no peek");
+        let look = Some(Look { since: rest, until: rest + LOOK_MS, at: rest, from: (0, 0), to: (500, 0) });
+        let looked = Curtain { look, ..c };
+        assert_eq!((face(&looked, rest + 300, false), wake(&looked, rest + 10, false)), (HIDDEN, None));
+        let asked = Curtain { prompt_until: Some(rest + 5_000), ..c };
+        assert_eq!((face(&asked, rest, false), wake(&asked, rest, false)), (HIDDEN, asked.prompt_until));
+        assert_eq!(wake(&asked, rest + 5_100, false), Some(rest + 5_100 + FRAME_MS), "the prompt fades out");
     }
 
     #[test]

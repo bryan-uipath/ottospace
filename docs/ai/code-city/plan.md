@@ -147,7 +147,7 @@ Windows). It replaces the 2D plan this note first recommended.
 - **A lit building is never hidden**: it stands above every terrace, and any building in the
   line from the camera to its top is cut down below that line (tested over many lit buildings,
   one and two at a time). Two lit buildings in line with each other may still overlap.
-- **The shell renders it offscreen** (`city_gpu.rs`, wgpu, the platform's own backends): boxes
+- **The shell renders it offscreen** (`city_gpu.rs` on `boxes_gpu.rs`, wgpu, the platform's own backends): boxes
   instanced, a depth buffer, 4× multisampling, ambient light and one from above (sides darker
   than tops), fog into the background colour, a lit building in its task's colour, unlit by the
   light and the fog. **Edges** (the owner's city outlines its plates and buildings): drawn by the
@@ -252,7 +252,7 @@ again paints its city at once, with no rise. `scripts/bench`: `city_2000_ms`, `c
 ## The camera (built by the user's pointer, slice 7; following navigation proposed)
 
 Built (the owner, 2026-11-20: "rotate, zoom in / out, and move (i.e. hold the scroll wheel and
-drag)"): the view is the core's (`scene::View`: yaw, pitch, zoom as a share of the fitted
+drag)"): the view is the core's (`space::View`: yaw, pitch, zoom as a share of the fitted
 distance, the point looked at moved over the plan), one per checkout (`Model::city_view`), kept
 in the layout file (`layout.json`'s `cameras`, a moved one only) so a restart shows it as left,
 moved by `Action::CityCamera` from the user only (a client's is refused), clamped (pitch 12° to

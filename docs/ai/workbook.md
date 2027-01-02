@@ -110,7 +110,7 @@ workbook is long-lived and may be copied between machines, so it holds none.
 
 **Code.** The core: `ottospace-core/src/workbook.rs`. The shell: `ottospace/src/workbook.rs`,
 and `config.rs` for the folder. A workbook's name is typed in the mode a mark's name is
-(`MarkInput::Workbook`, `mode` is `mark`).
+(`InlineInput::Workbook`, `mode` is `mark`).
 
 ## Stage 2a: several tabs, as built
 

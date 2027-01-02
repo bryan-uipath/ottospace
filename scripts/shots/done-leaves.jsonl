@@ -1,0 +1,27 @@
+# A done task's workspace leaves the top row once left, its Undo over: two tasks in the repository's own
+# checkout, the first done, then the second opened.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WINDOW":"1100x740"}}
+{"write":"home/settings.json","text":"{\"conversation_view\": \"native\", \"restore_layout\": false}","first":true}
+{"tree":"repos/app","files":40}
+{"cmd":"repo_add","path":"{ROOT}/repos/app"}
+{"until":"repos_bar.0"}
+{"cmd":"task_new","line":"plan the space week >app"}
+{"cmd":"task_new","line":"draw the moon >app"}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"sleep_ms":800}
+{"section":"tasks"}
+{"click":"task:2","at":[0.3,0.3]}
+{"sleep_ms":800}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"sleep_ms":800}
+{"shot":"both"}
+{"click":"talk:talk-done"}
+{"sleep_ms":7000}
+{"shot":"done-on-show"}
+{"section":"tasks"}
+{"click":"task:2","at":[0.3,0.3]}
+{"sleep_ms":1500}
+{"print":"spaces"}
+{"shot":"left"}

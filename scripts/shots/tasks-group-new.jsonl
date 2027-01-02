@@ -1,0 +1,16 @@
+# The + on a group's name in the Project view: the new-task box with that repository, then that #project, picked.
+{"cmd":"split","kind":"empty"}
+{"cmd":"section","section":"repos"}
+{"until":"repos_bar.1"}
+{"cmd":"task_new","line":"Minimap spike >canvas"}
+{"cmd":"task_new","line":"Approve the retry plan >minter"}
+{"cmd":"task_new","line":"Draft the release notes #launch"}
+{"cmd":"section","section":"tasks"}
+{"click":"group-new:minter"}
+{"settle":400}
+{"shot":"repository"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"settle":400}
+{"click":"group-new:launch"}
+{"settle":400}
+{"shot":"project"}

@@ -8,12 +8,13 @@ takes its window, by window id only.
 
 Feature flags: the user's own (those `features` in `$OTTOSPACE_HOME/settings.json`, default
 `~/.ottospace`, sets true; nothing else of it is read) and the scenario's, both,
-put in the instance's settings (or its env, if it names its own). `OTTOSPACE_FEATURES` set replaces
+put in the instance's settings (or its env, if it names its own; `-side_rail` there: off, the user's
+too). `OTTOSPACE_FEATURES` set replaces
 the user's; `--no-my-flags` drops them. Flags the build does not know are left out.
 
 A scenario is scripts/shots/<name>.jsonl: control-socket requests, one a line, and the steps
 below; a folder scripts/shots/<name>/ beside it is copied into the instance's own folder first.
-`{ROOT}` (that folder), `{REPO}` (this checkout), `{NOW+3600}` (an ICS time, seconds from now)
+`{ROOT}` (that folder), `{REPO}` (this checkout), `{BUN}` (in `env`: the app's bun, for Skills), `{NOW+3600}` (an ICS time, seconds from now)
 `{TODAY+34200}` (09:30 today, local) and `{DATE}` (today, `2026-11-17`) are replaced in both. Lines starting with `#` are comments.
 
   {"shot":"name"}             settle, then take the window: <out>/<scenario>/<name>.png
@@ -53,6 +54,7 @@ below; a folder scripts/shots/<name>/ beside it is copied into the instance's ow
                               "from":"main": that new branch from `main` instead (two branches side by side)
                               "remote":"git@github.com:o/app.git": its `origin` (pull requests are read for it)
                               "stage":true: all of it staged, not committed (a staged change)
+                              "message":"Hold a seat": what the commit says (`made up`)
   {"kill_renderers":true}     SIGKILL the app's Chromium renderers (the web bundle): its pages crash
   {"record":"start"}          with --record: what the recording covers (default: all of it)
   {"measure":"city.bounds"}   with --record: each frame's brightness in that rect of the state, and its
@@ -123,6 +125,12 @@ def fill(text, root):
     midnight = time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1))
     text = re.sub(r"\{TODAY\+(\d+)\}", lambda m: ics_time(midnight + int(m.group(1))), text)
     return re.sub(r"\{NOW([+-]\d+)\}", lambda m: ics_time(time.time() + int(m.group(1))), text)
+
+
+def bun_of(binary):
+    """The bun beside `binary` in its app; a bare binary's: this checkout's bundle's (`scripts/web-bundle`)."""
+    app = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(binary))), "Helpers/bun")
+    return app if os.path.isfile(app) else os.path.join(REPO, "target/web/ottospace.app/Contents/Helpers/bun")
 
 
 def split_flags(text):
@@ -248,7 +256,7 @@ def made_up_tree(at, count):
     deep, unevenly; sizes as a repository's, most small (5 lines) and a few large (about 1,250);
     a history of 25 commits, most files in one, a few in all (each adds a line to what it touches)."""
     os.makedirs(at, exist_ok=True)
-    subprocess.run(["git", "init", "-q", at], check=True)
+    subprocess.run(["git", "init", "-q", "-b", "main", at], check=True)
     paths = []
     for i in range(count):
         deep = ["", "core/", "core/model/", "ui/", "ui/views/panes/"][(i // 7) % 5]
@@ -293,7 +301,7 @@ def made_up_history(at, count):
     subprocess.run(["git", "-C", at, "-c", "core.hooksPath=/dev/null", "reset", "-q", "--hard", "made-up"], check=True)
 
 
-def commit_all(root, rel, branch=None, remote=None, stage=False, start=None):
+def commit_all(root, rel, branch=None, remote=None, stage=False, start=None, message="made up"):
     """Everything in the repository at `root`/`rel` committed (`git init` first if it is none), as a
     made-up author, reading no config of the user's."""
     at = os.path.join(root, rel)
@@ -302,7 +310,9 @@ def commit_all(root, rel, branch=None, remote=None, stage=False, start=None):
     # None of the caller's git: no repository, index or identity it points at, no config of its own.
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update({"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"})
-    git = lambda *args: subprocess.run(["git", "-C", at, *args], check=True, env=env, capture_output=True)
+    # No repack in the background: several at once lose objects of a repository committed to this fast.
+    quiet = ["-c", "maintenance.auto=false", "-c", "gc.auto=0"]
+    git = lambda *args: subprocess.run(["git", "-C", at, *quiet, *args], check=True, env=env, capture_output=True)
     if not os.path.isdir(os.path.join(at, ".git")):
         git("init", "-q", "-b", "main")
     if remote:
@@ -312,7 +322,7 @@ def commit_all(root, rel, branch=None, remote=None, stage=False, start=None):
     git("add", "-A")
     if stage:
         return
-    git("-c", "user.name=Made Up", "-c", "user.email=made@up", "commit", "-q", "--allow-empty", "-m", "made up")
+    git("-c", "user.name=Made Up", "-c", "user.email=made@up", "commit", "-q", "--allow-empty", "-m", message)
 
 
 def made_up_repo(at, files, folders, deepest, empty=False):
@@ -429,8 +439,11 @@ class Instance:
         # The run's flags (`flags`: the user's) on too. In the settings, so a scenario's settings
         # write still turns its own flags at that step; in its env (which wins over them) if it names its own.
         own = split_flags(extra.get("OTTOSPACE_FEATURES"))
-        if flags and "OTTOSPACE_FEATURES" in extra:
-            extra = {**extra, "OTTOSPACE_FEATURES": ",".join(sorted(set(own + flags)))}
+        if "OTTOSPACE_FEATURES" in extra:
+            # `-side_rail`: off, the user's or not.
+            off = {f[1:] for f in own if f.startswith("-")}
+            on = {f for f in own + list(flags or []) if not f.startswith("-")} - off
+            extra = {**extra, "OTTOSPACE_FEATURES": ",".join(sorted(on))}
         elif flags:
             settings = os.path.join(self.root, "home", "settings.json")
             text = open(settings).read() if os.path.exists(settings) else ""
@@ -466,7 +479,7 @@ class Instance:
         # A scenario's conversations are drawn as the user sees them, by Chromium: a bundle has it.
         if scenario and ".app/Contents/MacOS/" in binary:
             clean["OTTOSPACE_E2E_WEB"] = "1"
-        clean.update({k: fill(str(v), self.root) for k, v in {**env, **extra}.items()})
+        clean.update({k: fill(str(v), self.root).replace("{BUN}", bun_of(binary)) for k, v in {**env, **extra}.items()})
         self.log = open(os.path.join(self.root, "app.log"), "w")
         self.started = started = time.perf_counter()
         self.proc = subprocess.Popen([binary], env=clean, cwd=os.path.join(self.root, "user"),
@@ -481,6 +494,10 @@ class Instance:
                 "the window drew no frame in 60 s. Is the screen locked or asleep? A locked screen draws "
                 "nothing; unlock it and run again"
             )
+        # One made-up display, never the user's: a second one adds the side rail, and changes what a new task opens.
+        if scenario:
+            one = {"uid": "built-in", "frame": [0, 0, 1600, 1000], "scale": 2}
+            self.ok({"cmd": "displays_set", "displays": [one], "main": "built-in"})
 
     def wait(self, what, check, timeout=TIMEOUT, fail=True):
         start = time.time()
@@ -544,7 +561,8 @@ class Instance:
             ident, f = path_get(t, "source.id"), t.get("frame") or {}
             if ident:
                 found[ident] = [f["x"], f["y"], f["w"], f["h"]]
-        return found
+        # A permission card's buttons have no label.
+        return {**found, **(reply.get("permission_buttons") or {})}
 
     def control(self, ident, at):
         if isinstance(ident, dict):
@@ -998,7 +1016,7 @@ def run_scenario(binary, scenario, out, record=False, flags=(), key_captions=Tru
                 made_up_history(os.path.join(inst.root, step["history"]), step["commits"])
             elif "commit" in step:
                 commit_all(inst.root, step["commit"], step.get("branch"), step.get("remote"), step.get("stage", False),
-                           step.get("from"))
+                           step.get("from"), step.get("message", "made up"))
             elif "kill_renderers" in step:
                 # The instance's own children with `--type=renderer`: never another process.
                 ps = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True).stdout

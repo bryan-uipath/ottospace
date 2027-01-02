@@ -1,6 +1,5 @@
 # The light theme's terminal: a program set to dark prints near-white and pale text, fills its own black,
 # prints faint text and draws blocks.
-{"env": {"OTTOSPACE_FEATURES": "themes"}}
 {"write": "home/settings.json", "text": "{\"repos\": [], \"theme\": \"ottospace light\"}"}
 {"until": "theme.name", "is": "ottospace light"}
 {"cmd": "split"}

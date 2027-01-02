@@ -1,6 +1,6 @@
-# The shown conversation's usage limits in the status bar (`usage_limits`), read from the stand-in
+# The shown conversation's usage limits in the status bar, read from the stand-in
 # `claude`: on pace; the week nearly out (another task, another account); a narrow window's figures.
-{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_FEATURES":"usage_limits","OTTOSPACE_SYSTEM_USAGE":"{\"cpu\":23,\"gpu\":8,\"memory\":61,\"disk\":[412000000000,994000000000]}"}}
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_SYSTEM_USAGE":"{\"cpu\":23,\"gpu\":8,\"memory\":61,\"disk\":[412000000000,994000000000]}"}}
 {"cmd":"split","kind":"empty"}
 {"cmd":"task_new","line":"fix the login loop >app"}
 {"cmd":"task_new","line":"plan the week >app"}

@@ -1,5 +1,5 @@
-# Ask's card at each step: listening (⌘⌘, the words heard, the meter), asking (the pill),
-# the dispatcher's words held (`held`), then sent on ↵: the outcome. The web bundle (`--bin
+# Ask's card at each step: listening (⌘⌘, the words heard, the meter), asking,
+# the dispatcher's words held (`held`), then sent on ↵: the outcome; one left unanswered (`kept`). The web bundle (`--bin
 # target/web/ottospace.app/Contents/MacOS/ottospace`) draws it as the page's slip; without Chromium, the
 # native card.
 {"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1","OTTOSPACE_SAY":"{ROOT}/router.sh","OTTOSPACE_DICTATE_FIXTURE":"{ROOT}/heard.jsonl"}}
@@ -20,3 +20,7 @@
 {"until":"ask_bar.proposal","is":null}
 {"settle":900}
 {"shot":"outcome"}
+{"cmd":"ask_bar","text":"tell the rebase to hurry"}
+{"until":"ask_bar.keys.send","is":true}
+{"settle":30500}
+{"shot":"kept"}

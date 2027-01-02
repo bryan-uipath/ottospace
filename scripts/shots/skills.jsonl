@@ -1,22 +1,30 @@
-# Skills: a made-up home with Agents, Claude and Codex skills, two of them links to
-# another runner's (dimmed), and a plugin's, under Global. The rail's Skills cell opens the list.
-{"env":{"OTTOSPACE_SKILLS_HOME":"{ROOT}/user"}}
+# Skills: a made-up home with Agents, Claude and Codex skills, two of them links to another runner's, one a copy that
+# is not the same, and a plugin's, under Global. The section of `config.builtins.ts`, read by the app's own bun.
+{"env":{"OTTOSPACE_BUN":"{BUN}","OTTOSPACE_SKILLS_HOME":"{ROOT}/user"}}
+{"write": "user/.claude/skills/voice/SKILL.md", "text": "---\nname: voice\ndescription: How we write.\n---\n\nShort.\n"}
+{"write": "user/.agents/skills/voice/SKILL.md", "text": "---\nname: voice\ndescription: How we write.\n---\n\nLong.\n"}
 {"cmd":"split","kind":"empty"}
-{"cmd":"section","section":"skills"}
-{"until":"skills_bar.rows","len":9}
+{"until":"config_ts.sections.0"}
+{"cmd":"section","section":{"own":0}}
+{"until":"config_ts.sections.0.rows","len":12}
 {"settle":300}
 {"shot":"list"}
-# A linked skill's hover: its description and where it really is.
-{"hover":{"rect":"skills_bar.rows.3.row"}}
+# A linked skill's hover: its description, who loads it, its file and where it is linked.
+{"hover":{"rect":"config_ts.sections.0.rows.2.row"}}
 {"settle":800}
 {"shot":"hover"}
+# The copies that differ, unfolded.
+{"click":"own-group:3"}
+{"until":"config_ts.sections.0.rows","len":14}
+{"settle":300}
+{"shot":"differs"}
 # A tab in a repository with a skill of its own: its group, by the repository's name, over Global.
 {"write": "repos/app/.claude/skills/ship-it/SKILL.md", "text": "---\nname: ship-it\ndescription: Ship this repository's release.\n---\n\nMade up.\n"}
 {"commit": "repos/app"}
 {"cmd": "repo_add", "path": "{ROOT}/repos/app"}
 {"until": "repos_bar.0"}
 {"cmd": "open_repo", "path": "{ROOT}/repos/app"}
-{"cmd": "section", "section": "skills"}
-{"until": "skills_bar.rows", "len": 10}
+{"section": {"own": 0}}
+{"until": "config_ts.sections.0.rows", "len": 17}
 {"settle": 300}
 {"shot": "workspace"}

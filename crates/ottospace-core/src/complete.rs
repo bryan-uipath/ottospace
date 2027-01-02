@@ -1,6 +1,8 @@
 //! The new-task box's completion dropdown: which names finish the tag at the cursor, in what
 //! order, and which letters of each were matched. The model gathers the names; this ranks them.
 
+use std::collections::HashSet;
+
 use serde::Serialize;
 
 /// The most rows the dropdown shows.
@@ -93,14 +95,14 @@ pub fn matching(typed: &str, name: &str) -> Option<(u8, Vec<usize>)> {
 /// The rows for what is typed: the candidates that match, the best first; the dropdown shows
 /// `MAX_ROWS` of them, ↑ ↓ the rest. Among equals the order given stays: the caller puts the likelier first.
 pub fn rows(typed: &str, candidates: Vec<Candidate>) -> Vec<Row> {
-    let mut seen: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
     let mut ranked: Vec<(u8, Row)> = Vec::new();
     for Candidate { name, kind, detail } in candidates {
         if seen.contains(&name) {
             continue;
         }
         if let Some((rank, matched)) = matching(typed, &name) {
-            seen.push(name.clone());
+            seen.insert(name.clone());
             ranked.push((rank, Row { name, kind, detail, matched }));
         }
     }

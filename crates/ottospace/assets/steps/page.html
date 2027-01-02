@@ -1,0 +1,160 @@
+<title>What it did</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src ottospace:">
+<style>
+*{box-sizing:border-box}html,body{height:100%}
+body{font-size:var(--taloplex-text-sm);line-height:1.4;display:flex;flex-direction:column;overflow:hidden;cursor:default}
+header{color:var(--taloplex-muted);flex:none}
+#count{flex:1}
+main{flex:1;display:grid;grid-template-columns:clamp(232px,27%,340px) minmax(0,1fr);min-height:0}
+nav{border-right:1px solid var(--taloplex-border);overflow:auto;padding:6px}
+.row{content-visibility:auto;contain-intrinsic-size:auto 30px}
+.row span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row i{flex:none;width:12px;color:var(--taloplex-muted);font-size:var(--taloplex-text-2xs);font-style:normal}
+.row small{font-variant-numeric:tabular-nums}
+.row.read span{color:var(--taloplex-muted)}.row.no span,.row.no i{color:var(--taloplex-error)}
+section{min-width:0;overflow:auto;padding:16px 18px}
+h1{font-size:17px;font-weight:600;margin:0 0 3px;overflow-wrap:anywhere;white-space:pre-wrap}
+.meta{color:var(--taloplex-muted);font-size:var(--taloplex-text-xs);margin-bottom:14px}.meta em{font-style:normal;color:var(--taloplex-text)}
+.why{border-left:2px solid var(--taloplex-error);background:var(--taloplex-well);padding:9px 12px;margin-bottom:14px;max-width:70ch;overflow-wrap:anywhere}
+.pics{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(330px,100%),1fr))}.pics.one{grid-template-columns:minmax(0,720px)}.pics.big{grid-template-columns:minmax(0,1fr)}
+figure{margin:0;min-width:0}figcaption{font-size:var(--taloplex-text-xs);color:var(--taloplex-muted);margin-bottom:5px}
+.pic{position:relative;overflow:hidden;border:1px solid var(--taloplex-border-strong);border-radius:8px;cursor:zoom-in}.big .pic{cursor:zoom-out}
+.pic img{display:block;width:100%}
+.spot{position:absolute;border:2px solid var(--taloplex-accent);border-radius:4px;box-shadow:0 0 0 1px #fff9;margin:-3px;padding:3px;box-sizing:content-box;pointer-events:none}
+.none{border:1px dashed var(--taloplex-border-strong);border-radius:8px;aspect-ratio:16/10;display:grid;place-items:center;color:var(--taloplex-muted);padding:20px;text-align:center}
+footer{flex:none;border-top:1px solid var(--taloplex-border);height:44px;display:flex;align-items:center;gap:12px;padding:0 12px;color:var(--taloplex-muted);font-size:var(--taloplex-text-xs)}
+.bar{flex:1;min-width:0;display:flex;gap:3px;height:18px;align-items:center}
+.bar button{flex:1;height:6px;padding:0;border:0;border-radius:3px;background:var(--taloplex-border-strong)}.bar .act{height:12px}.bar .no{background:var(--taloplex-error)}.bar [aria-current=true]{background:var(--taloplex-accent)}
+@media(max-width:620px){main{grid-template-columns:minmax(0,1fr);grid-template-rows:150px minmax(0,1fr)}nav{border-right:0;border-bottom:1px solid var(--taloplex-border)}}
+</style>
+<header class="taloplex-toolbar"><span id="count"></span><div class="taloplex-tabs"><button id="all">All</button><button id="acts">Acts</button></div><button id="delete" class="taloplex-danger" title="Delete its steps and their pictures, those in the conversation too">Delete record…</button></header>
+<main><nav id="list" aria-label="Steps"></nav><section id="view" aria-live="polite"></section></main>
+<footer><button id="prev" title="Previous step · ←">←</button><div class="bar" id="bar"></div><span id="n"></span><button id="next" title="Next step · →">→</button></footer>
+<script>
+"use strict";
+// What the steps say is an app's or an agent's words: textContent alone, never markup.
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const pad = n => String(n).padStart(2, "0");
+// 16:41, or Mon 16 Nov 16:41 of another day, as the conversation says it.
+function clock(at, seconds) {
+  const d = new Date(at), hm = pad(d.getHours()) + ":" + pad(d.getMinutes()) + (seconds ? ":" + pad(d.getSeconds()) : "");
+  if (d.toDateString() === new Date().toDateString()) return hm;
+  return d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }).replace(",", "") + " " + hm;
+}
+// Past this many steps a segment each is too thin to see.
+const SEGMENTS = 80;
+let steps = [], at = null, only = false, big = false, drawn = "";
+const shown = () => steps.filter(s => !only || s.acts);
+
+function picture(name, none, spot) {
+  if (!name) return el("div", "none", "No picture: " + (none || "none was kept"));
+  const box = el("div", "pic"), img = el("img");
+  img.alt = "The window"; img.src = name; box.title = big ? "Show both" : "Show it big";
+  box.onclick = () => { big = !big; draw(); };
+  img.onerror = () => box.replaceWith(el("div", "none", "No picture: it is no longer kept"));
+  box.append(img);
+  if (spot) {
+    const mark = el("div", "spot");
+    ["left", "top", "width", "height"].forEach((side, n) => { mark.style[side] = spot[n] * 100 + "%"; });
+    box.append(mark);
+  }
+  return box;
+}
+function figure(caption, body) { const f = el("figure"); f.append(el("figcaption", "", caption), body); return f; }
+
+function detail(s) {
+  const out = [el("h1", "", s.typed == null ? s.said : `${s.said}: “${s.typed}”`)];
+  const meta = el("div", "meta", `${s.app} · ${clock(s.at, true)}`);
+  if (s.behind) meta.append(" · ", el("em", "", s.behind === "curtain" ? "behind the Curtain" : "behind Taloplex"));
+  out.push(meta);
+  if (s.refused != null) out.push(el("div", "why", "Refused: " + s.refused));
+  const pics = el("div", "pics" + (big ? " big" : s.before ? "" : " one"));
+  if (s.before || s.no_before) {
+    pics.append(figure("Before", picture(s.before, s.no_before, s.spot)));
+    if (s.picture || s.no_picture) pics.append(figure("After", picture(s.picture, s.no_picture, s.spot)));
+  } else if (s.picture || s.no_picture && s.refused == null) {
+    pics.append(figure(s.same ? "What it saw · unchanged since the last step" : "What it saw", picture(s.picture, s.no_picture)));
+  }
+  out.push(pics);
+  return out;
+}
+
+// A step asked for that is no longer kept: said in its place, no other one marked as it.
+let gone = false;
+function draw() {
+  const list = shown();
+  // The step on show filtered out: the next one, else the last.
+  if (!list.some(s => s.at === at)) at = (list.find(s => s.at > at) || list.at(-1) || {}).at ?? null;
+  const n = list.findIndex(s => s.at === at);
+  const tie = (e, s) => { e.dataset.at = s.at; e.setAttribute("aria-current", !gone && s.at === at); return e; };
+  // A day but today is said once, on its first row.
+  const day = s => s && new Date(s.at).toDateString();
+  $("list").replaceChildren(...list.map((s, i) => {
+    const row = tie(el("button", "taloplex-row row" + (s.acts ? "" : " read") + (s.refused == null ? "" : " no")), s);
+    row.title = s.said;
+    row.append(el("i", "", s.refused != null ? "✗" : s.typed != null ? "✎" : s.acts ? "◉" : "◌"), el("span", "", s.said), el("small", "", day(s) === day(list[i - 1]) ? clock(s.at).slice(-5) : clock(s.at)));
+    return row;
+  }));
+  $("bar").replaceChildren(...(list.length > SEGMENTS ? [] : list).map(s => {
+    const b = tie(el("button", (s.acts ? "act" : "") + (s.refused == null ? "" : " no")), s);
+    b.tabIndex = -1; b.setAttribute("aria-label", s.said);
+    return b;
+  }));
+  // The same step, told again: its pictures and scroll stay.
+  const now = JSON.stringify([gone, n < 0 ? only : list[n], big]);
+  if (now !== drawn) $("view").replaceChildren(...(gone || n < 0 ? [el("div", "taloplex-empty", gone ? "That step is no longer kept" : only ? "It pressed and filled in nothing" : "Nothing is kept")] : detail(list[n])));
+  drawn = now;
+  $("n").textContent = `${gone ? "–" : n + 1} of ${list.length}`;
+  $("delete").disabled = !steps.length;
+  $("prev").disabled = gone ? n < 0 : n <= 0; $("next").disabled = n < 0 || !gone && n === list.length - 1;
+  $("all").setAttribute("aria-pressed", !only); $("acts").setAttribute("aria-pressed", only);
+  const many = (count, one) => `${count} ${one}${count === 1 ? "" : "s"}`;
+  const refused = steps.filter(s => s.refused != null).length;
+  $("count").textContent = [many(steps.length, "step"), many(steps.filter(s => s.acts && s.refused == null).length, "act"), ...(refused ? [`${refused} refused`] : [])].join(" · ");
+  report();
+}
+// Where each button is, for the app's sneak labels.
+const say = said => console.log("ottospace-applet:" + JSON.stringify(said));
+let asked = false;
+function report() {
+  if (asked) return;
+  asked = true;
+  requestAnimationFrame(() => {
+    asked = false;
+    const out = [], nav = $("list").getBoundingClientRect(), rows = [...$("list").children];
+    for (const e of [...["all", "acts", "delete", "prev", "next"].map($), ...rows]) {
+      const r = e.getBoundingClientRect(), row = e.dataset.at != null;
+      const top = row ? Math.max(r.top, nav.top) : r.top, bottom = row ? Math.min(r.bottom, nav.bottom) : r.bottom;
+      if (!e.disabled && bottom - top > 1) out.push([e.id || "row-" + rows.indexOf(e), [r.left, top, r.width, bottom - top]]);
+    }
+    say({ controls: out });
+  });
+}
+function go(to) { at = to; gone = false; big = false; drawn = ""; draw(); $("view").scrollTop = 0; $("list").querySelector("[aria-current=true]")?.scrollIntoView({ block: "nearest" }); }
+function step(by) { if (gone) return at == null || go(at); const list = shown(), next = list[list.findIndex(s => s.at === at) + by]; if (next) go(next.at); }
+
+$("prev").onclick = () => step(-1); $("next").onclick = () => step(1);
+$("all").onclick = () => { only = gone = false; draw(); }; $("acts").onclick = () => { only = true; gone = false; draw(); };
+$("delete").onclick = () => say("delete");
+for (const id of ["list", "bar"]) $(id).onclick = e => { const b = e.target.closest("[data-at]"); if (b) go(+b.dataset.at); };
+addEventListener("keydown", e => {
+  if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+  const by = { ArrowRight: 1, ArrowDown: 1, j: 1, ArrowLeft: -1, ArrowUp: -1, k: -1 }[e.key];
+  if (by) { e.preventDefault(); step(by); }
+});
+$("list").addEventListener("scroll", report, { passive: true });
+addEventListener("resize", report);
+addEventListener("load", () => say("ready"));
+// The app's: the steps as they are now (the one on show stays), and another theme's colours.
+window.__steps = list => { steps = list; at ??= list[0]?.at ?? null; const top = $("list").scrollTop; draw(); $("list").scrollTop = top; };
+// A use clicked in the conversation: its step, or that it was let go.
+window.__go = to => {
+  const s = steps.find(s => s.at === to);
+  if (s) { only &&= s.acts; go(to); } else { gone = true; draw(); }
+  say("went");
+};
+// A sneak label's control, as its click.
+window.__press = id => (id.startsWith("row-") ? $("list").children[id.slice(4)] : $(id))?.click();
+window.__ottoTheme = css => { document.getElementById("otto-theme").textContent = css; };
+</script>

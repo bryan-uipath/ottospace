@@ -7,12 +7,12 @@ use serde::Serialize;
 
 use super::{Effect, Kind, Model, Origin, PaneId};
 use crate::layout::Axis;
-use crate::viewer::{Read, Shows, Viewer};
+use crate::viewer::{Read, Viewer};
 
 /// Why a client may not finish or cancel what a program waits for.
 pub(crate) const USERS_ALONE: &str = "only the user finishes or cancels what a program waits for";
 /// Why a client may not say that a waiting program went away.
-pub(crate) const SHELLS_ALONE: &str = "only ottospace says that a waiting program is gone";
+pub(crate) const SHELLS_ALONE: &str = "only Taloplex says that a waiting program is gone";
 
 /// What happens to a program's wait (`Action::ProgramEdit`).
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -131,12 +131,7 @@ impl Model {
         } else {
             self.open_in_background(tab, kind, Axis::Right, Some(terminal), false, effects)
         };
-        // Its source, to type into: Claude Code's prompt is a `.md`.
-        let mut view = Viewer::at(&path, None, None);
-        if view.shows == Shows::Markdown {
-            view.shows = Shows::Code;
-        }
-        self.viewers.insert(pane, view);
+        self.viewers.insert(pane, Viewer::at(&path, None, None));
         effects.push(Effect::ViewFile { pane });
         if !keys {
             let name = path.rsplit('/').next().unwrap_or(&path);
@@ -323,7 +318,7 @@ mod tests {
     fn markdown_opens_as_its_source() {
         let (mut m, shell) = terminal();
         ask(&mut m, shell, "/tmp/claude-prompt.md", true);
-        assert_eq!(m.viewers[&m.program_edits[0].pane].shows, Shows::Code);
+        assert_eq!(m.viewers[&m.program_edits[0].pane].shows, crate::viewer::Shows::Code);
     }
 
     #[test]

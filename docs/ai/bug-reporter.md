@@ -25,6 +25,10 @@ same fenced brief, the same new-worktree path the new-task box takes.
    box opens beside the mark and takes the keyboard. Several marks, a comment each. A click in a
    box goes back to its comment; × removes a mark. ↵ ends a comment; Esc cancels the report; ⌘↵
    or Send sends it.
+   **The second display** (Bryan, 2026-12-28: "i can't select the 'second screen'"): while its code view
+   is open it is pictured at the same click, by its own window id, and the bar has This window / Second
+   display. Each picture has its own marks. Its rail, slid away by then, is not pictured: comment mode
+   takes that.
 5. **Send.** A task in a new worktree of the repository, with the user's default agent
    (`default_agent`), by the new-task box's "new worktree" path: git makes
    `<worktrees_dir>/<repo>/<branch>` from HEAD on a new branch named for the first comment and
@@ -45,6 +49,7 @@ same fenced brief, the same new-worktree path the new-task box takes.
 |---|---|
 | `report.png` | The window as frozen, app panes blanked unless shown |
 | `report.annotated.png` | The same with the marks drawn on it |
+| `report.second-display.png`, `.annotated.png` | The second display's code view, the same way, only if a mark is on it |
 | `brief.md`, `brief.json` | The brief, for the agent, and its structured form |
 | `1.json` | The marks: each one's rect (0..1 of the picture) or the whole app, and its comment |
 

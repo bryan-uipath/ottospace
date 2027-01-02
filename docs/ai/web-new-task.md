@@ -31,6 +31,8 @@ Chosen: C.
   "empty".
 - **Open** (rows replaced by dropdowns, the owner, 2026-12-12): the field, then one row: the tools
   (+, comment, ?, mic; ✎ is ⌘⇧M, the editor ⌃G), then the dropdowns, then Start ↵; the hint line under it (`compose_status`).
+  - No room here (`max-running.md`): a line under the field with the place it would have, and Start on `<machine>` ⌃↵ and
+    Start now ⌘↵ at its right; the button reads Wait in line ↵, quiet.
   - Dropdowns, each what ↵ uses (`compose_choices`), a click opens its
     picker's list (`picker_menu`, native over the page until slice 3): where (`>`, `no repository`
     its list's first row), `this checkout ⇄ new worktree` or `this workspace ⇄ new workspace` (a toggle, `ComposeWorktree`, ⌥⌘N, where

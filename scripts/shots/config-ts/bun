@@ -1,0 +1,7 @@
+#!/bin/sh
+# Stands for bun: registers two commands, runs none; asked for one, it fails. Taloplex's own file has one.
+[ -n "$3" ] && echo '{"error":"`killall Dock` ended with 1: No matching processes were found","line":7}' > said.json && exit
+grep -q autohide config.ts && echo '{"commands":[{"title":"Toggle Dock","key":"cmd-ctrl-shift-d"}]}' > said.json && exit
+grep -q broken config.ts && echo '{"error":"Expected \";\" but found \"await\"","line":4}' > said.json && exit
+grep -q Standup config.ts && echo '{"commands":[{"title":"Empty Downloads","key":"cmd-ctrl-y"},{"title":"Open Today'"'"'s Note"},{"title":"Open Standup Notes"}]}' > said.json && exit
+echo '{"commands":[{"title":"Empty Downloads","key":"cmd-ctrl-y"},{"title":"Open Today'"'"'s Note","key":"cmd-ctrl-t"}]}' > said.json

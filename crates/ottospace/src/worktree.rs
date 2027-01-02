@@ -40,7 +40,8 @@ pub struct Made {
 /// `fresh`: a new task's, on a branch no local or remote ref has (else nothing is made).
 /// `there`: a new task's too, on a branch the repository has (else nothing is made).
 /// `restore`: a done task's, added back where it was (`add`).
-/// `from`: a new branch starts from this checkout as it is (`tip`), not from the repository's HEAD.
+/// `from`: a new branch starts from this checkout as it is (`tip`), not from the repository's HEAD, with its
+/// untracked files that the handoff's items beside it name.
 /// `root` `None`: not `worktrees_dir`, nothing is made.
 /// `warm`: its `target/` cloned from the checkout at `repo` (`warm_target`).
 #[allow(clippy::too_many_arguments)] // reason: one effect's fields, and where its end goes
@@ -52,13 +53,17 @@ pub fn start(
     fresh: bool,
     there: bool,
     restore: bool,
-    from: Option<String>,
+    (from, with): (Option<String>, Vec<String>),
     warm: bool,
     done: mpsc::Sender<Made>,
 ) {
     std::thread::spawn(move || {
         // Cloned before the checkout, whose files are then newer.
         let warm = root.as_ref().filter(|_| warm).and_then(|root| Warm::stage(Path::new(&repo), Path::new(root)));
+        let new = from.as_ref().map(|from| untracked(Path::new(from))).unwrap_or_default();
+        let top = from.as_deref().unwrap_or_default();
+        let (with, left) = ottospace_core::call::named_files(&with, top, new);
+        let from = from.as_deref().map(|from| (from, &with[..]));
         let made = match &root {
             Some(root) => {
                 let on = if there {
@@ -68,7 +73,7 @@ pub fn start(
                 } else {
                     On::Either
                 };
-                add(Path::new(&repo), &branch, Path::new(&path), Path::new(root), on, restore, from.as_deref())
+                add(Path::new(&repo), &branch, Path::new(&path), Path::new(root), on, restore, from)
             }
             None => Err(format!("{path} is not inside worktrees_dir")),
         };
@@ -76,7 +81,7 @@ pub fn start(
             warm.place(target);
         }
         let taken = fresh && made.as_ref().is_err_and(|why| *why == taken_said(&branch));
-        let left = from.as_ref().filter(|_| made.is_ok()).map(|from| untracked(Path::new(from))).unwrap_or_default();
+        let left = if made.is_ok() { left } else { Vec::new() };
         let result = made.map(|target| target.to_string_lossy().into_owned());
         let _ = done.send(Made { repo, asked: path, fresh, taken, left, result });
         ottospace_mac::wake::post();
@@ -208,7 +213,7 @@ fn add(
     root: &Path,
     on: On,
     restore: bool,
-    from: Option<&str>,
+    from: Option<(&str, &[String])>,
 ) -> Result<PathBuf, String> {
     let fresh = on == On::New || from.is_some();
     let local = format!("refs/heads/{branch}");
@@ -217,7 +222,7 @@ fn add(
         return Err(taken_said(branch));
     }
     let start = match from {
-        Some(from) => tip(repo, Path::new(from))?,
+        Some((from, with)) => tip(repo, Path::new(from), with)?,
         None => "HEAD".into(),
     };
     // Fresh: never a remote's, even one fetched since the check; `-b` refuses a local one made since.
@@ -268,8 +273,8 @@ fn add(
 
 /// The commit a worktree from the checkout at `from` starts at: its HEAD, or one commit over it with
 /// its uncommitted tracked changes, staged or not, as `git commit -a` would (`evidence::tree`, in a
-/// copy of its index: the checkout is only read). Untracked files are left out.
-fn tip(repo: &Path, from: &Path) -> Result<String, String> {
+/// copy of its index: the checkout is only read). Untracked files are left out, but `with`.
+fn tip(repo: &Path, from: &Path, with: &[String]) -> Result<String, String> {
     let common = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
     if git_out(repo, &common)? != git_out(from, &common)? {
         return Err(format!("{} is no checkout of {}", from.display(), repo.display()));
@@ -277,7 +282,8 @@ fn tip(repo: &Path, from: &Path) -> Result<String, String> {
     // An agent may commit there meanwhile: its commit's work is then not uncommitted. Read again.
     for _ in 0..3 {
         let head = git_out(from, &["rev-parse", "--verify", "HEAD"])?;
-        let tree = crate::evidence::tree(from).ok_or_else(|| format!("Could not read {}'s changes", from.display()))?;
+        let tree = ottospace_moves::take::tree_with(from, "--update", with, Duration::from_secs(30));
+        let tree = tree.ok_or_else(|| format!("Could not read {}'s changes", from.display()))?;
         // Asked after: a merge begun meanwhile too. The tree took a conflict's markers as its answer.
         if !git_out(from, &["ls-files", "--unmerged"])?.is_empty() {
             return Err(format!("{} has conflicts to resolve", from.display()));
@@ -288,7 +294,11 @@ fn tip(repo: &Path, from: &Path) -> Result<String, String> {
         if git_out(from, &["rev-parse", &format!("{head}^{{tree}}")])? == tree {
             return Ok(head);
         }
-        return git_out(from, &["commit-tree", &tree, "-p", &head, "-m", "Uncommitted work"]);
+        // Git with no name for the user refuses to commit: this one is then Taloplex's.
+        let named = git_out(from, &["var", "GIT_COMMITTER_IDENT"]).is_ok();
+        let ours: &[&str] =
+            if named { &[] } else { &["-c", "user.name=Taloplex", "-c", "user.email=taloplex@localhost"] };
+        return git_out(from, &[ours, &["commit-tree", &tree, "-p", &head, "-m", "Uncommitted work"]].concat());
     }
     Err(format!("{} is being committed to: try again", from.display()))
 }
@@ -758,6 +768,47 @@ mod tests {
     }
 
     #[test]
+    fn the_untracked_files_a_handoff_names_go_with_it_and_the_worktree_is_clean() {
+        let scratch = Scratch::dir(&format!("ottospace-worktree-with-{}", std::process::id()));
+        let (repo, root) = (scratch.join("app"), scratch.join("w"));
+        repository(&repo);
+        git_in(&repo, &["config", "user.name", "t"]);
+        git_in(&repo, &["config", "user.email", "t@t"]);
+        fs::create_dir(repo.join("docs")).unwrap();
+        for file in ["docs/plan [v2].md", "notes.txt"] {
+            fs::write(repo.join(file), "new\n").unwrap();
+        }
+        let (send, done) = mpsc::channel();
+        let from = Some(repo.to_str().unwrap().to_string());
+        let (path, top) = (root.join("app/x").to_str().unwrap().to_string(), root.to_str().unwrap().to_string());
+        let with = (from.clone(), vec!["`docs/plan [v2].md`: the proposal".to_string()]);
+        start(from.unwrap(), "x".into(), path, Some(top), true, false, false, with, false, send);
+        let made = done.recv_timeout(Duration::from_secs(30)).unwrap();
+        let at = PathBuf::from(made.result.unwrap());
+        assert_eq!(fs::read_to_string(at.join("docs/plan [v2].md")).unwrap(), "new\n");
+        assert!(made.left == ["notes.txt"] && !at.join("notes.txt").exists(), "{:?}", made.left);
+        // In the commit it starts at: nothing of its own keeps the worktree.
+        assert_eq!(git_out(&at, &["status", "--porcelain"]).unwrap(), "");
+        assert!(git_out(&repo, &["status", "--porcelain"]).unwrap().contains("docs/"), "the checkout is as it was");
+        // With no name of the user's, all the same.
+        git_in(&repo, &["config", "user.name", ""]);
+        let files = ["notes.txt".to_string()];
+        let tip = tip(&repo, &repo, &files).unwrap();
+        assert_eq!(git_out(&repo, &["log", "-1", "--format=%an", &tip]).unwrap(), "Taloplex");
+        git_in(&repo, &["config", "user.name", "t"]);
+        // A tracked change git cannot take: none is made without it.
+        git_in(&repo, &["config", "filter.bad.clean", "false"]);
+        git_in(&repo, &["config", "filter.bad.required", "true"]);
+        fs::write(repo.join(".git/info/attributes"), "*.rs filter=bad\n").unwrap();
+        fs::write(repo.join("bad.rs"), "one\n").unwrap();
+        git_in(&repo, &["-c", "filter.bad.clean=cat", "add", "bad.rs"]);
+        fs::write(repo.join("bad.rs"), "two two\n").unwrap();
+        let with = ["notes.txt".to_string()];
+        let within = Duration::from_secs(30);
+        assert_eq!(ottospace_moves::take::tree_with(&repo, "--update", &with, within), None);
+    }
+
+    #[test]
     fn a_worktree_from_a_checkout_has_its_uncommitted_work_in_one_commit_and_leaves_it_alone() {
         let scratch = Scratch::dir(&format!("ottospace-worktree-from-{}", std::process::id()));
         let (repo, root) = (scratch.join("app"), scratch.join("w"));
@@ -778,7 +829,7 @@ mod tests {
         let tip = |dir: &Path| git_out(dir, &["rev-parse", "HEAD"]).unwrap();
         let make = |branch: &str| {
             let path = root.join(format!("app/{branch}"));
-            add(&repo, branch, &path, &root, On::New, false, Some(from.to_str().unwrap()))
+            add(&repo, branch, &path, &root, On::New, false, Some((from.to_str().unwrap(), &[])))
         };
         // Clean: its HEAD, no commit of ours; its files only written again too.
         assert_eq!(tip(&make("clean").unwrap()), tip(&from));
@@ -839,7 +890,7 @@ mod tests {
         let other = scratch.join("other");
         repository(&other);
         let path = root.join("app/x");
-        let err = add(&repo, "x", &path, &root, On::New, false, Some(other.to_str().unwrap())).unwrap_err();
+        let err = add(&repo, "x", &path, &root, On::New, false, Some((other.to_str().unwrap(), &[]))).unwrap_err();
         assert!(err.contains("is no checkout of") && !path.exists(), "{err}");
         // A merge with conflicts: nothing made.
         git_in(&from, &["add", "."]);
@@ -865,7 +916,8 @@ mod tests {
         git_in(&repo, &["add", "."]);
         git_in(&repo, &["commit", "-q", "-m", "two"]);
         write("two\r\n");
-        let made = add(&repo, "x", &root.join("app/x"), &root, On::New, false, Some(repo.to_str().unwrap())).unwrap();
+        let made =
+            add(&repo, "x", &root.join("app/x"), &root, On::New, false, Some((repo.to_str().unwrap(), &[]))).unwrap();
         assert_eq!(fs::read_to_string(made.join("file-79")).unwrap(), "two\n");
     }
 }

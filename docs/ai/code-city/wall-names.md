@@ -92,7 +92,7 @@ first try put file names on roofs at 0.8 of the roof (a file's name larger than 
   atlas. A glyph is rasterized once, when a line first needs it; a line is shaped once. Every
   printable ASCII glyph (95) takes 218 of its 1024 rows: no 2048² needed. Full (a repository
   named in many scripts), the atlas starts again after that picture's draw.
-- Shell, `city_gpu.rs`: two text pipelines, depth tested and on top, made at the first line
+- Shell, `boxes_gpu.rs`: two text pipelines, depth tested and on top, made at the first line
   measured (none with the flag off): a quad per glyph, and per label a pill's quad worked out as a
   rounded rectangle in the same shader, its field sampled and smoothed over a screen pixel (`fwidth`), so it is crisp
   at any size and angle; fogged as the boxes are.

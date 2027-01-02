@@ -5,12 +5,12 @@
 //! model or a tool wrote is untrusted: drawn as text, never fetched, never run; a link opens
 //! only on the user's click. See `docs/ai/agent-runners.md`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::process::Command;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use gpui::{
@@ -29,7 +29,7 @@ use ottospace_core::row_menu::MenuOf;
 use ottospace_core::summary::{self, Row};
 use ottospace_core::talk::Subject;
 use ottospace_core::tasks::{Pasted, State, TaskId};
-use ottospace_core::transcript::{By, Entry, Event, MAX_CARDS, Notice, Text, View, clean};
+use ottospace_core::transcript::{Entry, Event, MAX_CARDS, Notice, Text, View, clean, how};
 use ottospace_core::{Action, Origin, compose, theme, working};
 
 use crate::highlight;
@@ -37,6 +37,7 @@ use crate::look::rgb;
 use crate::markdown::{self, Align, Block, Callout, Span};
 use crate::scrollbar::Fade;
 use crate::text_runs::Runs;
+use crate::workers::briefs::Given;
 use crate::{Tooltip, Workspace};
 
 /// Whose markdown is drawn, for its links and pictures: a conversation's (inside its task's
@@ -76,9 +77,10 @@ pub struct Look {
     /// Each reply's blocks, by entry, with the revision they were made from (`Item::rev`) and the
     /// grammars' queries built by then (`syntax::built`): a fence's lexer colours, made again.
     parsed: HashMap<u64, ((u64, usize), Rc<Vec<Block>>)>,
-    /// The user opened the ended agent's stderr (`Drawer::details`), or the lines not understood.
+    /// The machine's pieces kept here as `parsed` was made, by number.
+    pieces: Vec<u32>,
+    /// The user opened the ended agent's stderr (`Drawer::details`).
     details: bool,
-    pub(crate) unread: bool,
     /// Its context dot's list is open: what ottospace added to the agent's run.
     pub(crate) context: bool,
 }
@@ -423,7 +425,7 @@ fn watched(event: &ottospace_sessions::Event, keep: bool) -> Vec<Event> {
         }
         What::Compaction { .. } => vec![Event::Compaction],
         What::ModelChange { to, .. } => vec![Event::Started { session: None, model: Some(to.clone()), mode: None }],
-        What::Cwd { .. } => Vec::new(),
+        What::Cwd { .. } | What::Prs { .. } => Vec::new(),
     };
     // Each record is timed by its own time, not by when the file was read (0: it has no time): a
     // prompt timed at the read made a month-old session's hover say 620h.
@@ -528,6 +530,9 @@ fn skill_pages(
     };
     names.iter().map(page).collect()
 }
+
+/// Why a reviewer does not start.
+const NO_READER: &str = "this agent can't be held to reading only";
 
 impl Workspace {
     /// The pasted images' files, read as an agent takes them; one gone or no longer an image is
@@ -637,20 +642,27 @@ impl Workspace {
         // Its own, for its tool shells' `ottospace ctl` and its MCP server: the user's shells in the
         // task's tab have none.
         let pass = subject.task().map(|_| crate::pass::Live::mint()).transpose()?;
-        let server = pass.as_ref().and_then(crate::talk::mcp_server);
+        let server = pass.as_ref().and_then(|pass| crate::talk::mcp_server(pass, self.model.bug_repo.clone()));
         // The box's images, with the first message of a new session.
         let images = match start {
             Start::New(launch) => self.images_of(&launch.images),
             Start::Resume { .. } => Vec::new(),
         };
+        // A factory's reviewer changes nothing, gone on with too.
+        let reads = subject.task().is_some_and(|id| self.model.task_reads(id));
         let (runner, begin, session, model, prompt, added) = match start {
             Start::New(launch) => {
                 let id = crate::talk::new_uuid().ok_or("no random bytes for a session id")?;
                 let model = launch.model.clone();
                 let prompt = agents::prompt(&launch.title, launch.body.as_deref(), brief, &launch.skills);
                 let told = launch.instructions.as_deref();
-                let mut added = agents::run_args(launch.runner, server.as_ref(), told);
-                added.extend(launch.mode_args());
+                let mut added = match reads {
+                    true => agents::reader_args(launch.runner, server.as_ref(), told).ok_or(NO_READER)?,
+                    false => agents::run_args(launch.runner, server.as_ref(), told),
+                };
+                if launch.bypass && !reads {
+                    added.extend(launch.mode_args());
+                }
                 added.extend(start.effort_args());
                 let chosen = launch.runner.spec().chooses_session().then(|| id.clone());
                 (launch.runner, ottospace_agents::Start::New { id }, chosen, model, Some(prompt), added)
@@ -661,17 +673,19 @@ impl Workspace {
                     self.resumes_in(subject.task(), dir)?;
                 }
                 let told = subject.task().and_then(|id| self.model.task_instructions(id));
-                let mut added =
-                    crate::talk::resumed(subject.task().is_some(), told.as_deref(), *runner, server.as_ref());
+                let mut added = match reads {
+                    true => agents::reader_args(*runner, server.as_ref(), told.as_deref()).ok_or(NO_READER)?,
+                    false => crate::talk::resumed(subject.task().is_some(), told.as_deref(), *runner, server.as_ref()),
+                };
                 added.extend(start.effort_args());
-                added.extend(start.mode_args());
                 (*runner, ottospace_agents::Start::Resume { id: session.clone() }, None, model.clone(), None, added)
             }
         };
         let home = std::env::var("HOME").ok().filter(|home| !home.is_empty());
         let dir = cwd.or(home.as_deref()).filter(|dir| Path::new(dir).is_dir());
+        let mode = start.permission().filter(|_| !reads);
         let (argv, wire) =
-            ottospace_agents::structured(runner, Path::new(dir.unwrap_or("/")), model.as_deref(), &begin, added)
+            ottospace_agents::structured(runner, Path::new(dir.unwrap_or("/")), model.as_deref(), &begin, mode, added)
                 .ok_or("no structured command for this agent")?;
         let (script, argv, path) = crate::talk::shell_run(argv.program, &argv.args, command_text)?;
         // As the terminal runs it: the user's login shell finds the program, which gets its
@@ -690,6 +704,10 @@ impl Workspace {
             command.env(crate::pass::VAR, pass.file());
         }
         command.envs(self.run_vars(subject.task(), matches!(start, Start::New(_))));
+        if reads {
+            let dir = dir.ok_or("a review has no worktree")?;
+            crate::child::git_only_reads(&mut command, std::path::Path::new(dir))?;
+        }
         // An empty key is no key: passed on, the CLI could take it for one and fail.
         if std::env::var_os("ANTHROPIC_API_KEY").is_some_and(|key| key.is_empty()) {
             command.env_remove("ANTHROPIC_API_KEY");
@@ -728,10 +746,18 @@ impl Workspace {
         subject: &Subject,
         worker: ottospace_core::workers::WorkerId,
         start: &Start,
+        brief: Option<&str>,
     ) -> Result<Option<String>, String> {
         let Start::New(launch) = start else { return Err("a worker's session goes on only while it runs".into()) };
-        let w = self.model.workers.iter().find(|w| w.id == worker).ok_or("its worker is not paired")?;
         let task_id = subject.task().ok_or("a worker runs tasks only")?;
+        // A moved task's agent has them told already: its kept job says so after a quit. Still being written: they
+        // join its job then (`captures_kept`).
+        let kept = self.model.tasks.get(task_id).and_then(|task| task.job.as_ref());
+        let resumed = kept.is_some_and(|j| j.resumes() && j.worker == worker && j.work.is_some());
+        let moved = resumed || self.model.work_of(task_id).is_some();
+        let brief = brief.filter(|_| !moved && !self.workers.jobs.waits(task_id));
+        let mut given = brief.map(|_| self.given_of(task_id, launch.images.len())).unwrap_or_default();
+        let w = self.model.workers.iter().find(|w| w.id == worker).ok_or("its worker is not paired")?;
         let task = self.model.tasks.get(task_id).ok_or("a worker runs tasks only")?;
         // Its kept job (after a quit) goes on under its own id: the worker's journal runs it once.
         let moved = self.model.work_of(task_id);
@@ -739,6 +765,20 @@ impl Workspace {
         let fresh = kept.is_none();
         let mut left = Vec::new();
         let record = match kept {
+            // Kept with no brief (a quit while its captures were written, or an older build): told now if its worker
+            // cannot have it, else its pictures would go unnamed.
+            Some(mut record) if !record.prompt.contains(agents::BRIEF_BELOW) => {
+                match record.stage {
+                    ottospace_core::workers::JobState::Unsent => record.prompt += &given.text,
+                    // Its prompt is sent again as it was, so without them.
+                    _ => {
+                        if !std::mem::take(&mut given.images).is_empty() {
+                            left.push("its captures (an older Taloplex sent it)".into());
+                        }
+                    }
+                }
+                record
+            }
             Some(record) => record,
             None => {
                 // The worker grants a folder by its repository's name: the alias its routing checked.
@@ -755,12 +795,16 @@ impl Workspace {
                     worker,
                     runner: launch.runner.spec().terminal.program.into(),
                     model: launch.model.clone(),
+                    // A moved one's work brings its own; the home folder is no repository.
+                    own: (moved.is_none() && alias != ottospace_core::workers::HOME_ALIAS)
+                        .then(|| launch.title.clone()),
                     alias,
-                    prompt: agents::prompt(&launch.title, launch.body.as_deref(), None, &[]),
+                    prompt: agents::prompt(&launch.title, launch.body.as_deref(), None, &[]) + &given.text,
                     policy_rev: w.policy_rev,
                     effort: launch.effort.clone(),
                     told: told.text,
                     work: moved.map(|m| m.work.clone()),
+                    access: task.access,
                     branch: None,
                     stage: ottospace_core::workers::JobState::Unsent,
                     stopped: false,
@@ -769,14 +813,18 @@ impl Workspace {
         };
         let job = ottospace_link::msg::JobId(record.id.clone());
         let unsent = record.stage == ottospace_core::workers::JobState::Unsent;
+        left.extend(given.left.into_iter().filter(|_| unsent));
         let (name, up) = (w.name.clone(), w.link == ottospace_core::workers::Link::Up);
+        // As the brief names them: its own first.
+        let images = [given.images, self.images_of(&launch.images)].concat();
         let remote = self.workers.jobs.start(worker, task_id, record);
+        self.workers.jobs.picture(&job, &images);
         // What a worker's `Start` cannot carry is said, never dropped unseen.
-        if fresh && !launch.images.is_empty() {
-            left.push("its images".into());
-        }
         if !left.is_empty() {
             self.workers.jobs.note(&job, &format!("Not sent to the worker: {}.", left.join("; ")));
+        }
+        if let Some(access) = task.access.filter(|_| fresh) {
+            self.workers.jobs.note(&job, &format!("For this task alone, on {name}: {}.", access.label()));
         }
         // Unsent: the worker cannot have it, so Run here is offered. Else it may run there now.
         if !up {
@@ -804,6 +852,22 @@ impl Workspace {
         };
         self.drawer.native.insert(subject.clone(), native);
         Ok(None)
+    }
+
+    /// Task `id`'s captures for a machine, beside `pasted` images.
+    fn given_of(&mut self, id: TaskId, pasted: usize) -> Given {
+        self.brief_of(id).map_or_else(Given::gone, |shown| Given::of(shown, pasted))
+    }
+
+    /// Task `id`'s captures are written: a job of its that waited for them has them, and may start.
+    pub(crate) fn captures_kept(&mut self, id: TaskId) {
+        let pasted = self.model.tasks.get(id).map(|task| task.images.clone()).unwrap_or_default();
+        if self.workers.jobs.unsent(id) {
+            let given = self.given_of(id, pasted.len());
+            let images = [given.images, self.images_of(&pasted)].concat();
+            self.workers.jobs.captured(id, &given.text, &images, &given.left);
+        }
+        self.workers.jobs.wait(id, false);
     }
 
     /// True if the conversation is drawn natively: its agent runs so; or no terminal of it does
@@ -937,6 +1001,7 @@ impl Workspace {
                         crate::event_log::event(name, fields);
                         continue;
                     }
+                    Said::Unknown { ref kind } => log_unknown(&task, kind),
                     _ => {}
                 }
                 let mut kept = false;
@@ -1020,21 +1085,38 @@ impl Workspace {
         for subject in subjects.iter().chain(&self.model.talk_lane()) {
             let Some(chat) = self.model.chat(subject) else { continue };
             let repo = self.repo_of(subject);
+            let task = subject.task();
+            let kept = |p: &ottospace_core::evidence::Proof| p.there.is_some().then_some(p.n);
+            let pieces: Vec<u32> =
+                task.into_iter().flat_map(|id| self.model.evidence.of(id)).filter_map(kept).collect();
+            let evidence = task.and_then(evidence_of);
             let look = self.drawer.looks.entry(subject.clone()).or_default();
             let ids: HashSet<u64> = chat.transcript.items().map(|item| item.id).collect();
             look.parsed.retain(|id, _| ids.contains(id));
+            // A piece may be kept, or let go, after the reply that names it was read.
+            let changed = look.pieces != pieces;
+            look.pieces = pieces;
             picture(subject, &chat.transcript);
             for item in chat.transcript.items() {
                 let Entry::Assistant { text, streaming } = &item.entry else { continue };
                 // By its revision: a reply replaced in place (a watched file read anew) is parsed again.
                 let made = (item.rev, crate::syntax::built());
-                if look.parsed.get(&item.id).is_some_and(|(was, _)| *was == made) {
+                let away = task.zip(item.there);
+                let again = changed && away.is_some() && text.text().contains("![");
+                if !again && look.parsed.get(&item.id).is_some_and(|(was, _)| *was == made) {
                     continue;
                 }
                 recoloured |= look.parsed.get(&item.id).is_some_and(|((rev, _), _)| *rev == item.rev);
                 let text = ottospace_core::chat_page::settled(text.text(), *streaming);
-                let blocks = markdown::parse_reply(text, repo.as_deref(), shared.as_deref());
-                images(&blocks, &mut |path| wanted.push((path.to_string(), repo.clone())));
+                let blocks = match away {
+                    Some((task, newest)) => markdown::parse_away(text, repo.as_deref(), &|raw| {
+                        let n = self.model.evidence.called(task, raw, newest)?.n;
+                        Some(crate::evidence::kept_copy(&self.model, task, n)?.to_string_lossy().into_owned())
+                    }),
+                    None => markdown::parse_reply(text, repo.as_deref(), shared.as_deref()),
+                };
+                let root = if away.is_some() { &evidence } else { &repo };
+                images(&blocks, &mut |path| wanted.push((path.to_string(), root.clone())));
                 look.parsed.insert(item.id, (made, Rc::new(blocks)));
             }
         }
@@ -1044,7 +1126,16 @@ impl Workspace {
         // Read message images no transcript on show (nor Quick Look) holds are let go.
         let dirs = [crate::config::images_dir(), crate::config::materials_dir()];
         let look = self.model.quick_look.as_ref().map_or(&[][..], |look| &look.pictures[..]);
+        // A machine's piece let go: its picture too.
+        let evidence = crate::config::evidence_dir();
+        let gone = |path: &String| {
+            evidence.as_ref().is_some_and(|dir| Path::new(path).starts_with(dir))
+                && !crate::evidence::keeps(&self.model, path)
+        };
         let kept = |path: &String| {
+            if gone(path) {
+                return look.contains(path);
+            }
             !dirs.iter().flatten().any(|dir| Path::new(path).starts_with(dir))
                 || pictured.iter().any(|(p, _)| p == path)
                 || look.contains(path)
@@ -1309,6 +1400,23 @@ impl Workspace {
                     Links::File { pane, .. } => Some(*pane),
                     Links::Chat(_) => None,
                 };
+                // A machine's page without Chromium: its source.
+                if let Target::Page(path) = target
+                    && ottospace_core::model::web::sealed(path)
+                    && !self.web.running()
+                {
+                    let open = Action::OpenFile {
+                        path: path.clone(),
+                        axis: ottospace_core::Axis::Right,
+                        beside: pane,
+                        reuse: false,
+                        at: None,
+                        owner: None,
+                        tab: false,
+                    };
+                    drop(self.dispatch(open, Origin::User, window, cx));
+                    return;
+                }
                 let (url, browser) = match target {
                     Target::Web(url) => (url.clone(), cmd),
                     Target::Page(path) | Target::File(path) => (path.clone(), false),
@@ -1362,12 +1470,14 @@ impl Workspace {
     }
 
     /// A dot before the first message for what ottospace added to the agent's run beside the
-    /// user's words (`agents::Added`); a click lists it. Nothing of the list is built while shut.
+    /// user's words (`agents::Added`); a click lists it, at most `room` points tall. Nothing of the list is
+    /// built while shut.
     pub(crate) fn context_dot(
         &self,
         subject: &Subject,
         key: &str,
         added: &agents::Added,
+        room: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let open = self.drawer.looks.get(subject).is_some_and(|look| look.context);
@@ -1382,9 +1492,9 @@ impl Workspace {
             .text_xs()
             .text_color(rgb(theme::MUTED))
             .child(div().size(px(6.)).rounded_full().bg(rgb(theme::MUTED)))
-            .child(format!("ottospace context · {count}"))
+            .child(format!("Taloplex context · {count}"))
             .child(self.controls.mark(control))
-            .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("What ottospace added for the agent".into()))))
+            .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("What Taloplex added for the agent".into()))))
             .on_click(cx.listener({
                 let subject = subject.clone();
                 move |this, _, _, cx| this.toggle_context(&subject, cx)
@@ -1413,13 +1523,30 @@ impl Workspace {
             let sent =
                 crate::ui::dialog::row("Sent", small("`Task: ` before your words, the tags read out of them".into()));
             let folder = added.folder.clone().map(|folder| crate::ui::dialog::row("Folder", small(folder)));
+            let context = (!added.context.is_empty()).then(|| {
+                let said = |(name, gave): &(String, bool)| {
+                    if *gave { name.clone() } else { format!("{name} (nothing given)") }
+                };
+                let all: Vec<String> = added.context.iter().map(said).collect();
+                crate::ui::dialog::row("Tags", small(format!("what config.ts gave of {}", all.join(", "))))
+            });
             let routine = added
                 .authoring
                 .then(|| crate::ui::dialog::row("Routine", small("how to write one, in its instructions".into())));
-            let rows = div().flex().flex_col().gap_1().pl_3().child(sent).children(guidance).children(tools);
-            rows.children(brief).children(skills).children(folder).children(routine)
+            // Past its room it scrolls: it never covers the message box.
+            let rows = div().id("chat-context-rows").max_h(px(room.clamp(0., 240.))).overflow_y_scroll();
+            let rows =
+                rows.flex().flex_col().gap_1().pl_3().child(sent).children(context).children(guidance).children(tools);
+            let rows = rows.children(brief).children(skills).children(folder).children(routine);
+            let id = format!("chat-context-list:{key}");
+            // Marked only in a test run: a mark is a sneak target, and the list does nothing.
+            let test_run = std::env::var_os("OTTOSPACE_E2E").is_some();
+            let list = div().relative().child(self.bars.area(&id, rows, theme::BACKGROUND));
+            list.when(test_run, |d| d.child(self.controls.mark(id)))
         });
-        div().flex().flex_col().gap_1().child(dot).children(list).into_any_element()
+        // The dot as wide as its words: the strip beside it opens nothing.
+        let dot = div().flex().child(dot);
+        div().w_full().min_w_0().flex().flex_col().gap_1().child(dot).children(list).into_any_element()
     }
 
     pub(crate) fn toggle_row(&mut self, subject: &Subject, id: u64, cx: &mut Context<Self>) {
@@ -1435,11 +1562,15 @@ impl Workspace {
     pub(crate) fn toggle_group(&mut self, subject: &Subject, id: u64, cx: &mut Context<Self>) {
         crate::chat_trace::mark("toggle", || serde_json::json!({ "id": id }));
         // A call's board: no transcript's row.
-        if id == ottospace_core::model::lanes::BOARD {
+        if ottospace_core::model::lanes::is_board(id) {
             return self.toggle_row(subject, id, cx);
         }
         // A kept Terminal-view one's: the transcript its page draws (`kept_transcript`).
         let Some(transcript) = self.model.kept_transcript(subject) else { return };
+        // What the runner did: no item's, a row by itself.
+        if transcript.did().iter().any(|did| did.id == id) {
+            return self.toggle_row(subject, id, cx);
+        }
         let all = ottospace_core::transcript::drawn(transcript.items().collect());
         let look = self.drawer.looks.entry(subject.clone()).or_default();
         let groups = ottospace_core::transcript::groups(&all, |id| look.opened(id));
@@ -1500,8 +1631,11 @@ impl Workspace {
             });
             let watching = watching(cx);
             let drilled = chat.drilled().is_some() || self.chat_page_heads(subject);
-            let context =
-                chat.added.as_ref().filter(|_| !drilled).map(|added| self.context_dot(subject, &key, added, cx));
+            let context = chat
+                .added
+                .as_ref()
+                .filter(|_| !drilled)
+                .map(|added| self.context_dot(subject, &key, added, f32::MAX, cx));
             return div()
                 .relative()
                 .flex_1()
@@ -1600,8 +1734,8 @@ impl Workspace {
         let (line, tip) = match (ready, held) {
             // No terminal to quit it in: Take over stops it.
             _ if self.model.stray(subject).is_some() => (
-                "Read-only: an earlier ottospace left its agent running. Take over stops it and goes on here.",
-                "Stop the agent an earlier ottospace left running, and go on with it here",
+                "Read-only: an earlier Taloplex left its agent running. Take over stops it and goes on here.",
+                "Stop the agent an earlier Taloplex left running, and go on with it here",
             ),
             (true, _) => (
                 "Read-only: from another terminal. Take over to go on here.",
@@ -1662,7 +1796,7 @@ impl Workspace {
                 "Another process holds this session: each reply shows here once that message is complete",
             ),
             (None, false) => {
-                ("Not updating".into(), "ottospace cannot read this session's file now: what shows is as last read")
+                ("Not updating".into(), "Taloplex cannot read this session's file now: what shows is as last read")
             }
         };
         Some(
@@ -1757,18 +1891,7 @@ impl Workspace {
                     .child(label.clone().filter(|_| !prose).unwrap_or_default())
                     .child(button);
                 let id = format!("chat-code:{at}");
-                // Coloured where cleaning left the text as marked.
-                let cleaned = clean(shown);
-                let styles = if cleaned == *shown {
-                    let style = |token| HighlightStyle {
-                        color: Some(rgb(highlight::colour(token)).into()),
-                        ..Default::default()
-                    };
-                    marks.iter().map(|(range, token)| (range.clone(), style(*token))).collect()
-                } else {
-                    Vec::new()
-                };
-                let code = div().child(StyledText::new(cleaned).with_highlights(styles));
+                let code = coloured(shown, marks);
                 let body = match prose {
                     // Wrapped to the drawer: nothing to scroll across.
                     true => div().child(code_font(code).px_2().py_1()),
@@ -2223,13 +2346,14 @@ impl Workspace {
     }
 
     /// What the state says of the working line: the verb it shows (null: what it waits on, the
-    /// turn's), and whether it sweeps. Null with no turn.
+    /// turn's), whether it sweeps, and its machine's link while it is down (`away`). Null with no turn.
     fn working_snapshot(&self, subject: &Subject, chat: &chat::Chat) -> serde_json::Value {
         let Some(turn) = chat.transcript.turn.as_ref() else { return serde_json::Value::Null };
         let verb = working::waits_on(turn.tool.as_deref())
             .is_none()
             .then(|| working::verb(turn.since, crate::now_ms(), crate::dial::calm()));
-        serde_json::json!({ "verb": verb, "shimmer": !self.working_still(subject), "tokens": turn.tokens })
+        let away = self.model.away_worker(subject).map(|worker| worker.state_text(crate::now_ms()));
+        serde_json::json!({ "verb": verb, "shimmer": !self.working_still(subject), "tokens": turn.tokens, "away": away })
     }
 
     /// A working line drawn still: Reduce Motion, or something waits on the user (`working_sweeps`).
@@ -2247,6 +2371,8 @@ impl Workspace {
         let card = !chat.transcript.cards.is_empty();
         let ending = self.model.is_ending(subject);
         let editing = self.model.edits(subject);
+        // Nothing written: ⌘↵ is Done's, and sends nothing.
+        let done_key = subject.task().is_some_and(|id| self.model.key_finishes(id));
         // Only what is not how every text box works: the card's buttons show their own keys.
         let (placeholder, hint): (&'static str, &'static str) = match () {
             _ if editing => ("", "⌃G back to the editor"),
@@ -2254,6 +2380,13 @@ impl Workspace {
             _ if ending => ("Stopping…", ""),
             _ if card && chat.deny => ("Why deny it?", "↵ denies with this message · esc back to the request"),
             _ if card => ("", ""),
+            // Its machine away: ↵ still queues for the turn's end, ⌘↵ waits for the link alone.
+            _ if chat.transcript.live && self.model.away_worker(subject).is_some() => {
+                match chat.transcript.turn.is_some() {
+                    true => ("Write the next message", "↵ queues · ⌘↵ goes once its machine reconnects"),
+                    false => ("Message", "its machine is offline"),
+                }
+            }
             // No task keeps a queue: ↵ goes into the turn.
             _ if chat.transcript.turn.is_some() && subject.task().is_none() => {
                 ("Write the next message", "↵ sends into the turn · esc stops")
@@ -2267,6 +2400,9 @@ impl Workspace {
             _ if chat.transcript.preview => ("Add to its task…", "↵ starts it with this, after its task"),
             // Another terminal writes it: nothing is typed here, and the banner above says so.
             _ if chat.transcript.watched && !chat.transcript.live => ("", ""),
+            // As many tasks run as may: its turn comes by priority.
+            _ if self.model.reply_waits(subject) && done_key => ("Message", "↵ waits for room"),
+            _ if self.model.reply_waits(subject) => ("Message", "↵ waits for room · ⌘↵ sends now"),
             // Sending resumes the session.
             _ if !chat.transcript.live && self.model.draft_open(&chat.subject) => ("Resume…", ""),
             _ if !chat.transcript.live => ("The agent ended", "Read-only here"),
@@ -2285,6 +2421,13 @@ impl Workspace {
         // The brief's suggestion (`suggested_reply`): the free reply as ghost text, or choices as chips.
         let suggestion = subject.task().and_then(|id| self.model.suggestion(id));
         match suggestion {
+            Some(summary::Suggestion::Reply(text)) if self.model.reply_waits(subject) => {
+                let hint = match done_key {
+                    true => "⇥ takes the suggestion · ↵ waits for room",
+                    false => "⇥ takes the suggestion · ↵ waits for room · ⌘↵ sends now",
+                };
+                (text.to_string().into(), hint, true)
+            }
             Some(summary::Suggestion::Reply(text)) => (text.to_string().into(), "⇥ takes the suggestion", true),
             Some(summary::Suggestion::Choices(..)) if hint.is_empty() => {
                 (placeholder.into(), "⌥1–3 take a choice", false)
@@ -2410,13 +2553,14 @@ impl Workspace {
                     // Images pasted for the message being written: how many, never their names.
                     "images": chat.images.len(),
                     "held": chat.held,
+                    // Its queue waits for room (`max_running_tasks`).
+                    "lined": chat.lined,
                     // The user's editor has its draft (⌃G).
                     "editing": self.model.edits(&subject),
                     "deny": chat.deny,
                     // That the ended agent left details, and whether they show: never what they say.
                     "details": self.drawer.details.contains_key(&subject),
                     "details_open": look.is_some_and(|look| look.details),
-                    "unread_open": look.is_some_and(|look| look.unread),
                     "dial": self.dial_snapshot(&subject),
                     "working": self.working_snapshot(&subject, chat),
                     // The summary row (`task_summaries`): pending, ready or failed, its links' kinds.
@@ -2434,6 +2578,7 @@ impl Workspace {
                     "context": chat.added.as_ref().map(|added| serde_json::json!({
                         "items": added.count(), "via": added.via, "tools": added.tools.len(),
                         "briefed": added.briefed, "folder": added.folder.is_some(),
+                        "tags": added.context.iter().map(|(_, gave)| gave).collect::<Vec<_>>(),
                         "open": look.is_some_and(|look| look.context),
                     })),
                 }),
@@ -2567,9 +2712,13 @@ pub(crate) fn event_of(said: Said, details: bool) -> Option<Event> {
         Said::Exited { code, signal, .. } => Event::Exited { code, signal, details },
         // A hook of the user's that starts: the dial's Hooks station. Its other lines are quiet.
         Said::Unknown { kind } if kind == "system.hook_started" => Event::Hook,
-        Said::Unknown { kind } if ottospace_agents::is_quiet(&kind) => return None,
+        Said::Unknown { kind } if ottospace_agents::is_quiet(&kind) => {
+            return ottospace_agents::activity(&kind).map(|what| Event::Did { what: what.into() });
+        }
         Said::Unknown { kind } => Event::Unknown { kind },
         Said::Started { .. } | Said::Permission { .. } | Said::PermissionClosed { .. } | Said::Race(_) => return None,
+        // A worker's alone: no session here is given those tools.
+        Said::Attach { .. } | Said::Query { .. } => return None,
     })
 }
 
@@ -2587,6 +2736,24 @@ fn race_fields(subject: &Subject, race: Race) -> (&'static str, serde_json::Valu
     (name, whose)
 }
 
+/// Logs a line that is no row of its own (`quiet_output`), or that no rule reads (`unknown_output`),
+/// for the owner to teach the app its kind: by its kind alone, at that
+/// kind's 1st, 2nd, 4th, 8th.. time, so one that comes every 30 s does not fill the log.
+fn log_unknown(subject: &Subject, kind: &str) {
+    static SEEN: Mutex<BTreeMap<String, u64>> = Mutex::new(BTreeMap::new());
+    let n = crate::event_log::nth(&mut SEEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner()), kind);
+    if let Some(n) = n {
+        let mut fields = ottospace_core::drafts::whom(subject);
+        (fields["kind"], fields["n"]) = (kind.into(), n.into());
+        // One known and quiet is no warning.
+        let quiet = ottospace_agents::is_quiet(kind);
+        if !quiet {
+            fields["level"] = "WARN".into();
+        }
+        crate::event_log::event(if quiet { "quiet_output" } else { "unknown_output" }, fields);
+    }
+}
+
 /// The file of a pasted image in `dir`, checked again here: its name is one component ottospace
 /// makes (`Pasted::new`), the path's folder is `dir` itself, and it is a regular file there, not a
 /// symlink (never followed, to read or to remove). `None`: none such.
@@ -2596,7 +2763,7 @@ pub(crate) fn image_file(dir: &Path, image: &ottospace_core::tasks::Pasted) -> O
 }
 
 /// `name` in `dir`: a regular file in a folder, neither a symlink.
-fn plain_file(dir: &Path, name: &str) -> Option<std::path::PathBuf> {
+pub(crate) fn plain_file(dir: &Path, name: &str) -> Option<std::path::PathBuf> {
     // The folder itself a folder, not a symlink to one elsewhere.
     if !std::fs::symlink_metadata(dir).ok()?.file_type().is_dir() {
         return None;
@@ -2644,6 +2811,11 @@ fn may_show(real: &std::path::Path, root: Option<&std::path::Path>) -> bool {
         .filter(|dir| std::fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir()))
         .and_then(|dir| std::fs::canonicalize(dir).ok());
     root.is_some_and(|root| real.starts_with(root)) || shared.is_some_and(|shared| real.starts_with(shared))
+}
+
+/// The folder of `task`'s kept evidence.
+fn evidence_of(task: ottospace_core::tasks::TaskId) -> Option<String> {
+    Some(crate::config::evidence_dir()?.join(task.to_string()).to_string_lossy().into_owned())
 }
 
 /// Reads a local image for a thumbnail, off the main thread: inside the repository once its
@@ -2813,7 +2985,7 @@ impl Workspace {
     }
 
     /// Picture `path` of `pictures` (a reply's, as drawn), as its click: Quick Look over them all;
-    /// `cmd`: open beside. Only one in the task's repository or the shared folder.
+    /// `cmd`: open beside. Only one in the task's repository, its kept evidence or the shared folder.
     pub(crate) fn open_picture(
         &mut self,
         of: &Links,
@@ -2823,17 +2995,19 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let root = match of {
-            Links::Chat(subject) => self.repo_of(subject).and_then(|root| std::fs::canonicalize(root).ok()),
-            Links::File { .. } => None,
+        let roots = match of {
+            Links::Chat(subject) => [self.repo_of(subject), subject.task().and_then(evidence_of)],
+            Links::File { .. } => [None, None],
         };
+        let roots = roots.map(|root| root.and_then(|root| std::fs::canonicalize(root).ok()));
         let inside = |shown: &String| {
-            let real = std::fs::canonicalize(shown).ok().filter(|real| may_show(real, root.as_deref()))?;
+            let may = |real: &std::path::PathBuf| roots.iter().any(|root| may_show(real, root.as_deref()));
+            let real = std::fs::canonicalize(shown).ok().filter(may)?;
             Some((shown.clone(), real.to_string_lossy().into_owned()))
         };
         let checked: Vec<(String, String)> = pictures.iter().filter_map(inside).collect();
         let Some(place) = checked.iter().position(|(shown, _)| *shown == path) else {
-            self.error = Some("that picture is not in the task's repository or ottospace's shared folder".into());
+            self.error = Some("that picture is not in the task's repository or Taloplex's shared folder".into());
             return cx.notify();
         };
         // Each drawn under its checked path too: what Quick Look draws.
@@ -2994,71 +3168,22 @@ pub(crate) fn divider(notice: &Notice) -> Option<(&'static str, Option<String>)>
     }
 }
 
-/// How an agent ended, when its program said: `exit 1`, `signal 9`.
-fn how(code: Option<i32>, signal: Option<i32>) -> Option<String> {
-    match (code, signal) {
-        (_, Some(signal)) => Some(format!("signal {signal}")),
-        (Some(code), None) => Some(format!("exit {code}")),
-        (None, None) => None,
-    }
+/// A fence's code, coloured where cleaning left the text as marked.
+fn coloured(shown: &str, marks: &[(std::ops::Range<usize>, highlight::Token)]) -> Div {
+    let cleaned = clean(shown);
+    let styles = if cleaned == *shown {
+        let style = |token| HighlightStyle { color: Some(rgb(highlight::colour(token)).into()), ..Default::default() };
+        marks.iter().map(|(range, token)| (range.clone(), style(*token))).collect()
+    } else {
+        Vec::new()
+    };
+    div().child(StyledText::new(cleaned).with_highlights(styles))
 }
 
-/// The fixed words a notice says.
-pub(crate) fn notice_text(notice: &Notice) -> String {
-    match notice {
-        Notice::Interrupted => "Stopped. The session goes on.".into(),
-        Notice::Failed { kind } => format!("The agent reported: {kind}. The turn failed."),
-        Notice::Error { kind, retrying: true } => format!("{kind}: trying again."),
-        Notice::Error { kind, .. } => format!("The agent reported: {kind}."),
-        Notice::Compacted => "The context was compacted.".into(),
-        Notice::NoWake { ended: false } => "The agent did not wake at its time. Tell it to go on.".into(),
-        Notice::NoWake { ended: true } => "The agent's wake-up was lost: its process ended.".into(),
-        Notice::Allowed { tool, label, .. } => {
-            format!("You allowed {}.", ottospace_core::chat_page::tool_line(tool, label))
-        }
-        Notice::Denied { tool, label, .. } => {
-            format!("You denied {}.", ottospace_core::chat_page::tool_line(tool, label))
-        }
-        Notice::Withdrawn { question: true, .. } => "The agent went on without your answer.".into(),
-        Notice::Withdrawn { tool, label, .. } => {
-            format!("Withdrawn: {}. The agent stopped waiting.", ottospace_core::chat_page::tool_line(tool, label))
-        }
-        Notice::Declined => "You declined to answer.".into(),
-        Notice::DeniedBy { tool, by } => {
-            let by = match by {
-                By::Settings => " by your settings",
-                By::Mode => " by the permission mode",
-                By::AutoMode => " by auto mode",
-                By::Hook => " by a hook",
-                By::Folder => ": outside the folders it may use",
-                By::Safety => " by a safety check",
-                By::Sandbox => " by the sandbox",
-                By::Nobody => ": nobody could be asked",
-                By::Other => "",
-            };
-            format!("Denied: {tool}{by}.")
-        }
-        Notice::ModelFallback { from: Some(from), to } => format!("The model changed: {from} → {to}."),
-        Notice::ModelFallback { from: None, to } => format!("The model changed to {to}."),
-        Notice::Resumed { here: true, .. } => "Resumed.".into(),
-        Notice::Resumed { here: false, .. } => {
-            "Session resumed. Earlier turns are in its file: Terminal shows them.".into()
-        }
-        Notice::Paused => "Paused.".into(),
-        Notice::Move { to, stage } => ottospace_core::transcript::move_text(to, stage),
-        Notice::MessageElsewhere => "A message, in the other terminal.".into(),
-        Notice::MessageBefore => "A message. Its words are in the session's file: Terminal shows them.".into(),
-        // Drawn as a row of its own (`uses_row`), never by these words.
-        Notice::AppUsed { what, app, .. } => format!("The task {} {app}.", what.verb()),
-        Notice::Ended { by_user: true, .. } => "Stopped.".into(),
-        Notice::Ended { code, signal, replied, .. } => {
-            let how = how(*code, *signal).map_or(String::new(), |how| format!(" ({how})"));
-            match replied {
-                true => format!("The agent ended{how}."),
-                false => format!("The agent ended before replying{how}. Terminal view may show why."),
-            }
-        }
-    }
+/// `block` if it is a fence, its code alone and wrapped: no box, name or Copy.
+pub(crate) fn bare_code(block: &Block) -> Option<Div> {
+    let Block::Code { shown, marks, .. } = block else { return None };
+    Some(code_font(coloured(shown, marks)))
 }
 
 fn muted(text: String) -> Div {

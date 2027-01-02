@@ -13,6 +13,13 @@ pub(crate) struct Move {
     pub(crate) stage: Stage,
 }
 
+/// A new task's own worktree on its way: many at once, unlike moves. `stopped`: Stop came meanwhile.
+pub(crate) struct Making {
+    pub(crate) n: u64,
+    pub(crate) spec: Spec,
+    pub(crate) stopped: bool,
+}
+
 pub(crate) enum Stage {
     /// git is asked which commits are here.
     Asking(Incoming),
@@ -22,23 +29,30 @@ pub(crate) enum Stage {
         spec: Box<Spec>,
         stopped: bool,
     },
-    /// git takes an ended job's work, asked for as `ask` on connection `link`, past `commits`. `stale`: an agent began in its
-    /// folder meanwhile, or it was asked again past others: what git read does not go.
+    /// git takes a job's work, asked for as `ask` on connection `link`, past `commits`. `stale`: an agent began in its
+    /// folder meanwhile (not of a look), or it was asked again past others: what git read does not go.
     Taking {
         ask: u64,
         link: u64,
         commits: Vec<String>,
         stale: bool,
+        look: bool,
     },
     /// Its pack goes back, part `n` sent last.
     Giving {
         ask: u64,
+        look: bool,
         pack: Vec<u8>,
         n: u32,
     },
 }
 
 impl Stage {
+    /// Only to be shown there: an agent at work in its folder does not stop it.
+    pub(crate) fn looks(&self) -> bool {
+        matches!(self, Stage::Taking { look: true, .. } | Stage::Giving { look: true, .. })
+    }
+
     /// git is at it on a thread: another waits. One only sent or received gives way.
     pub(crate) fn busy(&self) -> bool {
         !matches!(self, Stage::Coming(_) | Stage::Giving { .. })

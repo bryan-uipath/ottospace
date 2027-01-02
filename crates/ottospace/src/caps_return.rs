@@ -73,7 +73,7 @@ fn recorded(home: &Path) -> Result<Option<Record>, String> {
     let record: Option<Record> = serde_json::from_slice(&bytes).ok();
     match record {
         Some(r) if r.owned.iter().all(caps_return::could_be_ours) => Ok(Some(r)),
-        _ => Err(format!("{RECORD} is not one ottospace wrote, left as it is")),
+        _ => Err(format!("{RECORD} is not one Taloplex wrote, left as it is")),
     }
 }
 

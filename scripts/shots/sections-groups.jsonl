@@ -1,0 +1,30 @@
+# Four sections grouped, one heading: the repository's first, then Global (Agents: Built-in, then Global).
+{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"apps","OTTOSPACE_BUN":"{BUN}","OTTOSPACE_SKILLS_HOME":"{ROOT}/user","OTTOSPACE_REPOS":"{ROOT}/canvas"}}
+{"write":"canvas/.git/HEAD","text":"ref: refs/heads/main\n","first":true}
+{"write":"canvas/.ottospace/apps/bench/app.json","text":"{\"name\": \"Render bench\"}","first":true}
+{"write":"canvas/.ottospace/apps/bench/index.html","text":"<h1>Render bench</h1>","first":true}
+{"write":"home/apps/tea/app.json","text":"{\"name\": \"Tea timer\"}","first":true}
+{"write":"home/apps/tea/index.html","text":"<h1>Tea timer</h1>","first":true}
+{"write":"canvas/.ottospace/routines/ci-watch.md","text":"---\nname: ci-watch\ntrigger:\n  cron: \"0 7 * * *\"\n---\n\nMade up.\n","first":true}
+{"write":"home/routines/inbox-digest.md","text":"---\nname: inbox-digest\ntrigger:\n  cron: \"30 7 * * *\"\n---\n\nMade up.\n","first":true}
+{"write":"canvas/.claude/skills/render/SKILL.md","text":"---\nname: render\ndescription: Made up.\n---\n","first":true}
+{"write":"user/.claude/skills/notes/SKILL.md","text":"---\nname: notes\ndescription: Made up.\n---\n","first":true}
+{"write":"home/agents/bob.md","text":"---\nrunner: codex\n---\n\nMade up.\n","first":true}
+{"cmd":"open_repo","path":"{ROOT}/canvas"}
+{"section":"apps"}
+{"until":"apps_bar.rows","len":2}
+{"settle":500}
+{"shot":"apps"}
+{"section":"routines"}
+{"until":"routines_bar.rows","len":2}
+{"settle":500}
+{"shot":"routines"}
+{"section":"agents"}
+{"until":"agents_bar.rows","len":4}
+{"settle":500}
+{"shot":"agents"}
+{"until":"config_ts.sections","len":1}
+{"section":{"own":0}}
+{"until":"config_ts.sections.0.rows","len":6}
+{"settle":800}
+{"shot":"skills"}

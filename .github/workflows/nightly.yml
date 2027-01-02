@@ -1,0 +1,21 @@
+name: Nightly
+
+# Every macOS suite on main's tip, once a night, on two runners: a push to main (ci.yml) runs only
+# main's set of e2e tests. By hand too. Not part of "main is red".
+on:
+  schedule:
+    - cron: '23 9 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: nightly-${{ github.ref }}
+
+jobs:
+  macos:
+    uses: ./.github/workflows/macos.yml
+    permissions:
+      contents: read
+    with:
+      e2e: full

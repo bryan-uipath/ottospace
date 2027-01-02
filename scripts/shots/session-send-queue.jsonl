@@ -1,4 +1,4 @@
-# An agent's message to a task whose agent works (`session_send` flag): its row says it will be
+# An agent's message to a task whose agent works: its row says it will be
 # queued; the user's Send puts it in that task's queue, a row with no Edit; a second one waits after it.
 {"env":{"FAKE_SAY_PASS":"1"}}
 {"write":"repos/app/README.md","text":"# App\n"}

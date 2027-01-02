@@ -19,8 +19,8 @@ pub(crate) struct Video {
 /// A file as it was: its device, inode, length and time changed. Written again, it is another.
 type Key = (u64, u64, u64, i64, i64);
 
-/// The most the converted videos take on disk: past it the oldest goes.
-const KEPT: u64 = 1 << 30;
+/// The most the converted videos take on disk: past it the oldest goes. One larger alone is not made.
+const KEPT: u64 = 2 << 30;
 
 /// Each file seen, oldest first: its WebM, or None: it is sent as it is.
 static SEEN: Mutex<VecDeque<(Key, Option<Video>)>> = Mutex::new(VecDeque::new());
@@ -56,7 +56,10 @@ pub(crate) fn playable(path: &Path, video: Video, stop: &AtomicBool) -> Video {
     }
     let started = std::time::Instant::now();
     let stopped = || stop.load(Ordering::Relaxed);
-    let made = nameless().and_then(|to| ottospace_mac::playable::webm(path, to, &stopped)).and_then(|file| {
+    let made = nameless().and_then(|to| {
+        let size = to.try_clone().ok()?;
+        let over = || size.metadata().map_or(true, |meta| meta.len() > KEPT);
+        let file = ottospace_mac::playable::webm(path, to, &|| stopped() || over())?;
         let len = file.metadata().ok()?.len();
         Some(Video { file: Arc::new(file), len, mime: "video/webm" })
     });

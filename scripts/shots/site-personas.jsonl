@@ -1,0 +1,18 @@
+# The site's persona demo, from the real app: @max works a task, its file beside, the Agents list open (`agents`).
+{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_E2E_WINDOW":"1232x720"}}
+{"commit":"repos/echo"}
+{"cmd":"task_new","line":"try to break the new export @max >echo"}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"settle":1500}
+{"cmd":"section","section":"agents"}
+{"until":"agents_bar.rows.4","exists":true}
+{"settle":500}
+{"hover":"agent-edit:@max"}
+{"settle":300}
+{"click":"agent-edit:@max"}
+{"settle":1000}
+{"cmd":"section","section":"agents"}
+{"settle":800}
+{"shot":"agents"}

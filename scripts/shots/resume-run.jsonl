@@ -1,0 +1,16 @@
+# A routine's finished run worked in the routines folder, no listed repository. A click on it in
+# Done resumes it: its past shows above, not "Earlier turns are in its file". Its file, just copied,
+# is idle past 30 s: before, it reads in use.
+{"sleep_ms":31000}
+{"cmd":"split","kind":"empty"}
+{"cmd":"section","section":"routines"}
+{"until":"routines_bar.rows","len":1}
+{"settle":500}
+{"click":"routine-arm:0","at":[5,0.5]}
+{"settle":500}
+{"click":"routine-runrow:1"}
+{"settle":500}
+{"click":"task:1","at":[0.3,0.3]}
+{"until":"drawer.native.chats.1.transcript.live","is":true}
+{"settle":1500}
+{"shot":"resumed"}

@@ -1,0 +1,14 @@
+# The new-task box while this Mac runs as many tasks as it may (`max_running_tasks`, 1 here): the place the task would
+# have, and Wait in line in place of Start. No machine is paired: none is offered. Needs the web bundle's app.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"cmd":"key","keys":"f i x space t h e space r e t r y space l o o p cmd-enter","as":"user"}
+{"settle":800}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"cmd":"key","keys":"t i d y space t h e space c h a n g e l o g enter","as":"user"}
+{"settle":500}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"cmd":"key","keys":"c a c h e space t h e space s e a r c h space p a g e","as":"user"}
+{"settle":500}
+{"shot":"waits"}

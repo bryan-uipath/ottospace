@@ -1,0 +1,42 @@
+# The side rail's code view: a file renamed with no line changed, one deleted, one deleted that was a
+# picture (no lines), and one renamed out of a deep folder and edited: what became of each is said.
+{"env":{"OTTOSPACE_FEATURES":"side_rail"}}
+{"tree": "repos/app", "files": 20}
+{"write": "repos/app/notes/plan.md", "text": "# Plan\n\nA made-up plan.\n"}
+{"write": "repos/app/notes/old.md", "text": "# Old\n\nMade up, to be deleted.\nTwo lines.\n"}
+{"write": "repos/app/notes/packages/delivery-service/src/internal/adapters/persistence/edited.md", "text": "# Edited\n\none\ntwo\nthree\nfour\nfive\nsix\nseven\n"}
+{"write": "repos/app/notes/chart.png", "text": "\u0000made up, no picture\u0000"}
+{"commit": "repos/app"}
+{"remove": "repos/app/notes/plan.md"}
+{"write": "repos/app/archives/2026/plan.md", "text": "# Plan\n\nA made-up plan.\n"}
+{"remove": "repos/app/notes/packages/delivery-service/src/internal/adapters/persistence/edited.md"}
+{"write": "repos/app/archives/2026/edited.md", "text": "# Edited\n\none\ntwo\nthree\nfour\nfive\nsix\n7\n"}
+{"remove": "repos/app/notes/old.md"}
+{"remove": "repos/app/notes/chart.png"}
+{"commit": "repos/app", "branch": "feature"}
+{"cmd":"repo_add","path":"{ROOT}/repos/app"}
+{"until":"repos_bar.0"}
+{"cmd":"open_repo","path":"{ROOT}/repos/app"}
+{"cmd":"displays_set","displays":[{"uid":"built-in","frame":[0,0,1600,1000],"scale":2},{"uid":"right","frame":[1600,0,1920,1080],"scale":1}],"main":"built-in"}
+{"until":"side_rail.side","is":"right"}
+{"cmd":"side_rail","at":[3519,500],"now":1000}
+{"cmd":"side_rail","at":[3519,500],"now":1200}
+{"until":"side_rail.out","is":true}
+{"settle":500}
+{"click":"side-rail:code"}
+{"until":"rail_review.lines"}
+{"click":"side-rail:list"}
+{"until":"rail_review.tree","is":false}
+{"settle":2500}
+{"click":"side-rail:file-0"}
+{"settle":1500}
+{"shot":"0"}
+{"click":"side-rail:file-1"}
+{"settle":1500}
+{"shot":"1"}
+{"click":"side-rail:file-2"}
+{"settle":1500}
+{"shot":"2"}
+{"click":"side-rail:file-3"}
+{"settle":1500}
+{"shot":"3"}

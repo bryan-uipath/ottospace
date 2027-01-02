@@ -7,6 +7,7 @@
 mod arcs;
 mod controls;
 mod motions;
+pub(crate) mod pins;
 pub(crate) mod pulls;
 mod ranges;
 mod roof;
@@ -23,6 +24,7 @@ use gpui::{
     Point, RenderImage, ScrollDelta, ScrollWheelEvent, SharedString, TextRun, Window, WindowId, canvas, div, fill,
     point, prelude::*, px,
 };
+use ottospace_agents::driver::lock;
 use ottospace_core::Action;
 use ottospace_core::activity::{FileAct, Station};
 use ottospace_core::atlas::{self, Atlas};
@@ -40,14 +42,16 @@ use ottospace_core::model::city::{
 };
 use ottospace_core::motion::{Anim, Why};
 use ottospace_core::review::Status;
-use ottospace_core::scene::{self, Block, Camera, Kind, Layout, RowOf, Scene, View};
+use ottospace_core::scene::{self, Block, Kind, Layout, RowOf, Scene};
 use ottospace_core::settings::expand_home;
+use ottospace_core::space::{self, Camera, View};
 use ottospace_core::stats::rank;
 use ottospace_core::tasks::{Group, TaskId};
 use ottospace_core::transcript::{Mood, Work};
 use ottospace_core::{status_bar, strata, theme};
 
-use crate::city_gpu::{Boxes, Gpu, Picture};
+use crate::boxes_gpu::{Gpu, Picture};
+use crate::city_gpu::Boxes;
 use crate::city_text::Label;
 use crate::home::Floor;
 use crate::look::rgb;
@@ -67,12 +71,12 @@ pub(crate) struct CityDrag {
 }
 
 /// A press that moves less than this (points) is a click: it focuses, never turns the camera.
-const CLICK_SLOP: f32 = 4.;
+pub(crate) const CLICK_SLOP: f32 = 4.;
 /// Degrees the camera turns per point of a left drag, or of a trackpad's ⌥ scroll.
-const ORBIT_PER_POINT: f32 = 0.4;
+pub(crate) const ORBIT_PER_POINT: f32 = 0.4;
 /// A mouse wheel's line zooms by this; a trackpad's ⌘ scroll by the second, per point.
-const ZOOM_PER_LINE: f32 = 1.15;
-const ZOOM_PER_POINT: f32 = 1.006;
+pub(crate) const ZOOM_PER_LINE: f32 = 1.15;
+pub(crate) const ZOOM_PER_POINT: f32 = 1.006;
 /// A reset eases back over this long; at once under Reduce Motion.
 const EASE: Duration = Duration::from_millis(200);
 /// A new task's city glides into its pane over this long; at once under Reduce Motion.
@@ -205,7 +209,7 @@ fn bits(view: &View) -> [u32; 7] {
     [view.yaw, view.pitch, view.zoom, view.pan[0], view.pan[1], view.lift, view.elevation].map(f32::to_bits)
 }
 
-fn latest_each<J, K, R>(
+pub(crate) fn latest_each<J, K, R>(
     key: fn(&J) -> K,
     mut work: impl FnMut(&J) -> R + Send + 'static,
     answered: impl Fn() + Send + 'static,
@@ -295,6 +299,11 @@ impl Reader {
             }
         }
         self.asked = on_show;
+    }
+
+    /// The checkouts whose city is on show.
+    pub(crate) fn on_show(&self) -> impl Iterator<Item = &str> {
+        self.asked.keys().map(String::as_str)
     }
 
     /// The plan of the checkout at `dir`, if read and kept.
@@ -626,7 +635,7 @@ struct Key {
     rise: u16,
     /// The camera's view, as bits: yaw, pitch, zoom, pan, lift, elevation.
     view: [u32; 7],
-    /// How far below the picture's middle the fitted city's is, as bits (`scene::LOWER`).
+    /// How far below the picture's middle the fitted city's is, as bits (`space::LOWER`).
     lower: u32,
     /// The shares of its height kept clear over its top (under a tall tab's hints) and bottom
     /// (the new-task box), as bits.
@@ -645,6 +654,8 @@ struct Key {
     walls: bool,
     /// The window's scale, in hundredths.
     scale: u32,
+    /// As near as it fits whichever way it turns (`Layout::close`): the Curtain's, read from across a room.
+    close: bool,
     /// Roof caps by kind of file (`city_kinds`).
     kinds: bool,
     /// A change too small to see is a dot, and a changed building's footprint glows (`change_dots` flag);
@@ -658,26 +669,33 @@ struct Key {
     /// The places whose files its agents and their sub-agents read or edit: rows on their roofs.
     worked: Vec<(String, u32, [RowOf; scene::ROWS])>,
     /// The open roof's file (a place id) and its lines (`Roof`), drawn on it once near.
-    open: Option<(String, Lined)>,
+    open: Option<(String, ByRead<[scene::Bar]>)>,
     /// Its commits, drawn behind it (`city_commits`).
     ranges: Option<ranges::Ranged>,
+    /// A layer's heat, its buildings' colours (`own_layers`): it recolours the plan there is, read again for none.
+    heat: Option<ByRead<ottospace_core::model::own_layers::Heat>>,
 }
 
-/// An open roof's lines as a picture's key holds them: compared by where they are, one read each.
-#[derive(Clone)]
-struct Lined(Arc<[scene::Bar]>);
+/// An open roof's lines, or a layer's heat, as a picture's key holds them: compared by where they are, one read each.
+struct ByRead<T: ?Sized>(Arc<T>);
 
-impl PartialEq for Lined {
+impl<T: ?Sized> Clone for ByRead<T> {
+    fn clone(&self) -> Self {
+        ByRead(self.0.clone())
+    }
+}
+
+impl<T: ?Sized> PartialEq for ByRead<T> {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
 }
 
-impl Eq for Lined {}
+impl<T: ?Sized> Eq for ByRead<T> {}
 
-impl std::hash::Hash for Lined {
+impl<T: ?Sized> std::hash::Hash for ByRead<T> {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.0.as_ptr().hash(state);
+        Arc::as_ptr(&self.0).cast::<()>().hash(state);
     }
 }
 
@@ -874,11 +892,17 @@ pub(crate) struct Ease {
     clock: Clock,
 }
 
+/// Whether cities are lights in the dark, their ground black.
+pub(crate) fn synthwave() -> bool {
+    crate::config::live().city_synthwave.unwrap_or(true) && !crate::look::theme().is_light()
+}
+
 /// An empty place in its controls' names: `tab`, `rail`, or its pane's id.
 pub(crate) fn place_id(at: At) -> String {
     match at {
         At::Tab(_) => "tab".into(),
         At::Rail => "rail".into(),
+        At::Curtain => "curtain".into(),
         At::Pane(id) => id.to_string(),
     }
 }
@@ -896,7 +920,7 @@ fn covering(bounds: Bounds<Pixels>, (w, h): (u32, u32)) -> Bounds<Pixels> {
 fn pane_of(floor: Floor) -> Option<ottospace_core::PaneId> {
     match floor {
         Floor::Pane(pane) => Some(pane),
-        Floor::Main | Floor::Rail => None,
+        Floor::Main | Floor::Rail | Floor::Curtain => None,
     }
 }
 
@@ -969,6 +993,8 @@ struct Place {
     hovered_agent: Option<String>,
     /// The pull requests' discs the last paint drew.
     pulls: Vec<pulls::PullIcon>,
+    /// The dots of `config.ts`'s layers the last paint drew.
+    own_pins: Vec<pins::PinDot>,
     /// Its agents' reads and searches playing (`glimmer`).
     glimmer: Glimmer,
     /// A picked function's callers and uses, on the rail's.
@@ -1358,11 +1384,6 @@ impl Backoff {
     }
 }
 
-/// Opens the GPU's lock or the backoff's, whatever panicked while another held it.
-fn lock<T>(locked: &Locked<T>) -> std::sync::MutexGuard<'_, T> {
-    locked.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
 /// wgpu's words for the log: its first line, ASCII, at most 200 chars. They name backends,
 /// features and limits, never a path or anything of the user's.
 fn words(text: &str) -> String {
@@ -1388,10 +1409,10 @@ fn refused() -> bool {
 fn open_gpu(backoff: &Locked<Backoff>, lost: &Arc<std::sync::atomic::AtomicBool>) -> Result<Gpu, String> {
     let since = lock(backoff).displays;
     let opened = if refused() {
-        Err(crate::city_gpu::NoGpu { stage: "test", error: "no GPU (test)".into(), adapter: None })
+        Err(crate::boxes_gpu::NoGpu { stage: "test", error: "no GPU (test)".into(), adapter: None })
     } else {
         std::panic::catch_unwind(Gpu::new).unwrap_or_else(|_| {
-            Err(crate::city_gpu::NoGpu { stage: "panic", error: "opening the GPU panicked".into(), adapter: None })
+            Err(crate::boxes_gpu::NoGpu { stage: "panic", error: "opening the GPU panicked".into(), adapter: None })
         })
     };
     let now = Instant::now();
@@ -1472,11 +1493,13 @@ impl Painter {
         let (targets, counted) = (live.clone(), stats.clone());
         // Each place's surface over its live layer, made on this thread: its layer and size.
         let mut surfaces: HashMap<Floor, (usize, (u32, u32), wgpu::Surface<'static>)> = HashMap::new();
+        let mut opens = 0;
         let mut paint = move |(floor, key, plan, asked): &PaintJob| {
             let mut gpu = lock(&held);
             let (fresh, opened) = reopen(&mut gpu, &backoff_held, &lost_held);
-            // A new GPU makes its own surfaces.
-            if fresh {
+            // A new GPU makes its own surfaces, opened here or for a factory's floor (`SharedGpu`).
+            let now = lock(&backoff_held).opens;
+            if std::mem::replace(&mut opens, now) != now || fresh {
                 surfaces.clear();
             }
             // A panic in the GPU's code fails this picture, and the GPU is opened again next time.
@@ -1552,6 +1575,11 @@ impl Painter {
         }
     }
 
+    /// Its GPU, for another thread's pictures (`factory_floor`).
+    pub(crate) fn shared(&self) -> SharedGpu {
+        SharedGpu { gpu: self.gpu.clone(), backoff: self.backoff.clone(), lost: self.lost.clone() }
+    }
+
     /// The displays changed: a GPU that failed opens at the next picture.
     pub(crate) fn displays_changed(&self, now: Instant) {
         lock(&self.backoff).displays_changed(now);
@@ -1559,10 +1587,33 @@ impl Painter {
 
     /// Whether pictures that failed are asked for again: a failed GPU may open again, the device
     /// was lost, or a GPU opened since `seen` opens (a failure that came before it is stale).
-    fn retry(&self, now: Instant, seen: &mut u64) -> bool {
+    pub(crate) fn retry(&self, now: Instant, seen: &mut u64) -> bool {
         let backoff = lock(&self.backoff);
         let opened = std::mem::replace(seen, backoff.opens) != backoff.opens;
         backoff.due(now) || opened || self.lost.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+/// The painter's GPU, taken one picture at a time.
+pub(crate) struct SharedGpu {
+    gpu: Locked<Option<Result<Gpu, String>>>,
+    backoff: Locked<Backoff>,
+    lost: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl SharedGpu {
+    /// `draw` with the GPU, opened if none is held. A panic in its code fails this picture, and it opens
+    /// again next time.
+    pub(crate) fn with<R>(&self, draw: impl FnOnce(&Gpu) -> Result<R, String>) -> Result<R, String> {
+        let mut gpu = lock(&self.gpu);
+        let (_, opened) = reopen(&mut gpu, &self.backoff, &self.lost);
+        let drawn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            opened.as_ref().map_err(Clone::clone).and_then(draw)
+        }));
+        drawn.unwrap_or_else(|_| {
+            *gpu = None;
+            Err("the render panicked".into())
+        })
     }
 }
 
@@ -1615,10 +1666,14 @@ fn make(
                 f32::from_bits(key.lower),
                 key.room.map(f32::from_bits),
             );
+            let layout = if key.close { layout.close() } else { layout };
             // Each building in its folder's colour (`city_colours`).
             let user = key.folders.iter().cloned().collect();
             let rule = FolderColours::new(&user).unwrap_or_else(|_| FolderColours::built_in());
-            let tints = city_colours::tints(plan, &layout.blocks, &rule);
+            let tints = match &key.heat {
+                Some(heat) => city_colours::heated(plan, &layout.blocks, &heat.0),
+                None => city_colours::tints(plan, &layout.blocks, &rule),
+            };
             let changed = match key.changes.is_empty() {
                 true => Vec::new(),
                 false => ottospace_core::review::block_changes(plan, &layout.blocks, &key.changes.files),
@@ -1637,7 +1692,14 @@ fn make(
     let boxes = boxes.unwrap_or_else(|| {
         scene.tints = tints.clone();
         scene.caps = if key.kinds { city_kinds::caps(plan, &scene.blocks) } else { Vec::new() };
-        Arc::new(Boxes::for_city(&scene, (key.glass, key.rest), plan, &key.changes, &layout.blocks, key.dots))
+        Arc::new(Boxes::for_city(
+            &scene,
+            (key.glass, key.rest, key.heat.is_some()),
+            plan,
+            &key.changes,
+            &layout.blocks,
+            key.dots,
+        ))
     });
     let tree = tree.unwrap_or_else(|| {
         let tree = lod::Tree::new(plan, &layout.blocks).with_files(plan, &layout.blocks, &key.changes.files);
@@ -1727,7 +1789,7 @@ fn make(
         }
     }
     let ink = |hex, a: f32| {
-        let [r, g, b] = crate::city_gpu::rgb(hex);
+        let [r, g, b] = crate::boxes_gpu::rgb(hex);
         [r, g, b, a]
     };
     let rgba = |token, a| ink(crate::look::hex(token), a);
@@ -1997,6 +2059,8 @@ impl Drawn {
             "lit": lit, "labels": names.len(), "names": names, "spots": made.map(|made| spots(made, [x, y, w, h])), "failed": failed, "reads": reads,
             "renders": self.renders, "paints": self.paints, "render_us": made.map(|made| made.render_us),
             "prs": place.iter().flat_map(|place| &place.pulls).map(pulls::PullIcon::said).collect::<Vec<_>>(),
+            "heat": made.and_then(|made| made.key.heat.as_ref()).map(|heat| heat.0.files.len()),
+            "own_pins": place.iter().flat_map(|place| &place.own_pins).map(pins::PinDot::said).collect::<Vec<_>>(),
             "hovered": hovered, "lit_tops": tops, "lit_beams": lit_beams, "pictures": self.in_use(),
             "first_ms": place.and_then(|place| place.first_ms),
             "glass": made.map(|made| made.key.glass),
@@ -2100,6 +2164,7 @@ impl Workspace {
             Floor::Pane(id) => At::Pane(id),
             Floor::Main => At::Tab(self.model.tabs[self.model.active].id),
             Floor::Rail => At::Rail,
+            Floor::Curtain => At::Curtain,
         }
     }
 
@@ -2109,13 +2174,14 @@ impl Workspace {
             At::Pane(id) => Floor::Pane(id),
             At::Tab(_) => Floor::Main,
             At::Rail => Floor::Rail,
+            At::Curtain => Floor::Curtain,
         }
     }
 
     /// Asks for the folders of the empty places on show, on the titles' cadence; takes the
     /// pictures made; forgets the places gone and drops the pictures none shows. Redraws when
     /// a read or a picture came.
-    pub(crate) fn read_city(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn read_city(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut roots = None;
         let exclude = Rules::live(self.model.city_layers.ground);
         let mut on_show: HashMap<String, Asked> = HashMap::new();
@@ -2153,6 +2219,11 @@ impl Workspace {
         if on_show.keys().any(|dir| self.city.held.contains_key(dir)) {
             self.city_painter.warm();
         }
+        // The repository of a factory on show: its city stands in the factory's (`factory_floor`).
+        for repo in self.model.factory_repos() {
+            let roots = roots.get_or_insert_with(|| self.model.checkout_roots()).clone();
+            on_show.entry(repo.to_string()).or_insert_with(|| (roots, exclude.clone(), Vec::new()));
+        }
         // A checkout whose city a remote device follows is read too, on show or not, and again
         // when a file is lit anew there; no picture is made of it.
         for dir in self.model.remote_city_dirs() {
@@ -2169,6 +2240,8 @@ impl Workspace {
         let read = self.city.take();
         self.refresh_roofs(&floors, &read, cx);
         let mut redraw = !read.is_empty();
+        // The rail's own picture changed or went: its panel does not wait for the typing to pause.
+        let mut rail = false;
         // The commits behind each city on show, once its files are: they never hold it up.
         ranged.retain(|dir| self.city.held.contains_key(dir));
         self.city.commits.ask(ranged, &read, roots.as_deref().unwrap_or_default());
@@ -2176,9 +2249,14 @@ impl Workspace {
         let hints = self.home.clone();
         let mut drawn = self.city_drawn.borrow_mut();
         let made: Vec<(PaintJob, Option<Result<Made, String>>)> = self.city_painter.made.try_iter().collect();
+        let spins = self.model.curtain_spins(crate::dial::calm());
         for ((floor, key, ..), picture) in made {
             drawn.sent.remove(&key);
-            redraw = true;
+            // A step of the Curtain's turn is on its layer already: drawing it again here would ask for the
+            // next at once, and draw the main window too.
+            let step = spins && floor == Floor::Curtain && key.live && key.rise == 1000;
+            redraw |= !(step && drawn.presented.get(&floor).is_some_and(|last| last.dir == key.dir));
+            rail |= floor == Floor::Rail;
             // Skipped: a newer picture of that place was asked for.
             let Some(picture) = picture else { continue };
             if let (Ok(_), Some(place)) = (&picture, drawn.places.get_mut(&floor)) {
@@ -2227,7 +2305,7 @@ impl Workspace {
                     }
                 }
                 // No drawable from a live layer (covered, resized): asked again, not failed.
-                Err(why) if key.live && why.starts_with(crate::city_gpu::NO_DRAWABLE) => {}
+                Err(why) if key.live && why.starts_with(crate::boxes_gpu::NO_DRAWABLE) => {}
                 // The standing picture failed: the place says why, and none of its frames is asked again.
                 Err(why) => drop(drawn.failed.insert(key, why)),
             }
@@ -2242,6 +2320,7 @@ impl Workspace {
         let Drawn { live_views, presented, live_shown, unshown, leaving, .. } = &mut *drawn;
         let gone: Vec<Floor> = live_views.keys().filter(|floor| !floors.contains(floor)).copied().collect();
         redraw |= !gone.is_empty();
+        rail |= gone.contains(&Floor::Rail);
         leaving
             .extend(gone.into_iter().filter_map(|floor| live_views.remove(&floor)).map(|(l, ..)| (l, Instant::now())));
         leaving.retain(|(_, since)| since.elapsed() < UNCOVER);
@@ -2294,10 +2373,14 @@ impl Workspace {
         let retired = std::mem::take(&mut drawn.retired);
         drop(drawn);
         for image in retired {
-            cx.drop_image(image, None);
+            // This window too: `None` misses the one being updated, and its texture stays for good.
+            cx.drop_image(image, Some(&mut *window));
         }
         if redraw {
             cx.notify();
+        }
+        if rail {
+            self.redraw_backdrop(cx);
         }
     }
 
@@ -2309,12 +2392,14 @@ impl Workspace {
     pub(crate) fn render_city(&self, floor: Floor, at: At, lattice: AnyElement, cx: &mut Context<Self>) -> AnyElement {
         let Some(mut city) = self.city_for(at) else { return lattice };
         let behind_tab = self.model.behind_tab();
-        let behind = behind_tab.is_some_and(|tab| at == At::Tab(tab));
+        // The Curtain's too is a picture alone: no names, no pointer.
+        let behind = at == At::Curtain || behind_tab.is_some_and(|tab| at == At::Tab(tab));
         // An empty pane over its tab's city paints as an image: GPUI's beams and icons of the city
         // behind would show over a live layer of its own.
         let over_behind = matches!(at, At::Pane(pane) if behind_tab.is_some() && self.model.tab_of(pane) == behind_tab);
         self.city_glide_start(floor, at);
         let view = self.eased_view(at, city.view);
+        let view = if at == At::Curtain { view.orbited(self.curtain_yaw(), 0.) } else { view };
         let easing = self.city_easing(at);
         // Its camera moving: the user's drag of it that has moved, a reset easing back, or a
         // wheel or trackpad step under `WHEELING` ago (`city_wheel` draws again after it).
@@ -2327,7 +2412,7 @@ impl Workspace {
         let plan = plan.unwrap_or_else(|| EMPTY.clone());
         // A checkout's own name: a file in its root is labelled with it, an agent's by the one it works in.
         let folder_of = ottospace_core::repos::name_of;
-        let lit: Vec<(String, u32)> = (city.lit.iter())
+        let mut lit: Vec<(String, u32)> = (city.lit.iter())
             .flat_map(|lit| {
                 let colour = crate::look::on_dark::hex(theme::identity(lit.colour));
                 let folder = folder_of(lit.from);
@@ -2364,6 +2449,11 @@ impl Workspace {
             };
             pulls
         };
+        // Not over the side rail's files, where the city is a map.
+        let shows = at != At::Rail || self.city_ranges_fit(at);
+        let layered = if shows { self.city_pins(city.dir) } else { Default::default() };
+        let heat = self.model.city_heat(city.dir).filter(|_| shows).cloned().map(ByRead);
+        let lines = if behind || !shows { None } else { self.city_pin_lines(at, city.dir, &layered, &plan, cx) };
         let cursor = city.cursor.map(String::from);
         let dots = self.on(ottospace_core::features::Feature::ChangeDots);
         let reviewed = if dots { self.model.city_reviewed(city.dir, city.changes) } else { Reviewed::new() };
@@ -2383,7 +2473,8 @@ impl Workspace {
                     return None;
                 }
                 let touched = agent.last.iter().filter_map(|label| placed(Some(&plan), &folder, Some(label), &[]));
-                let trail: Vec<String> = touched.collect();
+                // None on the Curtain: lines across a large city hide where each is.
+                let trail: Vec<String> = touched.filter(|_| floor != Floor::Curtain).collect();
                 let (over, edited) = (agent.over, agent.edited);
                 let (busy, subagents) = (agent.busy, agent.subagents);
                 let (station, line, followed, context) =
@@ -2411,7 +2502,8 @@ impl Workspace {
                         let subject = ottospace_core::talk::Subject::Task(task);
                         let mono = badges.iter().find(|(of, _)| *of == subject)?.1.clone();
                         let title = self.model.tasks.live(task)?.title.clone();
-                        let question = self.model.question_shown(task).filter(|_| needs);
+                        // Never on the Curtain, where anyone reads it.
+                        let question = self.model.question_shown(task).filter(|_| needs && floor != Floor::Curtain);
                         let line = question.map(|text| crate::conversation::asked(text).replace('\n', " ")).or(line);
                         let (key, colour) = (format!("task:{task}"), theme::identity(agent.colour));
                         Floating {
@@ -2520,8 +2612,13 @@ impl Workspace {
         let mut perched: Vec<(String, u32)> = Vec::new();
         // One that needs the person first: its amber wins a shared roof.
         // One that rests lights no roof.
-        let waiting = floating.iter().filter(|a| a.needs).chain(floating.iter().filter(|a| !a.needs && !a.rests));
-        for (at, colour) in waiting.filter_map(|a| Some((a.at.clone()?, a.light()))) {
+        // On the Curtain one that rests does, and each sub-agent: nothing else there says where it is.
+        let curtain = floor == Floor::Curtain;
+        let lights = |a: &&Floating| !a.needs && (!a.rests || curtain);
+        let waiting = floating.iter().filter(|a| a.needs).chain(floating.iter().filter(lights));
+        let waiting = waiting.filter_map(|a| Some((a.at.clone()?, a.light())));
+        let subs = floating.iter().filter(|_| curtain).flat_map(|a| a.subs.iter().map(|sub| (sub, a.colour)));
+        for (at, colour) in waiting.chain(subs.filter_map(|(sub, colour)| Some((sub.at.clone()?, colour)))) {
             if !perched.iter().any(|(p, _)| *p == at) {
                 perched.push((at, crate::look::on_dark::hex(colour)));
             }
@@ -2531,7 +2628,12 @@ impl Workspace {
             .flat_map(|a| a.subs.iter().filter_map(|sub| Some((sub.at.clone()?, a.colour, sub.work?))));
         let worked =
             own.chain(subs).map(|(at, colour, work)| (at, crate::look::on_dark::hex(colour), scene::row_kinds(work)));
-        let worked: Vec<(String, u32, [RowOf; scene::ROWS])> = worked.collect();
+        let worked: Vec<(String, u32, [RowOf; scene::ROWS])> = worked.filter(|_| !curtain).collect();
+        // On the Curtain each agent's whole building glows (one that needs the person: amber), not its rows.
+        if curtain {
+            // First: a place's first light is the one drawn.
+            lit.splice(0..0, perched.iter().cloned());
+        }
         // None behind panes, as no names are.
         let ranges = self.city.commits.of(city.dir, &changes).filter(|_| self.city_ranged(at));
         let ranges = ranges.map(|all| ranges::Ranged(all, floating.iter().all(|a| a.at.is_some())));
@@ -2564,6 +2666,7 @@ impl Workspace {
                     moving,
                     detail_at: 0,
                     ranges: ranges.clone(),
+                    heat: heat.clone(),
                     ..asked.clone()
                 };
                 drawn.pictures.contains_key(&want)
@@ -2588,6 +2691,8 @@ impl Workspace {
         };
         // A city pane has no hints over it: its city in the middle, not low under them.
         let centred = at == At::Rail || self.model.dedicated_city(at);
+        // The code view in the main window's own place (`code_flip`).
+        let here = self.model.code_here();
         let rest = self.model.city_layers.rest;
         let picture = canvas(
             move |floor_bounds, window, cx| {
@@ -2623,8 +2728,9 @@ impl Workspace {
                 // Its live layer under GPUI's view, on its rectangle; the window transparent there.
                 let id = window.window_handle().window_id();
                 let in_main = window.window_handle() == main;
-                // The rail's has a window of its own (a test run draws it over the main one's content).
-                let live = in_main != (floor == Floor::Rail) && !small && !over_behind;
+                // The rail's and the Curtain's have windows of their own (a test run draws them over the main
+                // one's content).
+                let live = in_main == (!floor.apart() || here) && !small && !over_behind;
                 held.live_shown.remove(&floor);
                 // Another folder (a workspace switched): a new layer over the old, which goes
                 // `UNCOVER` later. Drawn into, the old one showed the new city through the last
@@ -2684,12 +2790,14 @@ impl Workspace {
                 // between the head and the foot; `lower` is of the whole picture's.
                 let frame = crate::config::live().developer.city_frame;
                 let middle = frame.filter(|f| (0.3..=0.8).contains(f)).unwrap_or(match () {
+                    // Over its repository's name.
+                    _ if floor == Floor::Curtain => 0.45,
                     _ if centred => 0.5,
-                    _ if foot > px(0.) => 0.5 + scene::FOOT_LOWER,
-                    _ => 0.5 + scene::LOWER,
+                    _ if foot > px(0.) => 0.5 + space::FOOT_LOWER,
+                    _ => 0.5 + space::LOWER,
                 });
                 let share = |v: Pixels| f32::from(v) / h.max(1.);
-                let (lower, room) = scene::framed(middle, share(head), share(foot));
+                let (lower, room) = space::framed(middle, share(head), share(foot));
                 // Not the roof of the folder it showed before, a file of that name there.
                 let same = place.of.as_ref() == Some(&dir);
                 let open = place.roof.as_ref().filter(|_| same).and_then(roof::Roof::lined);
@@ -2707,7 +2815,7 @@ impl Workspace {
                     glass: !crate::config::live().developer.city_opaque,
                     rest,
                     // Lights in the dark: none by day.
-                    synthwave: crate::config::live().city_synthwave.unwrap_or(true) && !crate::look::theme().is_light(),
+                    synthwave: synthwave(),
                     moving,
                     detail_at,
                     calm: crate::dial::calm(),
@@ -2715,13 +2823,16 @@ impl Workspace {
                     // None behind panes.
                     walls: !behind,
                     scale: (scale * 100.).round() as u32,
-                    kinds: true,
+                    close: floor == Floor::Curtain,
+                    // Under heat a roof is its heat's (`Boxes::for_city`).
+                    kinds: heat.is_none(),
                     dots,
                     changes: changes.clone(),
                     perched: perched.clone(),
                     worked: worked.clone(),
                     open,
                     ranges: ranges.clone(),
+                    heat: heat.clone(),
                 });
                 key = key.filter(|key| !small && key.size.0 > 0 && key.size.1 > 0);
                 // Another folder in the same place (the main window's tab switched): its own first
@@ -2736,7 +2847,7 @@ impl Workspace {
                 // Its plan come after its lattice waited: its city rises, once (none under Reduce
                 // Motion, nor after a frame of it was too slow).
                 // The rail's opens on a click, most often read by then: it rises too.
-                let first = (place.waited || floor == Floor::Rail) && place.first_ms.is_none() && place.rise.is_none();
+                let first = (place.waited || floor.apart()) && place.first_ms.is_none() && place.rise.is_none();
                 if read && key.is_some() && first && !crate::dial::calm() {
                     place.rise = Some(Clock::new(Anim::CityRise, pane_of(floor), RISE));
                 }
@@ -2791,7 +2902,7 @@ impl Workspace {
                         floor,
                         hints,
                         &floating,
-                        &pulls,
+                        (&pulls, &layered),
                         &running,
                         &glimpses,
                         (cursor, &reviewed),
@@ -2850,6 +2961,7 @@ impl Workspace {
             .child(backdrop)
             .children(tour)
             .children(tools)
+            .children(lines)
             .children(self.roof_controls(floor, at, cx))
             .children(self.city_card_body(at, cx))
             .into_any_element()
@@ -2953,7 +3065,7 @@ impl Workspace {
     }
 
     /// Whether `at`'s camera is on its way to the model's.
-    fn city_easing(&self, at: At) -> bool {
+    pub(crate) fn city_easing(&self, at: At) -> bool {
         self.city_ease.borrow().as_ref().is_some_and(|on| on.at == at)
     }
 
@@ -2976,12 +3088,12 @@ impl Workspace {
     }
 
     /// The camera a place's picture shows, where it is, and its fit: for the ground under the pointer.
-    fn city_camera(&self, floor: Floor, at: At) -> Option<(Camera, Bounds<Pixels>, scene::Fit)> {
+    fn city_camera(&self, floor: Floor, at: At) -> Option<(Camera, Bounds<Pixels>, space::Fit)> {
         self.city_camera_of(floor, &self.eased_view(at, self.model.city_view(at)))
     }
 
     /// `city_camera`, seen from `view`.
-    fn city_camera_of(&self, floor: Floor, view: &View) -> Option<(Camera, Bounds<Pixels>, scene::Fit)> {
+    fn city_camera_of(&self, floor: Floor, view: &View) -> Option<(Camera, Bounds<Pixels>, space::Fit)> {
         let drawn = self.city_drawn.borrow();
         let place = drawn.places.get(&floor)?;
         let fit = drawn.fitted(place)?.scene.fit?;
@@ -3250,6 +3362,7 @@ impl Workspace {
     /// The button went up: the drag ends where it is. A left click that never moved on a
     /// building asks for its diff (`review`: the core opens it if the file is in the change).
     pub(crate) fn city_release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.floor_release(window, cx);
         match self.city_drag.take() {
             Some(drag) if drag.moving => self.city_step(drag.at, CameraStep::Let, window, cx),
             Some(drag) if drag.button == MouseButton::Left => {
@@ -3264,8 +3377,10 @@ impl Workspace {
                             }
                             return;
                         }
-                        // Not committed: no diff has it, so its file, there.
-                        Some(roof::Spot::Edit(lines, None)) => {
+                        // Not committed: no diff has it but the code view's, so its file, there.
+                        Some(roof::Spot::Edit(lines, None))
+                            if drag.at != At::Rail || !self.model.city_changed(At::Rail, &id) =>
+                        {
                             let open = Action::CityOpen { at: drag.at, id, folder: false, lines: Some(lines) };
                             self.dispatch(open, self.input, window, cx);
                             return;
@@ -3392,6 +3507,9 @@ impl Workspace {
     /// A pinch at `position`, `nearer` times nearer (the native hook's: GPUI has none), over the
     /// city of this window it is on, not over its hints. The user's alone.
     pub(crate) fn city_pinch(&mut self, position: Point<Pixels>, nearer: f32, window: &Window, cx: &mut Context<Self>) {
+        if self.floor_pinch(position, nearer, window, cx) {
+            return;
+        }
         let id = window.window_handle().window_id();
         let found = {
             let drawn = self.city_drawn.borrow();
@@ -3430,7 +3548,9 @@ impl Workspace {
             let made = drawn.picture(place);
             let bar = |p: Option<Point<Pixels>>| p.and_then(|p| ranges::bar_under(made?, p, place.bounds));
             let pull = |p: Option<Point<Pixels>>| p.and_then(|p| pulls::under(&place.pulls, p));
+            let own = |p: Option<Point<Pixels>>| p.and_then(|p| pins::under(&place.own_pins, p));
             let icon_changed = icon(place.pointer) != icon(pointer)
+                || own(place.pointer) != own(pointer)
                 || pull(place.pointer) != pull(pointer)
                 || tile(place.pointer) != tile(pointer)
                 || dot(place.pointer) != dot(pointer)
@@ -3470,6 +3590,15 @@ impl Workspace {
                     window,
                     cx,
                 );
+                return;
+            }
+            // A dot of a layer of `config.ts`: its page or file; of several, a menu of them.
+            if let Some(act) = self.city_pin_click(city, at, e.modifiers.platform) {
+                cx.stop_propagation();
+                match act {
+                    Action::RowMenu { row, .. } => self.open_row_menu_at(row, at, window, cx),
+                    act => drop(self.dispatch(act, self.input, window, cx)),
+                }
             }
             return;
         };
@@ -3552,9 +3681,11 @@ impl Workspace {
             .map(|at| (self.floor_of(at), at))
             .collect();
         floors.sort_by_key(|(floor, _)| match floor {
-            Floor::Main => (0, 0),
+            Floor::Main => (0, 1),
             Floor::Pane(id) => (1, *id),
             Floor::Rail => (2, 0),
+            // Over all the rest.
+            Floor::Curtain => (0, 0),
         });
         // The first that drew a picture, else the first laid out.
         let drawn = self.city_drawn.borrow();
@@ -3565,6 +3696,7 @@ impl Workspace {
             floors.iter().find(painted).or_else(|| floors.iter().find(|(floor, _)| drawn.places.contains_key(floor)));
         let Some((floor, at)) = first else { return serde_json::Value::Null };
         let mut snapshot = drawn.snapshot(*floor, self.city.came);
+        snapshot["layers"] = self.city_layers_json(*at);
         snapshot["read_us"] = self.city.read_us.into();
         // The places too small for a city, drawing their lattice.
         let small = floors.iter().filter(|(floor, _)| drawn.places.get(floor).is_some_and(|place| place.small));
@@ -3926,6 +4058,7 @@ impl Workspace {
         let mut places = self.model.empty_places();
         places.extend(self.city_under.map(|(pane, _)| At::Pane(pane)).filter(|at| !places.contains(at)));
         places.extend(self.model.behind_tab().map(At::Tab));
+        places.extend(self.curtain_lifting_city().map(|_| At::Curtain));
         places
     }
 
@@ -3963,6 +4096,7 @@ impl Workspace {
             At::Tab(tab) => self.model.behind_tab() != Some(tab),
             At::Rail => self.model.rail_page() == Some(ottospace_core::model::rail_review::Page::City),
             At::Pane(_) => true,
+            At::Curtain => false,
         }
     }
 
@@ -3978,6 +4112,7 @@ impl Workspace {
         self.model.city_at(at).or_else(|| match at {
             At::Pane(pane) => under(pane),
             At::Tab(tab) if self.model.behind_tab() == Some(tab) => self.model.city_behind().map(|(_, city)| city),
+            At::Curtain => self.curtain_lifting_city().map(|(_, dir)| self.model.city_in(at, dir)),
             At::Tab(_) | At::Rail => None,
         })
     }
@@ -4019,7 +4154,7 @@ impl Workspace {
         transparent.then(|| background_around(self.city_drawn.clone()))
     }
 
-    /// The side rail's backdrop's, in its own window. None in the main one (a test run).
+    /// The side rail's backdrop's, or the Curtain's, in its own window. None in the main one (a test run).
     pub(crate) fn rail_background(&self, window: &Window) -> Option<AnyElement> {
         // Opened again by this frame's city, if it draws one.
         self.city_drawn.borrow_mut().live_shown.clear();
@@ -4075,6 +4210,7 @@ fn on(floor: Floor) -> serde_json::Value {
         Floor::Pane(id) => serde_json::json!({ "pane": id }),
         Floor::Main => serde_json::json!("tab"),
         Floor::Rail => serde_json::json!("rail"),
+        Floor::Curtain => serde_json::json!("curtain"),
     }
 }
 
@@ -4094,7 +4230,7 @@ fn ground(camera: &Camera, b: Bounds<Pixels>, p: Point<Pixels>) -> Option<[f32; 
 }
 
 /// `p` as shares of `b`, from its top left.
-fn shares(b: Bounds<Pixels>, p: Point<Pixels>) -> [f32; 2] {
+pub(crate) fn shares(b: Bounds<Pixels>, p: Point<Pixels>) -> [f32; 2] {
     let share = |v: Pixels, from: Pixels, size: Pixels| f32::from(v - from) / f32::from(size);
     [share(p.x, b.left(), b.size.width), share(p.y, b.top(), b.size.height)]
 }
@@ -4130,7 +4266,7 @@ fn paint(
     floor: Floor,
     hints: Bounds<Pixels>,
     floating: &[Floating],
-    pulls: &pulls::Pulls,
+    (pulls, own): (&pulls::Pulls, &pins::Pins),
     running: &[String],
     glimpses: &[Glimpse],
     (cursor, reviewed): (Option<&str>, &Reviewed),
@@ -4155,6 +4291,7 @@ fn paint(
     let asked_view = place.asked.as_ref().map(|key| key.view);
     let was = std::mem::take(&mut place.icons);
     place.pulls.clear();
+    place.own_pins.clear();
     let mut glimmer = std::mem::take(&mut place.glimmer);
     let arcs = place.arcs.clone();
     let (waited, mut fade, first_ms, laid) = (place.waited, place.fade.take(), place.first_ms, place.since);
@@ -4243,7 +4380,7 @@ fn paint(
         // the hints' words are dark.
         let panel = match crate::look::theme().is_light() {
             true => Hsla::from(rgb(theme::BACKGROUND)).opacity(0.5),
-            false => Hsla::from(rgb(crate::city_gpu::on_ground(0))).opacity(0.25),
+            false => Hsla::from(rgb(crate::boxes_gpu::on_ground(0))).opacity(0.25),
         };
         window.paint_quad(fill(hints.dilate(px(HINTS_PAD)), panel).corner_radii(px(theme::RADIUS_MD)));
     }
@@ -4377,6 +4514,11 @@ fn paint(
     // Painted after every beam (the cursor's too): no beam crosses a name.
     let mut pin_labels: Vec<(gpui::ShapedLine, [f32; 4])> = Vec::new();
     // Also while the camera moves, as the dots: a name never blinks out mid-zoom.
+    // The picture's names (plinths, folders' billboards), which these keep clear of.
+    let signs = || {
+        (made.signs.iter().filter(|s| !city_walls::hidden(&made.scene, s)))
+            .map(|s| [s.rect[0] * w, s.rect[1] * h, s.rect[2] * w, s.rect[3] * h])
+    };
     if pinned && !behind {
         // The review list's selected file first, its own name even among others; then the largest.
         let selected = cursor.and_then(|id| cursor_member(made, id));
@@ -4408,13 +4550,10 @@ fn paint(
             let o = [at[0] - f32::from(bounds.origin.x), at[1] - f32::from(bounds.origin.y)];
             [o[0] - r, o[1] - r, 2. * r, 2. * r]
         });
-        // The picture's names too (plinths, folders' billboards).
-        let signs = (made.signs.iter().filter(|s| !city_walls::hidden(&made.scene, s)))
-            .map(|s| [s.rect[0] * w, s.rect[1] * h, s.rect[2] * w, s.rect[3] * h]);
         let taken: Vec<[f32; 4]> = (avoid.iter().copied())
             .chain(names.iter().map(|(.., b)| local(*b)))
             .chain(dot_rects)
-            .chain(signs)
+            .chain(signs())
             .collect();
         let placed: Vec<_> = (wanted.iter().zip(&lines).zip(city_labels::pins(&anchors, [w, h], &taken)))
             .filter_map(|((d, line), r)| Some((d, line, r?)))
@@ -4515,6 +4654,16 @@ fn paint(
         arcs::paint(&mut arcs.borrow_mut(), made, small, bounds, clear, window, cx, &shape);
     }
     let pins = pin_labels.len();
+    let layered = !own.is_empty() && !behind && made.key.rise >= 1000;
+    // What the layers' names keep clear of: every name drawn. With none on, no sign is looked at.
+    let named: Vec<[f32; 4]> = match layered {
+        true => (avoid.iter().copied())
+            .chain(names.iter().map(|(.., b)| local(*b)))
+            .chain(pin_labels.iter().map(|(_, r)| *r))
+            .chain(signs())
+            .collect(),
+        false => Vec::new(),
+    };
     for (line, r) in pin_labels {
         let label = Bounds { origin: bounds.origin + point(px(r[0]), px(r[1])), size: gpui::size(px(r[2]), px(r[3])) };
         window.paint_quad(
@@ -4565,6 +4714,11 @@ fn paint(
     let pointer = pointer.filter(|at| !clear.dilate(px(CLEAR)).contains(at));
     // The pull requests, under the agents: none behind panes, nor over a city still rising.
     let open = pointer.filter(|at| !was.iter().any(|icon| icon.hit(*at)));
+    // Under those, the pins of `config.ts`'s layers.
+    let own_pins = match layered {
+        true => pins::paint(drawn.places.get(&floor), made, own, open, &named, bounds, window, cx, &shape),
+        false => Vec::new(),
+    };
     let (pull_icons, pull_name) = match !behind && made.key.rise >= 1000 {
         true => pulls::paint(made, pulls, open, bounds, window, cx, &shape),
         false => Default::default(),
@@ -4581,7 +4735,12 @@ fn paint(
     if let Some((pull, name)) = over_pull.zip(pull_name) {
         name_agent(pull.rect, &name, None, bounds, window, cx, &shape);
     }
-    let over_pull = over_pull.is_some();
+    let over_own = own_pins.iter().find(|dot| dot.hovered()).filter(|_| hovered_agent.is_none() && over_pull.is_none());
+    if let Some(dot) = over_own {
+        pins::name(own, dot, bounds, window, cx, &shape);
+    }
+    // Either wins over what is under it.
+    let over_pull = over_pull.is_some() || over_own.is_some();
     // A dot under the pointer names its files, over the box under it.
     let over_dot = pointer.and_then(|p| dot_under(&change_dots, p)).filter(|_| hovered_agent.is_none() && !over_pull);
     if let Some((dot, at)) = over_dot.and_then(|k| change_dots.get(k)) {
@@ -4642,7 +4801,7 @@ fn paint(
         (place.goto_lit, place.goto_beams, place.goto_selected) = (goto_lit, goto_beams, goto_selected);
         (place.fade, place.first_ms, place.fell_back) = (fade, first_ms, false);
         (place.icons, place.hovered_agent, place.glimmer) = (icons, hovered_agent, glimmer);
-        place.pulls = pull_icons;
+        (place.pulls, place.own_pins) = (pull_icons, own_pins);
     }
 }
 
@@ -4662,7 +4821,11 @@ fn shown_for(made: &Made, mut i: usize) -> Option<usize> {
 /// The box of the atlas place `id`, drawn or not: an effect keeps it, and is drawn on whatever
 /// box stands for it then (`shown_for`).
 fn box_of(made: &Made, id: &str) -> Option<usize> {
-    let at = made.plan.index(id)?;
+    box_at(made, made.plan.index(id)?)
+}
+
+/// `box_of`, of the atlas place at `at`.
+fn box_at(made: &Made, at: usize) -> Option<usize> {
     // The folders' boxes (the ground first), then the buildings, each in the places' order (`scene::layout`).
     let folder = |place: usize| made.plan.places[place].group;
     let blocks = &made.scene.blocks;
@@ -4674,8 +4837,13 @@ fn box_of(made: &Made, id: &str) -> Option<usize> {
 /// The box of the file `file`, never of a folder that stands where it was: one that shares a folder's name has
 /// `/` after its id (`atlas::repo`).
 fn building_of(made: &Made, file: &str) -> Option<usize> {
-    let is_file = |i: &usize| made.scene.blocks[*i].place.is_some_and(|at| !made.plan.places[at].group);
-    [file, &format!("{file}/")].into_iter().find_map(|id| box_of(made, id).filter(is_file))
+    box_at(made, file_at(&made.plan, file)?)
+}
+
+/// `building_of`, its place in the plan.
+fn file_at(plan: &Atlas, file: &str) -> Option<usize> {
+    let ids = [file, &format!("{file}/")].map(|id| plan.index(id));
+    ids.into_iter().flatten().find(|at| !plan.places[*at].group)
 }
 
 /// The agents' reads and searches (`Glimpse`), each played once, on the picture as it is (no
@@ -5774,6 +5942,10 @@ fn beacon(
             text.push_str(&format!(" · +{} −{}", file.added, file.removed));
         }
     }
+    // Its hottest, in its layer's words.
+    if let Some(warm) = made.key.heat.as_ref().filter(|_| !folder).and_then(|heat| heat.0.of(&place.id)) {
+        text.push_str(&format!(" · {}", warm.said));
+    }
     let line = loop {
         let line = shape(&text, colour, theme::TEXT_XS, window);
         let count = text.chars().count();
@@ -6121,6 +6293,7 @@ mod tests {
             live: false,
             walls: false,
             scale: 100,
+            close: false,
             kinds: false,
             dots: false,
             changes: Changes::default(),
@@ -6128,6 +6301,7 @@ mod tests {
             worked: Vec::new(),
             open: None,
             ranges: None,
+            heat: None,
         };
         let mut place = Place { asked: Some(key(1)), newest: Some(key(0)), ..Place::default() };
         place.forget_older(|k| *k == key(1));
@@ -6229,7 +6403,7 @@ mod tests {
             synthwave: false,
             rise: 1000,
             view: [0; 7],
-            lower: scene::LOWER.to_bits(),
+            lower: space::LOWER.to_bits(),
             room: [0; 2],
             folders: Vec::new(),
             moving: false,
@@ -6239,6 +6413,7 @@ mod tests {
             // As the app draws it: names in the picture, at 2×, and roof caps by kind of file.
             walls: true,
             scale: 200,
+            close: false,
             kinds: true,
             dots: false,
             changes: Changes::default(),
@@ -6246,11 +6421,12 @@ mod tests {
             worked: Vec::new(),
             open: None,
             ranges: None,
+            heat: None,
         };
         // The one-off stages apart: layout, folder colours, boxes (as `make` does them once).
         let ms = |t: Instant| t.elapsed().as_secs_f64() * 1e3;
         let t = Instant::now();
-        let layout = scene::layout(plan, &[], w as f32 / h as f32, scene::LOWER);
+        let layout = scene::layout(plan, &[], w as f32 / h as f32, space::LOWER);
         let layout_ms = ms(t);
         let t = Instant::now();
         let tints = city_colours::tints(plan, &layout.blocks, &FolderColours::built_in());
@@ -6428,7 +6604,7 @@ mod tests {
                 let v = View::default();
                 bits(&v)
             },
-            lower: scene::LOWER.to_bits(),
+            lower: space::LOWER.to_bits(),
             room: [0; 2],
             folders: Vec::new(),
             moving: false,
@@ -6437,6 +6613,7 @@ mod tests {
             live: false,
             walls: true,
             scale: 200,
+            close: false,
             kinds: true,
             dots: false,
             changes: Changes::default(),
@@ -6444,6 +6621,7 @@ mod tests {
             worked: Vec::new(),
             open: None,
             ranges: None,
+            heat: None,
         };
         assert!(key.grid());
         let (made, _) =
@@ -6451,7 +6629,7 @@ mod tests {
                 .expect("the grid's picture");
         assert_eq!(made.scene.blocks.len(), 1, "its ground alone");
         let picture = gpu.render(&made.scene, 400, 250, 1., true, &[]).expect("drawn");
-        let bg = crate::city_gpu::rgb(crate::look::on_dark::hex(theme::BACKGROUND)).map(|c| (c * 255.).round() as i32);
+        let bg = crate::boxes_gpu::rgb(crate::look::on_dark::hex(theme::BACKGROUND)).map(|c| (c * 255.).round() as i32);
         let lit = picture.bgra.chunks(4).filter(|p| (i32::from(p[1]) - bg[1]).abs() > 8).count();
         assert!(lit > 1000, "grid lines drawn: {lit} pixels");
     }
@@ -6476,7 +6654,7 @@ mod tests {
             synthwave: false,
             rise: 1000,
             view: [0; 7],
-            lower: scene::LOWER.to_bits(),
+            lower: space::LOWER.to_bits(),
             room: [0; 2],
             folders: Vec::new(),
             moving: false,
@@ -6485,6 +6663,7 @@ mod tests {
             live: false,
             walls: false,
             scale: 100,
+            close: false,
             kinds: false,
             dots: false,
             changes: Changes::default(),
@@ -6492,6 +6671,7 @@ mod tests {
             worked: Vec::new(),
             open: None,
             ranges: None,
+            heat: None,
         };
         let mut last = Layouts::new();
         let mut detail = None;

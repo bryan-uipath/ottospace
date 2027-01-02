@@ -45,14 +45,21 @@ pub enum Floor {
     Pane(PaneId),
     /// The side rail's code backdrop.
     Rail,
+    /// The Curtain, on the prompt's display.
+    Curtain,
 }
 
 impl Floor {
+    /// Drawn in a window of its own, not the main one.
+    pub(crate) fn apart(self) -> bool {
+        matches!(self, Floor::Rail | Floor::Curtain)
+    }
+
     /// The empty place it draws (`empty::empty`): a pane alone in its tab is as the tab.
     pub(crate) fn surface(self, model: &ottospace_core::Model) -> Surface {
         match self {
             Floor::Pane(id) => model.empty_surface(id),
-            Floor::Main | Floor::Rail => Surface::Tab,
+            Floor::Main | Floor::Rail | Floor::Curtain => Surface::Tab,
         }
     }
 }
@@ -320,7 +327,7 @@ fn empty_hints(on_home: bool, folder: bool) -> &'static [empty::Hint] {
 
 impl Workspace {
     /// An empty pane: the one empty state, as an empty tab's.
-    /// Its key caps just above the middle, `above` over them (why a mark left it empty), and the
+    /// Its key caps just above the middle, `above` over them (why it was left empty), and the
     /// lattice behind, none in a pane too small for it (`empty::SMALL`). `held`: the modifiers
     /// down now.
     pub(crate) fn render_empty(
@@ -333,7 +340,7 @@ impl Workspace {
         let surface = floor.surface(&self.model);
         let (prefix, pane) = match floor {
             Floor::Pane(id) => (format!("empty:{id}"), Some(id)),
-            Floor::Main | Floor::Rail => ("home".to_string(), None),
+            Floor::Main | Floor::Rail | Floor::Curtain => ("home".to_string(), None),
         };
         let (view, drawn) = (cx.entity_id(), &self.home);
         let folder = self.model.empty_folder(self.at_of(floor)).is_some();
@@ -396,7 +403,7 @@ impl Workspace {
         match floor {
             Floor::Main => self.model.layout.as_ref().is_none(),
             Floor::Pane(id) => self.model.tab_of(id) == Some(tab),
-            Floor::Rail => false,
+            Floor::Rail | Floor::Curtain => false,
         }
     }
 

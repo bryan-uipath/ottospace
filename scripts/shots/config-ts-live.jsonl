@@ -1,0 +1,13 @@
+# Live status bar items of `config.ts` (`config_ts` flag), in the process that stays up, by the app's own bun: two of the Mac's load, and one that loops.
+{"env":{"OTTOSPACE_FEATURES":"config_ts","OTTOSPACE_SYSTEM_USAGE":"{\"cpu\":41,\"cores\":[97,92,71,64,38,22,14,11],\"gpu\":8,\"memory\":62}"}}
+{"cmd":"split","kind":"empty"}
+{"until":"config_ts.items.1.read","is":true}
+{"until":"config_ts.items.2.failed","is":true}
+{"settle":400}
+{"shot":"live"}
+{"hover":{"rect":"config_ts.items.1.rect"}}
+{"settle":800}
+{"shot":"hover"}
+{"hover":{"rect":"config_ts.items.2.rect"}}
+{"settle":800}
+{"shot":"stopped"}

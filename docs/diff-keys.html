@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ottospace · Diff keys</title>
+<style>
+  /* One Letter or A4 page, black on white: ⌘P. */
+  @page { margin: 12mm; }
+  * { box-sizing: border-box; }
+  body { margin: 0 auto; padding: 20px; max-width: 780px; background: #fff; color: #111;
+         font: 12.5px/1.35 -apple-system, "SF Pro Text", system-ui, sans-serif; }
+  header { display: flex; align-items: baseline; justify-content: space-between; border-bottom: 2px solid #111; padding-bottom: 6px; }
+  h1 { font-size: 21px; margin: 0; }
+  header span, footer { color: #555; }
+  main { columns: 2; column-gap: 26px; margin-top: 12px; }
+  section { break-inside: avoid; margin-bottom: 14px; }
+  h2 { font-size: 11px; letter-spacing: .07em; text-transform: uppercase; margin: 0 0 3px; }
+  dl { margin: 0; display: grid; grid-template-columns: 104px 1fr; }
+  dt, dd { margin: 0; padding: 4px 0; border-top: 1px solid #ddd; }
+  kbd { font: 600 12px ui-monospace, "SF Mono", Menlo, monospace; border: 1px solid #999; border-radius: 4px; padding: 0 5px; white-space: nowrap; }
+  footer { border-top: 1px solid #111; padding-top: 6px; font-size: 11px; }
+  @media print { body { padding: 0; max-width: none; } }
+</style>
+</head>
+<body>
+<header><h1>Diff keys</h1><span>ottospace · next is <kbd>]</kbd>, previous is <kbd>[</kbd></span></header>
+<main>
+<section><h2>Go</h2><dl>
+  <dt><kbd>]c</kbd> <kbd>[c</kbd></dt><dd>Next, previous change. In a Review, past the last one: again for the next file</dd>
+  <dt><kbd>]f</kbd> <kbd>[f</kbd></dt><dd>Next, previous file (Review, second display)</dd>
+  <dt><kbd>]s</kbd> <kbd>[s</kbd></dt><dd>Up, down the stack: the pull request over, under this one. The file stays</dd>
+  <dt><kbd>g</kbd> <kbd>a</kbd></dt><dd>The whole stack as one change; again, back to one</dd>
+  <dt><kbd>]k</kbd> <kbd>[k</kbd></dt><dd>Next, previous commit of the change (second display, Code)</dd>
+  <dt><kbd>Space</kbd></dt><dd>File done, on to the next not done (Review)</dd>
+  <dt><kbd>]n</kbd> <kbd>[n</kbd></dt><dd>Next, previous comment, other files too</dd>
+  <dt><kbd>gs</kbd></dt><dd>Pick a folder, type or function from the header</dd>
+</dl></section>
+<section><h2>Move the caret</h2><dl>
+  <dt><kbd>j</kbd> <kbd>k</kbd></dt><dd>A line down, up (<kbd>10j</kbd>: ten)</dd>
+  <dt><kbd>⌃D</kbd> <kbd>⌃U</kbd></dt><dd>Half a page down, up</dd>
+  <dt><kbd>gg</kbd> <kbd>G</kbd></dt><dd>Top, end</dd>
+  <dt><kbd>/</kbd> <kbd>n</kbd> <kbd>N</kbd></dt><dd>Search, next, previous</dd>
+</dl></section>
+<section><h2>See</h2><dl>
+  <dt><kbd>gb</kbd></dt><dd>The file before, or after</dd>
+  <dt><kbd>za</kbd></dt><dd>Fold or open the unchanged lines here</dd>
+  <dt><kbd>zM</kbd> <kbd>zR</kbd></dt><dd>Only the changes, the whole file</dd>
+  <dt><kbd>go</kbd></dt><dd>Moved code: where it came from or went</dd>
+  <dt><kbd>gw</kbd></dt><dd>Hide or show white space changes</dd>
+  <dt><kbd>⌥Z</kbd></dt><dd>Wrap long lines, or not</dd>
+</dl></section>
+<section><h2>Write a comment</h2><dl>
+  <dt><kbd>c</kbd></dt><dd>On the change <kbd>]c</kbd> went to, else the caret's line</dd>
+  <dt><kbd>gm</kbd></dt><dd>On the caret's line, always</dd>
+  <dt><kbd>V</kbd> … <kbd>c</kbd></dt><dd>On the lines you pick (<kbd>V</kbd>, move, <kbd>c</kbd>)</dd>
+  <dt><kbd>⇥</kbd></dt><dd><b>Who it is for:</b> Agent → Note (only you) → the pull request; on a whole stack, each that shows the line, the last that changed it first</dd>
+  <dt><kbd>↵</kbd></dt><dd>Keep it (<kbd>⇧↵</kbd>: a new line)</dd>
+  <dt><kbd>⌃G</kbd></dt><dd>A bigger box, and back</dd>
+</dl></section>
+<section><h2>On a comment</h2><dl>
+  <dt><kbd>r</kbd></dt><dd>Answer</dd>
+  <dt><kbd>⇥</kbd></dt><dd>Change who it is for, until sent</dd>
+  <dt><kbd>gp</kbd></dt><dd>Write it up for the pull request</dd>
+  <dt><kbd>R</kbd></dt><dd>Resolve on GitHub, or reopen</dd>
+  <dt><kbd>za</kbd></dt><dd>Collapse, or open</dd>
+  <dt><kbd>x</kbd></dt><dd>Close (Undo for a few seconds)</dd>
+</dl></section>
+<section><h2>Send</h2><dl>
+  <dt><kbd>⌘↵</kbd></dt><dd>Your comments to the agent</dd>
+  <dt>Submit review…</dt><dd>In the diff's foot: those for the pull request, as one review on GitHub (whole stack: one per pull request). It asks first</dd>
+</dl></section>
+</main>
+<footer>On a second display, click the diff to give it the keyboard; Esc gives it back. The pull request as a target needs <b>pr_threads</b> and <b>pr_post</b> on in Features…</footer>
+</body>
+</html>

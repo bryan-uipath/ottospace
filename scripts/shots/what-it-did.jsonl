@@ -1,0 +1,38 @@
+# What a task's agent did in the desktop's windows, from the task's menu: a made-up audit of a made-up Studio,
+# stepped with → (a field filled, a refusal, a press behind the Curtain, a read with no picture); then the acts alone.
+{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"desktop_apps"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"Build the invoice flow"}
+{"section":"tasks"}
+{"settle":1500}
+{"click":"task:1","at":[0.3,0.5],"button":"right"}
+{"settle":500}
+{"shot":"menu"}
+{"click":"row-menu:1"}
+{"settle":2000}
+{"shot":"read"}
+{"cmd":"key","keys":"right","as":"user"}
+{"cmd":"key","keys":"right","as":"user"}
+{"settle":800}
+{"shot":"filled"}
+{"cmd":"key","keys":"right","as":"user"}
+{"settle":800}
+{"shot":"refused"}
+{"cmd":"key","keys":"right","as":"user"}
+{"settle":800}
+{"shot":"behind"}
+{"cmd":"key","keys":"right","as":"user"}
+{"cmd":"key","keys":"right","as":"user"}
+{"cmd":"key","keys":"right","as":"user"}
+{"settle":800}
+{"shot":"no-picture"}
+{"cmd":"key","keys":"left","as":"user"}
+{"cmd":"key","keys":"left","as":"user"}
+{"cmd":"key","keys":"left","as":"user"}
+{"cmd":"key","keys":"left","as":"user"}
+{"cmd":"key","keys":"left","as":"user"}
+{"cmd":"split","kind":"empty"}
+{"cmd":"focus","pane":1}
+{"cmd":"split","kind":"empty"}
+{"settle":1500}
+{"shot":"narrow"}

@@ -21,5 +21,8 @@ for c in git_("log", "--since=12.months", "-n", "20000", "--no-renames", "--root
     kind = t[1].lower() if t else "fix" if FIX.search(subject) else "other"
     touched = [str(at[p]) for p in rest.lstrip("\n").split("\0") if p in at]
     if touched: commits.append(f"{when}\t{kind}\t{','.join(touched)}")
-open(sys.argv[1], "w").write("\n".join(f"{p}\t{n}" for p, n in files) + "\n\n" + "\n".join(commits) + "\n")
+# The folders keep the old name (docs/ai/taloplex/rename.md); the page shows the new one: crates/taloplex-core.
+shown = [(p.replace("ottospace", "taloplex"), n) for p, n in files]
+assert len({p for p, _ in shown}) == len(shown), "two files share a shown path"
+open(sys.argv[1], "w").write("\n".join(f"{p}\t{n}" for p, n in shown) + "\n\n" + "\n".join(commits) + "\n")
 print(len(files), "files", len(commits), "commits")

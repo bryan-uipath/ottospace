@@ -5,10 +5,11 @@
 use serde::{Deserialize, Serialize};
 
 use crate::edit::{Edit, Field};
+use crate::inline_input::{self, InlineInput, MAX_NAME};
 use crate::layout::Node;
-use crate::marks::{self, Extra, MAX_NAME, MarkInput, PaneRecord, RecordKind, TabRecord};
 use crate::model::{Action, Effect, Model, Origin, Owner, PaneId, Space};
 use crate::notice::{self, Notice};
+use crate::records::{self, Extra, PaneRecord, RecordKind, TabRecord};
 use crate::tasks::{NOTICE_MS, TaskId};
 
 pub type WorkbookId = u32;
@@ -283,7 +284,7 @@ impl Workbooks {
     /// `name`, or `name 2`, `name 3`: no two workbooks share a name.
     fn unique_name(&self, name: &str, but: Option<WorkbookId>) -> String {
         let taken = |name: &str| self.list.iter().any(|book| Some(book.id) != but && book.name == name);
-        marks::unique_name(name, "workspace", taken)
+        inline_input::unique_name(name, "workspace", taken)
     }
 
     /// Adds a workbook, with a name no other has. `id` 0: a new id.
@@ -486,7 +487,7 @@ impl Model {
         };
         let leaves = layout.as_ref().map(Node::leaves).unwrap_or_default();
         // A pane still waiting for its window or directory is saved as what it waits for, not as empty.
-        let waiting = |id: PaneId| self.marks.unfilled().iter().find(|empty| empty.pane == id);
+        let waiting = |id: PaneId| self.unfilled.iter().find(|empty| empty.pane == id);
         let record = |pane: &crate::model::Pane| match waiting(pane.id) {
             Some(empty) => PaneRecord { id: pane.id, ..empty.record.clone() },
             None => self.record(pane, cwds),
@@ -521,7 +522,7 @@ impl Model {
                 pane.extra.insert("history".into(), serde_json::json!(history));
             }
         }
-        let title = marks::kept_title(&tab.title, 256);
+        let title = records::kept_title(&tab.title, 256);
         let folder = tab.folder.clone();
         Some(TabRecord { title, task: None, focused, layout, panes, folder, stacks, extra: Extra::new() })
     }
@@ -538,7 +539,7 @@ impl Model {
     /// older layout's first space), numbered if another has it, else as + names one. Its uid is
     /// made from the clock and a count: no other workbook's.
     pub(crate) fn stray_workspace(&mut self, name: Option<String>) -> Owner {
-        let name = name.map(|name| marks::clean(&name)).filter(|name| !name.is_empty());
+        let name = name.map(|name| inline_input::clean(&name)).filter(|name| !name.is_empty());
         let name = name.map_or_else(|| self.free_name(), |name| self.workbooks.unique_name(&name, None));
         let uid = (0u64..).map(|n| format!("{:012x}{:04x}", self.now & 0xffff_ffff_ffff, n & 0xffff));
         let uid = uid.take(0x1_0000).find(|uid| !self.workbooks.holds(uid)).unwrap_or_default();
@@ -572,17 +573,17 @@ impl Model {
 
     /// Starts typing a workbook's name, all selected.
     pub(crate) fn workbook_edit(&mut self, id: WorkbookId) {
-        let may = |book: &&Workbook| book.closing.is_none() && self.mark_input_may_start();
+        let may = |book: &&Workbook| book.closing.is_none() && self.inline_may_start();
         let Some(book) = self.workbooks.get(id).filter(may) else { return };
         let mut text = Field::new(&book.name, MAX_NAME);
         text.apply(Edit::SelectAll);
-        self.mark_input = Some(MarkInput::Workbook { workbook: id, text });
+        self.inline_input = Some(InlineInput::Workbook { workbook: id, text });
     }
 
     /// Keeps a typed name, unless it is empty once cleaned. The tab that opened under its old
     /// name takes the new one.
     pub(crate) fn workbook_rename(&mut self, id: WorkbookId, name: &str) {
-        let name = marks::clean(name);
+        let name = inline_input::clean(name);
         if name.is_empty() {
             return;
         }
@@ -621,14 +622,14 @@ impl Model {
         let Some(book) = self.workbooks.get_mut(id).filter(open) else { return };
         book.closing = Some(until);
         self.workbooks.offer = Some(Offer { id, until });
-        if matches!(&self.mark_input, Some(MarkInput::Workbook { workbook, .. }) if *workbook == id) {
-            self.mark_input = None;
+        if matches!(&self.inline_input, Some(InlineInput::Workbook { workbook, .. }) if *workbook == id) {
+            self.inline_input = None;
         }
     }
 
     /// Whether `action` would bring a closing workspace back or change what it keeps for its Undo:
     /// a tab of it selected or closed; a pane of it focused, entered, closed or moved,
-    /// or one moved into it; a mark in it gone to. Refused from a client (`CLOSING`); any other
+    /// or one moved into it. Refused from a client (`CLOSING`); any other
     /// step not the user's that puts it on the row is undone (`keep_closing`).
     pub(crate) fn touches_closing(&self, action: &Action) -> bool {
         let closing_space = |of: &Owner| matches!(of, Owner::Workbook { id } if self.workbooks.closing(*id));
@@ -642,10 +643,6 @@ impl Model {
             Action::Close { pane } => closing(pane.or(self.focused).and_then(of_pane)),
             Action::MovePane { pane, tab } => closing(Some(*tab)) || closing(pane.or(self.focused).and_then(of_pane)),
             Action::DropPane { source, target, .. } => closing(of_pane(*source)) || closing(of_pane(*target)),
-            Action::MarkGo { mark, .. } => {
-                let Some(mark) = self.marks.find(mark).and_then(|id| self.marks.get(id)) else { return false };
-                closing(self.mark_pane(mark).and_then(of_pane).or_else(|| self.mark_tab(mark)))
-            }
             _ => false,
         }
     }
@@ -698,7 +695,7 @@ impl Model {
         if !valid_uid(uid) || self.workbooks.holds(uid) {
             return None;
         }
-        let name = name.map(marks::clean).filter(|name| !name.is_empty()).unwrap_or_else(|| self.free_name());
+        let name = name.map(inline_input::clean).filter(|name| !name.is_empty()).unwrap_or_else(|| self.free_name());
         Some(self.workbooks.add(Workbook::new(uid.into(), name)))
     }
 
@@ -764,8 +761,8 @@ impl Model {
         let gone: Vec<WorkbookId> =
             self.workbooks.list.iter().filter(|book| stranded(book)).map(|book| book.id).collect();
         self.workbooks.list.retain(|book| !gone.contains(&book.id));
-        if matches!(&self.mark_input, Some(MarkInput::Workbook { workbook, .. }) if gone.contains(workbook)) {
-            self.mark_input = None;
+        if matches!(&self.inline_input, Some(InlineInput::Workbook { workbook, .. }) if gone.contains(workbook)) {
+            self.inline_input = None;
         }
     }
 
@@ -796,6 +793,61 @@ mod tests {
     const UID: &str = "9f3a61c2d4e5b708";
     const UID_2: &str = "1b7c0e9a55d2f346";
 
+    /// An empty workspace, named or not, closes once left; not one that holds a terminal, whose name is being
+    /// typed, or never yet on show (a client's, about to be filled). Nor is one on show.
+    #[test]
+    fn an_empty_workspace_closes_once_left() {
+        let tick = |m: &mut Model| {
+            assert!(m.due(m.now) || m.spent_spaces().is_empty(), "the shell looks at once");
+            m.update(Action::Tick { now: m.now }.sent_by(Origin::System));
+        };
+        let home = Action::SpaceOpen { space: Owner::Home };
+        let mut m = Model::default();
+        m.update(Action::WorkbookNew { uid: UID.into() });
+        let id = m.workbooks.list[0].id;
+        m.workbooks.list[0].name = "Budget".into();
+        tick(&mut m);
+        assert_eq!(names(&m), ["Budget"], "on show");
+        m.update(home.clone());
+        m.inline_input = Some(InlineInput::Workbook { workbook: id, text: Field::default() });
+        assert_eq!(m.spent_spaces(), [], "its name is being typed");
+        m.inline_input = None;
+        tick(&mut m);
+        assert!(names(&m).is_empty() && m.space_tabs(&Owner::Workbook { id }).is_empty());
+        assert_eq!(m.workbooks.notice(), None, "nothing is said");
+        // A terminal in it.
+        m.update(Action::WorkbookNew { uid: UID.into() });
+        m.update(Action::Split { axis: Right, kind: Kind::Terminal });
+        m.update(home);
+        tick(&mut m);
+        assert_eq!(names(&m).len(), 1);
+        // One not seen yet.
+        let book = m.workbooks.add(Workbook::new(UID_2.into(), "Later".into()));
+        let of = Owner::Workbook { id: book };
+        m.spaces.push(crate::model::Space::new(of.clone()));
+        assert_eq!(m.spent_spaces(), []);
+        m.spaces.iter_mut().filter(|space| space.of == of).for_each(|space| space.seen = true);
+        assert_eq!(m.spent_spaces(), [of.clone()]);
+        // A window on its way there, and a question on show: it waits.
+        let (axis, tab_of) = (Right, Some(of.clone()));
+        m.new_window =
+            Some(crate::model::NewWindowWait { app: "Notes".into(), since: 0, axis, tab_of, tab: 0, beside: None });
+        assert_eq!(m.spent_spaces(), []);
+        m.new_window = None;
+        m.confirm = Some(crate::model::Confirm::default());
+        assert_eq!(m.spent_spaces(), []);
+        m.confirm = None;
+        // Bound to a task: with it, once done.
+        let task = m.tasks.add("plan".into(), 3, crate::tasks::State::NeedsYou);
+        m.workbooks.bind(book, Some(task));
+        m.spaces.iter_mut().filter(|space| space.of == of).for_each(|space| space.of = Owner::Task { id: task });
+        assert_eq!(m.spent_spaces(), []);
+        m.tasks.set_state(task, crate::tasks::State::Done);
+        assert_eq!(m.spent_spaces(), [Owner::Task { id: task }]);
+        m.close_spent_spaces(&mut Vec::new());
+        assert_eq!(m.workbooks.bound_to(task), None);
+    }
+
     fn names(m: &Model) -> Vec<&str> {
         m.workbooks.listed().map(|book| book.name.as_str()).collect()
     }
@@ -807,21 +859,21 @@ mod tests {
         m.update(Action::WorkbookNew { uid: UID.into() });
         m.update(Action::WorkbookEdit { workbook: 1 });
         m.update(Action::FieldEdit { edit: Edit::Insert("Maestro DRI".into()) });
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         assert_eq!((names(&m), m.tabs[m.active].title.as_str()), (vec!["Maestro DRI"], "Maestro DRI"));
         // A second workspace given the same name is numbered.
         m.update(Action::WorkbookNew { uid: UID_2.into() });
         m.update(Action::WorkbookEdit { workbook: 2 });
         m.update(Action::FieldEdit { edit: Edit::Insert("Maestro DRI".into()) });
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         assert_eq!(names(&m), ["Maestro DRI", "Maestro DRI 2"]);
         // Esc keeps the name it had; an empty name too.
         m.update(Action::WorkbookEdit { workbook: 2 });
         m.update(Action::FieldEdit { edit: Edit::Insert("x".into()) });
-        m.update(Action::MarkCancel);
+        m.update(Action::InlineCancel);
         m.update(Action::WorkbookEdit { workbook: 2 });
         m.update(Action::FieldEdit { edit: Edit::Insert(" ".into()) });
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         assert_eq!(names(&m), ["Maestro DRI", "Maestro DRI 2"]);
     }
 
@@ -839,13 +891,13 @@ mod tests {
         for (name, listed) in [("dri", ["dri", "Workspace 2"]), ("Workspace 3", ["Workspace 2", "Workspace 3"])] {
             m.update(Action::WorkbookEdit { workbook: 2 });
             m.update(Action::FieldEdit { edit: Edit::Insert(name.into()) });
-            m.update(Action::MarkSubmit);
+            m.update(Action::InlineSubmit);
             assert_eq!((m.tabs[m.active].title.as_str(), names(&m)), (name, listed.to_vec()));
         }
         // Again, from the new one: another, after it on the row. Nothing is offered back.
         m.update(Action::WorkbookNew { uid: UID_2.into() });
         assert_eq!((space(&m), m.workbooks.offered()), ((Owner::Workbook { id: 3 }, true, 1), None));
-        assert_eq!((names(&m), m.mark_input.is_none()), (vec!["Workspace 2", "Workspace 3", "Workspace 4"], true));
+        assert_eq!((names(&m), m.inline_input.is_none()), (vec!["Workspace 2", "Workspace 3", "Workspace 4"], true));
         let row: Vec<String> = m.spaces().iter().map(|space| m.space_title(&space.of)).collect();
         assert_eq!(row, ["Welcome", "Workspace 2", "Workspace 3", "Workspace 4"]);
         // No tab was taken: the first workspace's is as it was.
@@ -865,17 +917,12 @@ mod tests {
             m.update(Action::WorkbookEdit { workbook: 1 });
             let before = format!("{m:?}");
             // A client's key in the name being typed, its ↵ and its Esc, are refused as well.
-            let typed = [
-                Action::FieldEdit { edit: Edit::Insert("x".into()) },
-                Action::MarkSubmit,
-                Action::MarkBackspace,
-                Action::MarkCancel,
-                Action::MarkPrefix,
-            ];
+            let typed =
+                [Action::FieldEdit { edit: Edit::Insert("x".into()) }, Action::InlineSubmit, Action::InlineCancel];
             for action in typed {
                 assert_eq!(m.refusal(&action, origin), Some(USERS_ALONE), "{action:?}");
             }
-            m.update(Action::MarkCancel);
+            m.update(Action::InlineCancel);
             let own = [
                 Action::WorkbookNew { uid: UID_2.into() },
                 Action::SpaceOpen { space: Owner::Workbook { id: 1 } },
@@ -1181,7 +1228,7 @@ mod tests {
     }
 
     /// A tab of a workspace being closed selected again by the user: it is back on the
-    /// row, and its Undo is no longer offered. A client's selection, focus or mark is refused.
+    /// row, and its Undo is no longer offered. A client's selection, focus or entry is refused.
     #[test]
     fn a_closing_workspace_whose_tab_is_selected_is_back() {
         let mut m = Model::default();

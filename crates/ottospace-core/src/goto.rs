@@ -4,6 +4,7 @@
 
 use crate::commands::{hits, letters, lowered, score};
 use crate::compose::lower;
+use crate::pr_links::Link;
 use crate::tasks::{Group, TaskId};
 use crate::workbook::WorkbookId;
 
@@ -48,6 +49,10 @@ pub enum What {
     Open,
     /// The words it was filed with.
     Prompt,
+    /// A pull request of its own: `#12 Fix login · draft`.
+    Pr,
+    /// One its agent's commands only named: found by its number alone.
+    NamedPr,
 }
 
 impl What {
@@ -60,12 +65,15 @@ impl What {
             What::Folder => Some("folder"),
             What::Open => Some("open"),
             What::Prompt => Some("prompt"),
+            What::Pr => Some("PR"),
+            What::NamedPr => Some("works with"),
         }
     }
 
     fn tier(self) -> Tier {
         match self {
-            What::State | What::Project | What::Branch | What::Folder => Tier::Where,
+            What::State | What::Project | What::Branch | What::Folder | What::Pr => Tier::Where,
+            What::NamedPr => Tier::NamedPr,
             What::Open => Tier::Open,
             What::Prompt => Tier::Prompt,
         }
@@ -76,8 +84,11 @@ impl What {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Tier {
     Id,
+    /// The number of a pull request of its own.
+    Pr,
     Name,
     Where,
+    NamedPr,
     Open,
     Prompt,
     /// Its letters in order, apart, in the name.
@@ -99,13 +110,21 @@ impl Said {
         Said { what, lower: lower(&text), text }
     }
 
+    /// The number a pull request's words start with.
+    fn number(&self) -> Option<u32> {
+        self.text.strip_prefix('#')?.split(' ').next()?.parse().ok()
+    }
+
     /// Matched from a word's start alone: a few letters are inside some word of most prompts.
     fn starts(&self) -> bool {
-        matches!(self.what, What::State | What::Prompt)
+        matches!(self.what, What::State | What::Prompt | What::Pr)
     }
 
     fn has(&self, word: &[char]) -> bool {
-        places_of(&self.lower, word, self.starts()).next().is_some()
+        // A pull request's number is found whole, by its link (`PlaceRow::by`): here its title and state alone.
+        let from = if self.what == What::Pr { self.lower.iter().position(|c| *c == ' ') } else { Some(0) };
+        self.what != What::NamedPr
+            && from.is_some_and(|from| places_of(&self.lower[from..], word, self.starts()).next().is_some())
     }
 }
 
@@ -123,6 +142,8 @@ pub struct PlaceRow {
     pub state: Option<Group>,
     pub at: Option<u64>,
     pub said: Vec<Said>,
+    /// A task's pull requests, each with its words (`What::Pr`, `What::NamedPr`).
+    pub prs: Vec<(Link, Said)>,
 }
 
 impl PlaceRow {
@@ -133,6 +154,27 @@ impl PlaceRow {
     /// A task done or dismissed: ↵ looks at it, ⌘↵ takes it up again.
     pub fn past(&self) -> bool {
         self.state == Some(Group::Done)
+    }
+
+    /// The newest pull request of its own, and how many more it has: a stack's.
+    pub fn pr(&self) -> Option<(u32, usize)> {
+        let own = || self.prs.iter().filter(|(link, _)| link.own);
+        Some((own().map(|(link, _)| link.number).max()?, own().count() - 1))
+    }
+
+    /// The words `word` found it by at `tier`.
+    fn by(&self, tier: Tier, word: &[char]) -> Option<&Said> {
+        if matches!(tier, Tier::Pr | Tier::NamedPr) {
+            let word: String = word.iter().collect();
+            let (typed, name) = pr_typed(&word)?;
+            // `app#7`: its repository's name, where its link says one.
+            let named =
+                |link: &Link| name.zip(link.repo.as_deref()).is_none_or(|(n, r)| r.rsplit('/').next() == Some(n));
+            let is = |link: &Link| link.own == (tier == Tier::Pr) && link.same(&typed) && named(link);
+            return self.prs.iter().find(|(link, _)| is(link)).map(|(_, said)| said);
+        }
+        let prs = self.prs.iter().map(|(_, said)| said);
+        self.said.iter().chain(prs).find(|said| said.what.tier() == tier && said.has(word))
     }
 
     /// How well `words` find it, all of them, each anywhere: the worst word's tier, then the sum.
@@ -147,6 +189,9 @@ impl PlaceRow {
         if self.id().is_some_and(|id| typed.trim_start_matches('#') == id.to_string()) {
             return Some((Tier::Id, 0));
         }
+        if self.by(Tier::Pr, word).is_some() {
+            return Some((Tier::Pr, 0));
+        }
         if let Some(at) = places_of(name, word, false).next() {
             // The whole name, its start, a word's start, inside a word.
             let start = at == 0 || !name[at - 1].is_alphanumeric();
@@ -155,8 +200,8 @@ impl PlaceRow {
         if places_of(detail, word, false).next().is_some() {
             return Some((Tier::Where, 0));
         }
-        let said = self.said.iter().filter(|said| said.has(word));
-        if let Some(tier) = said.map(|said| said.what.tier()).min() {
+        let tiers = [Tier::Where, Tier::NamedPr, Tier::Open, Tier::Prompt];
+        if let Some(tier) = tiers.into_iter().find(|tier| self.by(*tier, word).is_some()) {
             return Some((tier, 0));
         }
         let short = word.len() <= MOST_SCORED && name.len() <= FUZZY_NAME;
@@ -180,7 +225,11 @@ impl PlaceRow {
                     lit.detail.extend(chars_of(&detail, word, false));
                 }
             }
-            let by = self.said.iter().find(|said| said.what.tier() == tier && said.has(word));
+            let by = self.by(tier, word);
+            // The number its row says; its words say more only with a title.
+            let shown = tier == Tier::Pr && by.is_some_and(|by| self.pr().is_some_and(|(n, _)| by.number() == Some(n)));
+            lit.pr |= shown;
+            let by = by.filter(|by| !shown || by.text.contains(' '));
             // The word hardest to see is the one explained.
             if let Some(by) = by.filter(|by| by.what.label().is_some() && hidden.is_none_or(|(was, ..)| was < tier))
                 && places_of(&detail, word, false).next().is_none()
@@ -202,6 +251,8 @@ impl PlaceRow {
 pub struct Lit {
     pub name: Vec<usize>,
     pub detail: Vec<usize>,
+    /// The number of the pull request the row says (`PlaceRow::pr`).
+    pub pr: bool,
     pub why: Option<Why>,
 }
 
@@ -211,6 +262,12 @@ pub struct Why {
     pub label: &'static str,
     pub text: String,
     pub hits: Vec<usize>,
+}
+
+/// The pull request a typed word names: its link pasted, `owner/name#7`, `7`; or `app#7`, with that name.
+fn pr_typed(word: &str) -> Option<(Link, Option<&str>)> {
+    let short = || word.rsplit_once('#').and_then(|(name, number)| Some((Link::parse(number)?, Some(name))));
+    Link::parse(word).map(|link| (link, None)).or_else(short)
 }
 
 /// `said` cut about `word`, with each of `words` in it lit.
@@ -432,7 +489,17 @@ mod tests {
     fn row(name: &str, detail: &str) -> PlaceRow {
         let place = Place::Checkout(format!("/code/{name}"));
         let (name, detail) = (name.into(), detail.into());
-        PlaceRow { place, name, detail, folder: None, current: false, state: None, at: None, said: Vec::new() }
+        PlaceRow {
+            place,
+            name,
+            detail,
+            folder: None,
+            current: false,
+            state: None,
+            at: None,
+            said: Vec::new(),
+            prs: Vec::new(),
+        }
     }
 
     fn task(id: TaskId, name: &str, detail: &str, said: &[(What, &str)]) -> PlaceRow {
@@ -497,6 +564,49 @@ mod tests {
         assert_eq!(names(&goto, "fana.dev"), ["Gateway timeouts"]);
         let places = vec![task(1, "Loop", "", &[(What::Prompt, "ログイン後に戻る fix")])];
         assert_eq!(names(&GoTo { places, ..GoTo::default() }, "後に"), ["Loop"]);
+    }
+
+    #[test]
+    fn a_task_is_found_by_its_pull_requests_its_own_before_one_it_only_names() {
+        let link = |number, own| Link { repo: Some("o/app".into()), number, own };
+        let own = |number, words: &str| (link(number, true), Said::new(What::Pr, words));
+        let named = |number| (link(number, false), Said::new(What::NamedPr, &format!("#{number} Other words")));
+        let with = |row, prs| PlaceRow { prs, ..row };
+        let places = vec![
+            task(1, "Filed about it", "", &[(What::Prompt, "see 7645")]),
+            with(task(2, "Reviews", "", &[]), vec![named(7645)]),
+            with(
+                task(3, "Redact", "", &[(What::State, "Running")]),
+                vec![own(7645, "#7645 Hide secrets · draft"), own(7646, "#7646 Then names · failing")],
+            ),
+        ];
+        let goto = GoTo { places, ..GoTo::default() };
+        let all = ["Redact", "Reviews", "Filed about it"];
+        assert_eq!(names(&goto, "7645"), all);
+        for typed in ["#7645", "app#7645", "o/app#7645", "https://github.com/o/app/pull/7645/files"] {
+            assert_eq!(names(&goto, typed), all[..2], "{typed}");
+        }
+        // Another repository's, or a part of a number.
+        for typed in ["o/other#7645", "other#7645"] {
+            assert!(names(&goto, typed).is_empty(), "{typed}");
+        }
+        assert_eq!(names(&goto, "764"), ["Filed about it"], "its prompt's: no pull request's");
+        // Any of a stack; its title and how it stands; with the task's state.
+        assert_eq!(names(&goto, "7646"), ["Redact"]);
+        for typed in ["secrets", "failing", "7645 running", "draft run"] {
+            assert_eq!(names(&goto, typed), ["Redact"], "{typed}");
+        }
+        // One only named is found by its number, not its words.
+        assert!(names(&goto, "other").is_empty());
+        let row = &goto.places[2];
+        assert_eq!((row.pr(), goto.places[1].pr()), (Some((7646, 1)), None));
+        // The number the row says is lit there; its title is still said.
+        let shown = row.lit("7646");
+        assert_eq!((shown.pr, shown.why.is_some(), row.lit("7645").pr), (true, true, false));
+        let bare = PlaceRow { prs: vec![own(7646, "#7646")], ..row.clone() };
+        assert_eq!((bare.lit("7646").pr, bare.lit("7646").why), (true, None));
+        let why = row.lit("7645").why.unwrap();
+        assert_eq!((why.label, why.text.as_str(), why.hits), ("PR", "#7645 Hide secrets · draft", vec![1, 2, 3, 4]));
     }
 
     #[test]

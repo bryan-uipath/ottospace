@@ -4,7 +4,7 @@
 
 use super::{HOME_TAB, Model, Tab};
 use crate::edit::{Edit, Field};
-use crate::marks::{self, MAX_NAME, MarkInput};
+use crate::inline_input::{self, InlineInput, MAX_NAME};
 
 /// Why a client's rename of a tab is refused.
 pub(crate) const USERS_ALONE: &str = "only the user names a tab";
@@ -26,7 +26,7 @@ impl Tab {
     /// The user's name, cleaned (one line, trimmed, at most `MAX_NAME`): empty, or the automatic
     /// title itself (↵ on it unchanged), gives the automatic title back.
     pub(crate) fn rename(&mut self, name: &str) {
-        let name = marks::clean(name);
+        let name = inline_input::clean(name);
         let name = if name == self.auto_title() { String::new() } else { name };
         match (name.is_empty(), self.auto.take()) {
             (true, Some(auto)) => self.title = auto,
@@ -45,20 +45,20 @@ impl Model {
     pub(crate) fn tab_edit(&mut self, tab: Option<u32>) {
         let id = tab.unwrap_or(self.tabs[self.active].id);
         let Some(found) = self.tabs.iter().find(|open| open.id == id) else { return };
-        if id == HOME_TAB || !self.mark_input_may_start() {
+        if id == HOME_TAB || !self.inline_may_start() {
             return;
         }
         let mut text = Field::new(&found.title, MAX_NAME);
         text.apply(Edit::SelectAll);
-        self.mark_input = Some(MarkInput::Tab { tab: id, text });
+        self.inline_input = Some(InlineInput::Tab { tab: id, text });
     }
 
     /// A name typed for a tab that closed meanwhile: the typing ends.
     pub(crate) fn settle_tab_name(&mut self) {
-        if let Some(MarkInput::Tab { tab, .. }) = &self.mark_input
+        if let Some(InlineInput::Tab { tab, .. }) = &self.inline_input
             && !self.tabs.iter().any(|open| open.id == *tab)
         {
-            self.mark_input = None;
+            self.inline_input = None;
         }
     }
 
@@ -93,20 +93,20 @@ mod tests {
         m.update(Action::TabEdit { tab: None });
         assert_eq!(
             (m.mode(), m.field().map(|(of, f)| (of, f.text().to_string()))),
-            (Mode::Mark, Some(("tab", auto.clone())))
+            (Mode::Inline, Some(("tab", auto.clone())))
         );
         typed(&mut m, "  the plan\n ");
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         assert_eq!((title(&m), m.mode(), m.tabs[m.active].auto.is_some()), ("the plan", Mode::Normal, true));
         // Esc keeps it as it was.
         m.update(Action::TabEdit { tab: None });
         typed(&mut m, "other");
-        m.update(Action::MarkCancel);
+        m.update(Action::InlineCancel);
         assert_eq!(title(&m), "the plan");
         // Empty: the automatic title again.
         m.update(Action::TabEdit { tab: None });
         typed(&mut m, "   ");
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         assert_eq!((title(&m), m.tabs[m.active].auto.is_some()), (auto.as_str(), false));
     }
 
@@ -117,7 +117,7 @@ mod tests {
         m.update(Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None });
         let id = m.tabs[m.active].id;
         m.update(Action::TabEdit { tab: None });
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         assert!(m.tabs[m.active].auto.is_none());
         m.tab_rename(id, "mine");
         m.tab_rename(id, &m.tabs[m.active].auto_title().to_string());
@@ -130,7 +130,7 @@ mod tests {
         m.update(Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None });
         let id = m.tabs[m.active].id;
         m.tab_rename(id, &format!("a\tb{}", "x".repeat(100)));
-        assert_eq!(title(&m).chars().count(), crate::marks::MAX_NAME);
+        assert_eq!(title(&m).chars().count(), crate::inline_input::MAX_NAME);
         assert!(title(&m).starts_with("ab") && !title(&m).contains('\t'));
     }
 
@@ -167,15 +167,15 @@ mod tests {
         m.update(Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None });
         let before = title(&m).to_string();
         m.update(Action::TabEdit { tab: None }.sent_by(Origin::Socket));
-        assert_eq!((m.mode(), m.mark_input.is_none()), (Mode::Normal, true));
+        assert_eq!((m.mode(), m.inline_input.is_none()), (Mode::Normal, true));
         m.update(Action::TabEdit { tab: None });
         typed(&mut m, "x");
-        m.update(Action::MarkSubmit.sent_by(Origin::Socket));
-        m.update(Action::MarkCancel);
+        m.update(Action::InlineSubmit.sent_by(Origin::Socket));
+        m.update(Action::InlineCancel);
         assert_eq!(title(&m), before);
         // Home's tab has no name to type.
         let mut home = Model::default();
         home.update(Action::TabEdit { tab: Some(crate::model::HOME_TAB) });
-        assert!(home.mark_input.is_none());
+        assert!(home.inline_input.is_none());
     }
 }

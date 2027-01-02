@@ -1,51 +1,80 @@
 //! The Agents section: each persona, what it runs, and the tasks it works
 //! (`Model::personas`). A task's row opens its conversation, as in Tasks.
 
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
-use ottospace_core::list::ListRow;
+use gpui::{AnyElement, AnyView, Context, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
+use ottospace_core::list::{ListGroup, ListRow};
 use ottospace_core::model::Action;
-use ottospace_core::model::personas::{Kind, Persona};
+use ottospace_core::model::personas::Persona;
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::theme;
 
 use crate::look::rgb;
-use crate::skills::sub_heading;
-use crate::{Mark, Workspace, cut_text, mark, rect, row_meta, sidebar_row, ui, well, words};
+use crate::{Mark, Tooltip, Workspace, cut_text, mark, rect, row_meta, sidebar_row, ui, well, words};
 
 impl Workspace {
     pub(crate) fn render_agents_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let personas = self.model.personas();
-        let built_in = personas.iter().filter(|p| p.kind != Kind::Saved).count();
-        let yours = personas.len() - built_in;
         // The agent whose menu is open: its ⋯ stays shown.
         let menu_of = match self.model.row_menu().map(|(menu, _)| &menu.row) {
             Some(MenuOf::Row(ListRow::Agent(key))) => Some(key.clone()),
             _ => None,
         };
-        let mut rows: Vec<AnyElement> = Vec::new();
+        let mut groups: Vec<AnyElement> = Vec::new();
         let mut at = 0;
-        for (place, persona) in personas.into_iter().enumerate() {
-            // Built-in agents, then the user's own, each under its name, as Skills' runners.
-            if place == 0 {
-                rows.push(sub_heading("Built-in", built_in).into_any_element());
-            }
-            if place == built_in && yours > 0 {
-                rows.push(sub_heading("Yours", yours).into_any_element());
-            }
-            let menu_open = menu_of.as_deref() == Some(persona.key().as_str());
-            rows.push(self.persona_row(&persona, at, menu_open, cx).into_any_element());
+        // Built-in agents, then the user's own, each under a heading that folds.
+        for of in personas.chunk_by(|a, b| a.group() == b.group()) {
+            let group = of[0].group();
+            let (control, name, tip) = match group {
+                ListGroup::BuiltIn => {
+                    ("agent-group:built-in", "Built-in", "Taloplex's own; a file of its name changes one")
+                }
+                _ => ("agent-group:global", "Global", "~/.ottospace/agents"),
+            };
+            let open = !self.model.is_folded(&group);
+            let fold = Action::GroupFold { group };
+            let name = (name.into(), of.len());
+            let heading = self.group_heading(control.into(), (open, at), name, Some(tip.into()), fold, cx);
+            groups.push(heading.into_any_element());
             at += 1;
-            let tasks = if persona.folded { Vec::new() } else { persona.tasks };
-            for id in tasks {
-                // Under its agent's name: past the chevron's and the colour's columns.
-                rows.push(self.virtual_row(Some(at), Some(Mark::AgentRow(at)), crate::ROW, cx, move |this, cx| {
-                    this.task_under("agent-task", id, at, 30., cx)
-                }));
+            let mut rows: Vec<AnyElement> = Vec::new();
+            for persona in of.iter().filter(|_| open) {
+                let menu_open = menu_of.as_deref() == Some(persona.key().as_str());
+                rows.push(self.persona_row(persona, at, menu_open, cx).into_any_element());
                 at += 1;
+                for id in persona.tasks.iter().copied().filter(|_| !persona.folded) {
+                    // Under its agent's name: past the chevron's and the colour's columns.
+                    rows.push(self.virtual_row(Some(at), Some(Mark::AgentRow(at)), crate::ROW, cx, move |this, cx| {
+                        this.task_under("agent-task", id, at, 30., cx)
+                    }));
+                    at += 1;
+                }
             }
+            groups.extend(well(rows, 0.));
+        }
+        // Then each family's tag and the model it runs now; no task or menu of its own.
+        let aliases = self.model.aliases();
+        if !aliases.is_empty() {
+            let open = !self.model.is_folded(&ListGroup::Latest);
+            let (control, name) = ("agent-group:latest".into(), ("Latest models".into(), aliases.len()));
+            let tip = "Each family's newest, by its @ tag";
+            let fold = Action::GroupFold { group: ListGroup::Latest };
+            groups.push(self.group_heading(control, (open, at), name, Some(tip.into()), fold, cx).into_any_element());
+            let rows = aliases.into_iter().filter(|_| open).enumerate().map(|(place, alias)| {
+                let tip = format!("@{} · {}", alias.name, alias.detail);
+                // It opens nothing: no hover, no key.
+                let row = ui::list_row(("agent-alias", place), ui::Row::Inert, ui::State::focus(false))
+                    // Past the chevron's column, its name under the agents' colours.
+                    .child(div().flex_none().w(px(10.)))
+                    .child(div().flex_none().child(format!("@{}", alias.name)))
+                    .child(div().flex_1())
+                    .child(row_meta(alias.detail).min_w_0().flex_shrink().truncate())
+                    .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))));
+                row.into_any_element()
+            });
+            groups.extend(well(rows.collect(), 0.));
         }
         let list = div().id("agents").flex_1().flex().flex_col().p_2().overflow_y_scroll();
-        let list = list.track_scroll(&self.list_scroll).children(well(rows, 0.));
+        let list = list.track_scroll(&self.list_scroll).children(groups);
         self.bars.tracked("agents", list, &self.list_scroll, theme::RAISED).min_h(px(0.))
     }
 
@@ -100,7 +129,7 @@ impl Workspace {
             .children(memory)
             .children(edit)
             .child(menu);
-        let fold_key = key.clone();
+        let (fold_key, row_of) = (key.clone(), ListRow::Agent(key.clone()));
         sidebar_row(("agent-head", at), selected)
             .group("agent-row")
             .child(fold)
@@ -112,6 +141,7 @@ impl Workspace {
             .child(hovered)
             .child(mark(&self.marks, Mark::AgentRow(at)))
             .child(self.controls.mark(format!("agent-fold:{key}")))
+            .on_mouse_down(gpui::MouseButton::Right, Self::right_click_menu(row_of, cx))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.dispatch(Action::AgentFold { name: fold_key.clone(), fold: None }, this.input, window, cx);
             }))
@@ -130,20 +160,24 @@ impl Workspace {
     }
 
     /// The section as the state gives it: each persona's name, kind, what it runs, whether it
-    /// runs nothing, its tasks, and where its row and its tasks' rows were drawn.
+    /// runs nothing, its tasks, and where its row and its tasks' rows were drawn; `latest`, each
+    /// family's tag and what it runs now.
     pub(crate) fn agents_bar(&self) -> serde_json::Value {
         let marks = self.marks.borrow();
         let drawn = |at: usize| serde_json::json!(marks.get(&Mark::AgentRow(at)).copied().map(rect));
-        let mut at = 0;
+        // Its place in the list, headings and all; none in a folded group.
+        let listed = self.model.list_rows();
+        let place = |key: String| listed.iter().position(|row| *row == ListRow::Agent(key.clone()));
         let mut rows = Vec::new();
         for persona in self.model.personas() {
             let mut row = serde_json::json!(persona);
-            row["row"] = drawn(at);
-            let shown = if persona.folded { 0 } else { persona.tasks.len() };
-            row["task_rows"] = (at + 1..=at + shown).map(drawn).collect();
-            at += 1 + shown;
+            let at = place(persona.key());
+            row["row"] = at.map(drawn).unwrap_or_default();
+            let shown = if persona.folded || at.is_none() { 0 } else { persona.tasks.len() };
+            let first = at.unwrap_or_default() + 1;
+            row["task_rows"] = (first..first + shown).map(drawn).collect();
             rows.push(row);
         }
-        serde_json::json!({ "rows": rows })
+        serde_json::json!({ "rows": rows, "latest": self.model.aliases() })
     }
 }

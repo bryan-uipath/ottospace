@@ -1,0 +1,17 @@
+# What an app is given (`crates/ottospace/assets/applet/parts.css`), every part in every state, dark and light: beside `ui-gallery`,
+# the shell's own. The app draws hover, pressed and focus still, from the sheet's own rules.
+{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"apps"}}
+{"section":"apps"}
+{"until":"apps_bar.rows","len":1}
+{"cmd":"key","keys":"enter","as":"user"}
+{"until":"apps_bar.ready","len":1}
+{"until":"apps_bar.cards","len":1}
+{"sleep_ms":1500}
+{"click":"applet-allow:1"}
+{"until":"apps_bar.cards","len":0}
+{"settle":1500}
+{"shot":"dark"}
+{"write": "home/settings.json", "text": "{\"restore_layout\": false, \"theme\": \"ottospace light\"}"}
+{"until": "theme.name", "is": "ottospace light"}
+{"settle":1200}
+{"shot":"light"}

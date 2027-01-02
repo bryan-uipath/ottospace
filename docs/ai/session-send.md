@@ -1,6 +1,6 @@
 # Sending a message to another session
 
-Status: being built behind the `session_send` flag ("Order of work" says what is in). Written 2026-12-21 against `main` 1c3ee433; its four points decided
+Status: built. Written 2026-12-21 against `main` 1c3ee433; its four points decided
 by the owner the same day (below). Builds on `session_search` (#1309, merged), which finds the
 session to write to.
 

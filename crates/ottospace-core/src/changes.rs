@@ -11,13 +11,15 @@ use crate::review::Status;
 /// The most local files kept: past them the rest is not listed.
 pub const MAX_LOCAL: usize = 2000;
 
-/// Where a row's change is: in the index, in the working tree, untracked, or committed on the branch.
+/// Where a row's change is: in the index, in the working tree, untracked, any of these since the last commit
+/// (the code view's, `rail_review`), or committed on the branch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Area {
     Staged,
     Unstaged,
     Untracked,
+    Uncommitted,
     Branch,
 }
 
@@ -27,6 +29,7 @@ impl Area {
             Area::Staged => "Staged",
             Area::Unstaged => "Unstaged",
             Area::Untracked => "Untracked",
+            Area::Uncommitted => "Uncommitted",
             Area::Branch => "Branch",
         }
     }
@@ -133,22 +136,23 @@ pub struct Changes {
     /// The workspace's checkout the locals were read in.
     pub root: Option<String>,
     pub locals: Locals,
-    /// The base the user picked for the branch group (`Model::changes_choices`), while its branch
-    /// is checked out; the change read from it, the section's own (review lists keep theirs).
-    pub pick: Option<Picked>,
-    pub own: Option<std::sync::Arc<crate::review::Change>>,
-    /// The pick that went (its parent merged): the default again, said while its branch is out.
-    pub gone: Option<Picked>,
-    /// Another of the task's pull requests the branch group shows (`Model::changes_prs`), by number:
-    /// its change read from its commit, not checked out.
-    pub pr: Option<u32>,
 }
 
-/// A picked base: its ref (`HEAD~1`: `review::LAST_COMMIT`), and the branch it was picked on.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Picked {
-    pub base: String,
+/// What the user picked to see of a checkout's change, everywhere it shows (Changes, Review, the city,
+/// the second display), while the branch it was picked on is checked out.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Pick {
     pub branch: Option<String>,
+    /// Another pull request (`Model::stack_prs`), read from its commit, not checked out.
+    pub pr: Option<u32>,
+    /// Its base (`Model::base_choices`), a ref (`HEAD~1`: `review::LAST_COMMIT`); none: its own.
+    pub base: Option<String>,
+    /// The whole stack as one change, from under it to its top; `pr`: the one to go back to.
+    pub whole: bool,
+    /// What was picked went (merged): the default again, said while its branch is out.
+    pub gone: bool,
+    /// Picked just now, its change not read yet: then the open diffs of the checkout's change follow it.
+    pub(crate) fresh: bool,
 }
 
 /// A chip of the stack strip: the stack's base branch, a parent pull request, this checkout's, or
@@ -171,7 +175,7 @@ pub struct Chip {
 }
 
 /// `me`'s stack among `prs` (the repository's open ones; a fork's is none of it): the root branch,
-/// the parents farthest first, `me`, then those based on it. A parent is the one pull request whose
+/// the parents farthest first, `me`, then those over it, each under those based on it. A parent is the one pull request whose
 /// branch is the base; two, or a loop, end the walk. A fork's has no children: its branch is not
 /// `origin`'s. e.g. #685 on #684's branch, #684 on main: `main › #684 › #685`.
 pub(crate) fn stack(prs: &[crate::prs::Pr], me: &crate::prs::Pr) -> Vec<Chip> {
@@ -194,10 +198,84 @@ pub(crate) fn stack(prs: &[crate::prs::Pr], me: &crate::prs::Pr) -> Vec<Chip> {
             }
         }
     }
-    let on_me = |pr: &&crate::prs::Pr| pr.base_ref_name.is_some() && pr.base_ref_name == me.head_ref_name;
-    let children = prs.iter().filter(own).filter(on_me).filter(|_| !me.is_cross_repository);
     parents.reverse();
-    parents.into_iter().chain(chip(Place::Me, me)).chain(children.filter_map(|pr| chip(Place::Child, pr))).collect()
+    parents.extend(chip(Place::Me, me));
+    // Depth first: a fork's one branch whole, then the next.
+    let mut over: Vec<&crate::prs::Pr> = children(prs, me);
+    over.reverse();
+    let mut seen: Vec<u32> = parents.iter().filter_map(|chip| chip.number).collect();
+    while let Some(pr) = over.pop() {
+        if seen.contains(&pr.number) {
+            continue;
+        }
+        seen.push(pr.number);
+        parents.extend(chip(Place::Child, pr));
+        over.extend(children(prs, pr).into_iter().rev());
+    }
+    parents
+}
+
+/// Whether a pull request is stacked: on another's branch, or another on its. Only then a strip.
+pub fn stacked(stack: &[Chip]) -> bool {
+    stack.iter().any(|chip| matches!(chip.place, Place::Parent | Place::Child))
+}
+
+/// A part of the strip on one row: a chip, by its place, or a `…` for those from one place to another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bit {
+    Chip(usize),
+    Fold(usize, usize),
+}
+
+/// Chips `widths` wide on one row of `room`: all if they fit (with `spare`, room only a whole row has), else the first, the last, the one that shows (`me`)
+/// and its neighbours as far as there is room, a `…` of width `more` for each run left out.
+/// e.g. `main › … › #1723 › #1724 › #1725 › … › #1730`.
+pub fn fold(widths: &[f32], me: usize, more: f32, room: f32, spare: f32) -> Vec<Bit> {
+    let bits = |kept: &[bool]| {
+        let mut all: Vec<Bit> = Vec::new();
+        for (at, kept) in kept.iter().enumerate() {
+            match all.last_mut() {
+                _ if *kept => all.push(Bit::Chip(at)),
+                Some(Bit::Fold(_, to)) => *to = at,
+                _ => all.push(Bit::Fold(at, at)),
+            }
+        }
+        all
+    };
+    let fits = |kept: &[bool], room: f32| {
+        let width = |bit: &Bit| match bit {
+            Bit::Chip(at) => widths[*at],
+            Bit::Fold(..) => more,
+        };
+        bits(kept).iter().map(width).sum::<f32>() <= room
+    };
+    let all = vec![true; widths.len()];
+    if fits(&all, room + spare) {
+        return bits(&all);
+    }
+    let mut kept: Vec<bool> = (0..widths.len()).map(|at| at == me).collect();
+    let mut keep = |at: usize| {
+        // One kept stays: the ends may be `me`, or beside it.
+        if !kept[at] {
+            kept[at] = true;
+            kept[at] = fits(&kept, room);
+        }
+    };
+    let last = widths.len() - 1;
+    // Its neighbours before the ends: what it is on, and what is on it.
+    let near = (1..=last).flat_map(|by| [me.checked_sub(by), Some(me + by).filter(|at| *at <= last)]).flatten();
+    let near: Vec<usize> = near.collect();
+    near.iter().take(2).chain(&[last, 0]).chain(near.iter().skip(2)).for_each(|at| keep(*at));
+    bits(&kept)
+}
+
+/// The pull requests based on `pr`'s branch. A fork's: none, its branch is not `origin`'s.
+pub(crate) fn children<'a>(prs: &'a [crate::prs::Pr], pr: &crate::prs::Pr) -> Vec<&'a crate::prs::Pr> {
+    let on = |other: &&crate::prs::Pr| {
+        let based = other.base_ref_name.is_some() && other.base_ref_name == pr.head_ref_name;
+        based && !other.is_cross_repository && other.number != pr.number
+    };
+    prs.iter().filter(on).filter(|_| !pr.is_cross_repository).collect()
 }
 
 /// A base the branch group may be read from: its ref (none: the default, the pull request's base
@@ -210,7 +288,7 @@ pub struct Choice {
 }
 
 /// The bases a branch may be read from, the default first. With a pull request (`stack`): it alone,
-/// with each parent in turn, the whole stack; then the last commit. With none, the default branch.
+/// with each parent in turn, with all under it; then the last commit. With none, the default branch.
 pub(crate) fn choices(stack: &[Chip]) -> Vec<Choice> {
     let choice = |base: Option<&str>, label: String, why: String| Choice { base: base.map(String::from), label, why };
     let mut all = Vec::new();
@@ -234,7 +312,7 @@ pub(crate) fn choices(stack: &[Chip]) -> Vec<Choice> {
             }
             if me > 1 {
                 let why = format!("{}–{} vs {}", number(&stack[1]), number(&stack[me]), stack[0].name);
-                all.push(choice(Some(&stack[0].name), "The whole stack".into(), why));
+                all.push(choice(Some(&stack[0].name), "With all under it".into(), why));
             }
         }
         _ => all.push(choice(None, "The default branch".into(), "default".into())),
@@ -249,6 +327,11 @@ pub(crate) fn pick_bases(base: &str) -> Vec<String> {
         return vec![base.into()];
     }
     vec![format!("origin/{base}"), base.into()]
+}
+
+/// Whether a change read from `base` is from the branch `of`, whichever's copy.
+pub(crate) fn reads_from(base: &str, of: &str) -> bool {
+    crate::review::ours_branch(base) == Some(of) || pick_bases(of).iter().any(|b| b == base)
 }
 
 /// A row of the section: a file, by area and path.
@@ -277,7 +360,7 @@ pub enum Tree {
 
 /// `paths` as a tree, as GitHub draws a change's: folders first, then files, each by name;
 /// a folder with one folder and no file in it shares its line (`crates/app/src`).
-fn tree(paths: &[&str]) -> Vec<Tree> {
+pub(crate) fn tree(paths: &[&str]) -> Vec<Tree> {
     #[derive(Default)]
     struct Node<'a> {
         dirs: Vec<(&'a str, Node<'a>)>,

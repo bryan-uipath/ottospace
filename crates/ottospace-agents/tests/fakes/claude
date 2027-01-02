@@ -74,11 +74,12 @@ fi
 # which outlives it (its group is killed when it ends), sends it again once `go-<n>` appears
 # (`ctl-after-<n>`): by then its pass file is gone.
 # Needs `perl` (macOS has it) for that group.
-# Each waits 30 s at most.
+# Each waits 30 s at most. `say-<n>`, if there is one, is that start's request in place of `$FAKE_CTL`.
 if [ -n "$FAKE_CTL" ]; then
   n=$(wc -l <"$FAKE_DIR/starts" | tr -d ' ')
   await() { i=0; while [ ! -e "$FAKE_DIR/$1" ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i + 1)); done; }
   await "ask-$n"
+  [ -f "$FAKE_DIR/say-$n" ] && FAKE_CTL=$(cat "$FAKE_DIR/say-$n") && export FAKE_CTL
   # The pass itself, for the test to look for where it must never be (a dead one by then).
   cat "$OTTOSPACE_TASK_PASS_FILE" >"$FAKE_DIR/pass-$n"
   printf '\n' >>"$FAKE_DIR/pass-$n"

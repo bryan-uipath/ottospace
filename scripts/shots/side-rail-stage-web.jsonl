@@ -1,0 +1,29 @@
+# A web page moved to the side rail's display (`side_rail` flag, ⌃⌘O), a task's agent clicking on it there: its cursor
+# goes with the page (a test run draws that display in its one window).
+{"env":{"OTTOSPACE_FEATURES":"side_rail","OTTOSPACE_E2E_WEB":"1","FAKE_SAY_PASS":"1"}}
+{"cmd":"task_new","line":"book the flight"}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"keep_file":"agent-record/pass","as":"PASS"}
+{"section":"tasks"}
+{"serve":"page.html","as":"URL"}
+{"cmd":"split","kind":"empty"}
+{"click":{"rect":"bounds.2"},"at":[0.1,0.5]}
+{"cmd":"key","keys":"cmd-b","as":"user"}
+{"keys_typed":"{URL}"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"keep_reply":{"cmd":"app_read","pane":2,"pass":"{PASS}"},"at":"captured.tree.children.0.ref","as":"BUTTON"}
+{"cmd":"displays_set","displays":[{"uid":"built-in","frame":[0,0,1600,1000],"scale":2},{"uid":"right","frame":[1600,0,1920,1080],"scale":1}],"main":"built-in"}
+{"settle":800}
+{"shot":"here"}
+{"cmd":"key","keys":"cmd-ctrl-o","as":"user"}
+{"settle":1500}
+{"shot":"there"}
+{"cmd":"web_click","pane":2,"ref":"{BUTTON}","status":"Finding a flight to Lisbon","pass":"{PASS}"}
+{"until":"act_rects.2.mark","is":"ring"}
+{"until":"act_rects.2.lit","is":1}
+{"shot":"click"}
+{"click":"stage-back"}
+{"settle":1000}
+{"shot":"back"}

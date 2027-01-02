@@ -82,12 +82,9 @@ impl From<&str> for SkillName {
 impl Names {
     /// These names, with only the skills `runner` loads, each once.
     pub fn loaded(&self, runner: Option<crate::runner::RunnerId>) -> Names {
-        let mut skills: Vec<SkillName> = Vec::new();
-        for skill in &self.skills {
-            if crate::skills::loads(runner, skill.runner) && !skills.iter().any(|seen| seen.name == skill.name) {
-                skills.push(skill.clone());
-            }
-        }
+        let mut seen = std::collections::HashSet::new();
+        let loaded = self.skills.iter().filter(|skill| crate::skills::loads(runner, skill.runner));
+        let skills = loaded.filter(|skill| seen.insert(&skill.name)).cloned().collect();
         Names { agents: self.agents.clone(), skills }
     }
 
@@ -419,7 +416,10 @@ pub fn parts(line: &str, task: &crate::tasks::Task) -> Vec<Part> {
         '@' => {
             let called = task.board.iter().flat_map(|call| call.members.iter().map(|member| member.name.as_str()));
             let mut agents = task.agent.as_deref().into_iter().chain(called);
-            agents.any(|agent| same(agent, name) || same(agent, crate::agents::split(name).0))
+            // An alias was filed as the model it stood for: `@opus` took `claude-opus-5-6`.
+            let bare = crate::agents::split(name).0;
+            let alias = |agent: &str| crate::agents::family(crate::agents::typed(agent)?.1);
+            agents.any(|agent| same(agent, name) || same(agent, bare) || alias(agent).is_some_and(|a| same(&a, bare)))
         }
         '$' => task.skills.iter().any(|skill| same(skill, name)),
         '^' => !task.refs.is_empty(),

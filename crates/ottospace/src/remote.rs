@@ -4,7 +4,7 @@
 
 use std::fs::{self, OpenOptions};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -22,7 +22,7 @@ use crate::collect::random_hex;
 use crate::{Workspace, config, event_log, tags};
 
 mod changes;
-mod say;
+pub(crate) mod say;
 mod voice;
 
 /// How often the interfaces' addresses are read again: a new Wi-Fi address moves the listener.
@@ -58,15 +58,23 @@ fn token_path(home: &Path) -> PathBuf {
     home.join("remote").join("token")
 }
 
+/// The token in `path`, if it is a whole one. A pipe there is none, and no wait.
+fn kept(path: &Path) -> Option<String> {
+    let file = OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut token = String::new();
+    file.take(1_024).read_to_string(&mut token).ok()?;
+    let token = token.trim();
+    (token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit())).then(|| token.to_string())
+}
+
 /// The token, made once: 32 random bytes as hex. The folder is 0700, the file 0600. The app and
 /// `ottospace remote` may both make it at once: the first file linked in place wins, the other reads it.
 pub(crate) fn token(home: &Path) -> io::Result<String> {
     let path = token_path(home);
-    let read = || {
-        let token = fs::read_to_string(&path).ok()?;
-        let token = token.trim();
-        (token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit())).then(|| token.to_string())
-    };
+    let read = || kept(&path);
     if let Some(token) = read() {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
         return Ok(token);
@@ -253,6 +261,21 @@ impl Listener {
         let _ = to.send(sealed(reply, token));
     }
 
+    /// The token to hide (`hidden`); empty: none. Off, the one in `home` opens it once on again.
+    pub(crate) fn secret(&self, home: Option<&Path>) -> String {
+        let running = self.running.as_ref().map(|running| running.token.clone());
+        running.or_else(|| kept(&token_path(home?))).unwrap_or_default()
+    }
+
+    /// `secret`, read where it is asked for.
+    pub(crate) fn secret_later(&self, home: Option<PathBuf>) -> Box<dyn Fn() -> String + Send> {
+        let running = self.running.as_ref().map(|running| running.token.clone());
+        Box::new(move || {
+            let of_file = || kept(&token_path(home.as_deref()?));
+            running.clone().or_else(of_file).unwrap_or_default()
+        })
+    }
+
     /// A device waits for a new task's line to be read: the loop keeps looking (`Workspace::load`).
     pub(crate) fn filing(&self) -> bool {
         !self.filing.is_empty()
@@ -279,7 +302,7 @@ fn logged(running: &Running, failed: &[(SocketAddr, io::Error)], port: u16) {
 }
 
 /// `text` with every live pass and `token` as `HIDDEN`.
-fn hidden(text: &str, token: &str) -> String {
+pub(crate) fn hidden(text: &str, token: &str) -> String {
     let hidden = crate::pass::hide(text);
     match token.is_empty() {
         true => hidden.into_owned(),
@@ -545,7 +568,9 @@ impl Workspace {
                 Some(url) => host(url).into(),
                 None => self.pane_label(pane).to_string().into(),
             };
-            if let Some(terminal) = id.and_then(|id| self.terminals.get(&id)) {
+            // Never one the device may not watch (`Ask::Terminal`): a machine's, a sign-in.
+            let watched = id.filter(|id| self.model.remote_input_check(*id).is_ok());
+            if let Some(terminal) = watched.and_then(|id| self.terminals.get(&id)) {
                 tab["screen"] = terminal.remote_screen();
             }
         }
@@ -597,6 +622,20 @@ mod tests {
         assert_eq!(host("https://example.com:8443/a"), "example.com");
         assert_eq!(host("http://[::1]:80/"), "::1");
         assert_eq!(host("https://h?q@x"), "h");
+    }
+
+    #[test]
+    fn a_listener_that_is_off_has_the_token_it_would_have_to_hide() {
+        let home = Scratch::dir(&format!("ottospace-remote-hide-{}", std::process::id()));
+        let off = Listener::default();
+        assert_eq!(off.secret(Some(&home)), "", "none made yet");
+        assert!(!token_path(&home).exists(), "nor made by a look");
+        let token = token(&home).unwrap();
+        assert_eq!(off.secret(Some(&home)), token);
+        // A pipe in its place, which nobody writes: no wait.
+        fs::remove_file(token_path(&home)).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(token_path(&home)).status().unwrap().success());
+        assert_eq!(off.secret(Some(&home)), "");
     }
 
     #[test]

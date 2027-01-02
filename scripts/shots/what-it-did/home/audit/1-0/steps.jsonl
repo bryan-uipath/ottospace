@@ -1,0 +1,8 @@
+{"at": 4102491731000, "window": 7, "app": "Studio", "what": "read", "picture": "start.png"}
+{"at": 4102491739000, "window": 7, "app": "Studio", "what": "press", "before": "start.png", "control": {"role": "AXButton", "name": "Add activity", "at": {"x": 20, "y": 52, "w": 92, "h": 24}, "of": [640, 400]}, "picture": "added.png"}
+{"at": 4102491751000, "window": 7, "app": "Studio", "what": "set", "before": "added.png", "typed": "Read invoice total", "control": {"role": "AXButton", "name": "Display name", "at": {"x": 448, "y": 96, "w": 172, "h": 26}, "of": [640, 400]}, "picture": "named.png"}
+{"at": 4102491760000, "window": 7, "app": "Studio", "what": "press", "refused": "the user is in that window: nothing was pressed"}
+{"at": 4102492145000, "window": 7, "app": "Studio", "what": "press", "before": "named.png", "behind": "curtain", "control": {"role": "AXButton", "name": "Save", "at": {"x": 474, "y": 12, "w": 64, "h": 24}, "of": [640, 400]}, "picture": "saved.png"}
+{"at": 4102492154000, "window": 7, "app": "Studio", "what": "press", "before": "saved.png", "behind": "curtain", "control": {"role": "AXButton", "name": "Run", "at": {"x": 548, "y": 12, "w": 72, "h": 24}, "of": [640, 400]}, "picture": "ran.png"}
+{"at": 4102492162000, "window": 7, "app": "Studio", "what": "read", "behind": "curtain", "picture": "ran.png"}
+{"at": 4102492191000, "window": 7, "app": "Studio", "what": "read", "no_picture": "macOS gave none in time", "behind": "curtain"}

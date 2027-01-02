@@ -1,5 +1,4 @@
 # city-needs in our light theme: an agent reading, then waiting on you, its beacon by day.
-{"env": {"OTTOSPACE_FEATURES": "themes"}}
 {"write": "home/settings.json", "first": true, "text": "{\"conversation_view\": \"native\", \"session_dirs\": {\"claude\": [\"{ROOT}/sessions/claude\"]}, \"restore_layout\": false, \"theme\": \"ottospace light\"}"}
 {"tree": "repos/app", "files": 60}
 {"cmd": "repo_add", "path": "{ROOT}/repos/app"}

@@ -11,8 +11,9 @@ use windows_sys::Win32::Security::Authorization::{
 };
 use windows_sys::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
 use windows_sys::Win32::Security::{
-    ACL, DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetTokenInformation,
-    PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, TOKEN_QUERY, TOKEN_USER, TokenUser,
+    ACL, CheckTokenMembership, CreateWellKnownSid, DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl,
+    GetTokenInformation, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, SECURITY_MAX_SID_SIZE, TOKEN_QUERY,
+    TOKEN_USER, TokenUser, WinNetworkSid,
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
@@ -50,6 +51,18 @@ pub(crate) fn user_sid() -> Result<String, String> {
         sid
     };
     Ok(sid)
+}
+
+/// Whether this process came over the network (SSH), by its token: `NT AUTHORITY\NETWORK` is in it.
+pub(crate) fn over_network() -> bool {
+    let mut sid = [0u64; (SECURITY_MAX_SID_SIZE as usize).div_ceil(8)];
+    let (mut size, mut member) = (SECURITY_MAX_SID_SIZE, 0);
+    // SAFETY: a buffer of the largest SID's size, aligned; a null token is this process's own.
+    unsafe {
+        CreateWellKnownSid(WinNetworkSid, std::ptr::null_mut(), sid.as_mut_ptr().cast(), &mut size) != 0
+            && CheckTokenMembership(std::ptr::null_mut(), sid.as_mut_ptr().cast(), &mut member) != 0
+            && member != 0
+    }
 }
 
 /// A security descriptor made from SDDL, freed on drop.

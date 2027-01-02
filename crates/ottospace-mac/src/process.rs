@@ -97,24 +97,49 @@ pub fn alive(pid: i32) -> bool {
     pid > 0 && (unsafe { kill(pid, 0) } == 0 || std::io::Error::last_os_error().raw_os_error() == Some(1)) // EPERM
 }
 
-/// `PROC_PIDTBSDINFO` and the size of its `struct proc_bsdinfo` (`<sys/proc_info.h>`):
-/// `pbi_start_tvsec` and `pbi_start_tvusec`, two `u64`, are its last 16 bytes.
-const BSD_INFO: c_int = 3;
-const BSD_INFO_SIZE: usize = 136;
+/// The size of `struct kinfo_proc` (`<sys/sysctl.h>`): the start, a `timeval` (`i64` seconds, `i32` microseconds), is its first field.
+const KINFO_PROC_SIZE: usize = 648;
 
-/// When process `pid` started, in milliseconds since 1970. `None`: it is gone, or another user's.
+/// When process `pid` started, in milliseconds since 1970, another user's too (`login`, root's:
+/// `proc_pidinfo` refuses it, and a session's record with its reused pid was believed). `None`: it is gone.
 pub fn started(pid: i32) -> Option<u64> {
-    let mut info = [0u8; BSD_INFO_SIZE];
-    // SAFETY: the buffer is as large as the size passed; the kernel writes no more.
-    let read = unsafe { proc_pidinfo(pid, BSD_INFO, 0, info.as_mut_ptr().cast(), BSD_INFO_SIZE as c_int) };
-    let part = |at: usize| info.get(at..at + 8).and_then(|bytes| bytes.try_into().ok()).map(u64::from_ne_bytes);
-    let (secs, micros) = (part(BSD_INFO_SIZE - 16)?, part(BSD_INFO_SIZE - 8)?);
-    (pid > 0 && read == BSD_INFO_SIZE as c_int).then(|| secs.saturating_mul(1000).saturating_add(micros / 1000))
+    let mut info = [0u8; KINFO_PROC_SIZE];
+    // `CTL_KERN`, `KERN_PROC`, `KERN_PROC_PID`.
+    let (name, mut size) = ([1, 14, 1, pid], info.len());
+    // SAFETY: the name and buffer are as long as the sizes passed; the kernel writes no more.
+    let read = unsafe { sysctl(name.as_ptr(), 4, info.as_mut_ptr().cast(), &mut size, std::ptr::null(), 0) };
+    let secs = info.get(..8).and_then(|bytes| bytes.try_into().ok()).map(u64::from_ne_bytes)?;
+    let micros = info.get(8..12).and_then(|bytes| bytes.try_into().ok()).map(u32::from_ne_bytes)?;
+    (pid > 0 && read == 0 && size == KINFO_PROC_SIZE)
+        .then(|| secs.saturating_mul(1000).saturating_add(u64::from(micros) / 1000))
 }
 
 /// The parent of process `pid`. `None`: it is gone.
 pub fn parent(pid: i32) -> Option<i32> {
     short_info(pid).map(|info| info.parent as i32)
+}
+
+/// `PRIO_DARWIN_PROCESS` and `PRIO_DARWIN_BG` (`<sys/resource.h>`).
+const DARWIN_PROCESS: c_int = 4;
+const DARWIN_BG: c_int = 0x1000;
+/// `PROC_FLAG_EXT_DARWINBG` (`<sys/proc_info.h>`): put in the background from outside. A process's own
+/// ask (`taskpolicy -b`) is another flag, which `set_background` never clears.
+const EXT_BACKGROUND: u32 = 0x10000;
+
+/// Whether `pid` was put in the background from outside, or was started by one that was.
+pub fn in_background(pid: i32) -> bool {
+    short_info(pid).is_some_and(|info| info.flags & EXT_BACKGROUND != 0)
+}
+
+/// Puts `pid` in the background (efficiency cores, throttled disk), or back. What it starts from then
+/// on follows it; what it had started does not. False: it is gone, or another user's.
+pub fn set_background(pid: i32, on: bool) -> bool {
+    unsafe extern "C" {
+        fn setpriority(which: c_int, who: u32, priority: c_int) -> c_int;
+    }
+    // 0 is this process.
+    // SAFETY: plain integers.
+    pid > 0 && unsafe { setpriority(DARWIN_PROCESS, pid as u32, if on { DARWIN_BG } else { 0 }) } == 0
 }
 
 /// The process group of `pid`. `None`: it is gone.
@@ -246,6 +271,11 @@ fn rusage(pid: i32) -> Option<RusageV0> {
     // SAFETY: the buffer is a whole `rusage_info_v0`, all the kernel writes for this flavor.
     let read = unsafe { proc_pid_rusage(pid, RUSAGE_V0, (&raw mut info).cast()) };
     (read == 0).then_some(info)
+}
+
+/// This process's physical footprint, in bytes.
+pub fn footprint() -> Option<u64> {
+    rusage(std::process::id() as i32).map(|info| info.phys_footprint)
 }
 
 /// The most processes `tree` reads: a fork bomb's tree is not walked to its end.
@@ -407,6 +437,33 @@ mod tests {
     }
 
     #[test]
+    fn a_process_in_the_background_takes_its_new_children_along_and_comes_back() {
+        // An agent running this in a call: all of it is in the background already.
+        if in_background(std::process::id() as i32) {
+            return eprintln!("skipped: call mode slows this test run");
+        }
+        let mut shell = std::process::Command::new("/bin/sh");
+        let mut shell = shell.args(["-c", "read go; sleep 30 & wait"]).stdin(std::process::Stdio::piped()).spawn().unwrap();
+        let pid = shell.id() as i32;
+        assert!(!in_background(pid) && set_background(pid, true) && in_background(pid));
+        drop(shell.stdin.take());
+        let child = (0..200).find_map(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            children(pid).first().copied()
+        });
+        let child = child.expect("its child");
+        assert!(in_background(child), "started by one in the background");
+        assert!(set_background(pid, false) && !in_background(pid));
+        assert!(in_background(child), "each is put back on its own");
+        assert!(set_background(child, false) && !in_background(child));
+        for pid in [child, pid] {
+            std::process::Command::new("/bin/kill").arg(pid.to_string()).status().expect("kill");
+        }
+        shell.wait().expect("wait");
+        assert!(!set_background(i32::MAX, true) && !set_background(0, true) && !set_background(1, true));
+    }
+
+    #[test]
     fn a_child_is_listed_with_its_parent_until_it_is_gone() {
         let own = std::process::id() as i32;
         let mut child = std::process::Command::new("/bin/sleep").arg("30").spawn().expect("spawn");
@@ -419,6 +476,8 @@ mod tests {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
         let (began, ours) = (started(pid).expect("its start"), started(own).expect("our start"));
         assert!(ours <= began && began <= now && now - began < 10_000, "{ours} {began} {now}");
+        // Root's too: launchd, up before us.
+        assert!(started(1).is_some_and(|at| 0 < at && at < ours), "{:?}", started(1));
         assert_eq!(started(i32::MAX), None);
         // An empty first argument (`exec -a ""`): nothing, not the environment.
         // Spawned directly: `spawn` returns after the exec, where `sh -c 'exec -a ""'` raced it.

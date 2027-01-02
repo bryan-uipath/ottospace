@@ -196,7 +196,17 @@ pub enum Command {
         before: bool,
         count: Option<u32>,
     },
-    /// `r` and its character, `~`, `J`.
+    /// `K`: what the word at the caret is (`language`).
+    Hover,
+    /// `gd`: to where the word at the caret is defined (`language`).
+    Definition,
+    /// `gr`: where the word at the caret is used.
+    References,
+    /// `]d`, `[d`: to the next error or warning, or the one before.
+    Problem {
+        delta: i32,
+    },
+    /// `r` and its character, `~`, `J`, ⌃A, ⌃X.
     Small {
         small: Small,
         count: Option<u32>,
@@ -442,6 +452,10 @@ impl Vim {
         }
         let count = self.count;
         let small = |small| Command::Small { small, count };
+        if matches!(key, "ctrl-a" | "ctrl-x") {
+            self.count = None;
+            return Some(small(Small::Add { less: key == "ctrl-x" }));
+        }
         let motion = |op, motion| Command::Operate { op, over: Over::Motion(motion), count };
         let command = if self.mode.visual() {
             let selection = |op, lines| Command::Operate { op, over: Over::Selection { lines }, count };
@@ -553,6 +567,9 @@ impl Vim {
             let count = self.count.take();
             return match key {
                 "n" => Command::CommentStep { forward, count },
+                "d" => {
+                    Command::Problem { delta: count.unwrap_or(1).min(MAX_COUNT) as i32 * if forward { 1 } else { -1 } }
+                }
                 "escape" => Command::Cleared,
                 _ => Command::Unbound,
             };
@@ -616,6 +633,9 @@ impl Vim {
             "_" if g => Motion::LastNonBlank,
             "m" if g => return Command::Comment,
             "s" if g => return Command::Crumbs,
+            "d" if g => return Command::Definition,
+            "r" if g => return Command::References,
+            "h" if g => return Command::Hover,
             "v" if g => return Command::Reselect,
             "i" if g => return Command::Insert { enter: Enter::Last, count },
             _ if g => return Command::Unbound,
@@ -636,6 +656,7 @@ impl Vim {
                 let turned = if by.is_lowercase() { by.to_ascii_uppercase() } else { by.to_ascii_lowercase() };
                 find_by(if key == ";" { by } else { turned }, to, true)
             }
+            "K" => return Command::Hover,
             "0" => Motion::LineStart,
             "^" => Motion::FirstNonBlank,
             "$" => Motion::LineEnd,

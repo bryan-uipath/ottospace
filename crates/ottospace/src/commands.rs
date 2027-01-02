@@ -6,13 +6,19 @@ use gpui::{
     ParentElement, SharedString, Styled, StyledText, Window, actions, div, px,
 };
 use ottospace_core::calendar::DayStep;
-use ottospace_core::commands::{Command, FeatureChoice, Palette, TaskChoice, ThemeChoice, View};
+use ottospace_core::changes::short_path;
+use ottospace_core::commands::{
+    BUILT_IN_ABOUT, Command, FeatureChoice, OWN_ABOUT, OWN_GROUP, Palette, Row, TaskChoice, ThemeChoice, View,
+};
 use ottospace_core::features::Stage;
 use ottospace_core::goto::{FileRow, Files, GoTo, Place, PlaceRow, file_heading};
 use ottospace_core::keys::FilterKey;
+use ottospace_core::model::references::{References, typed_in};
+use ottospace_core::model::what_runs;
 use ottospace_core::tasks::{Group, age};
 use ottospace_core::{Action, theme};
 
+use crate::config_ts::OwnCommand;
 use crate::look::rgb;
 use crate::*;
 
@@ -37,11 +43,16 @@ actions!(
         WebToolsBelow,
         ReviewChanges,
         ShowChanges,
+        ShowCode,
+        MovePane,
         CopyState,
         CitySpin,
+        CompareSpeech,
         TypingTime,
         OpenSettings,
         EditSettings,
+        ConfigTs,
+        WhatRuns,
         OpenFolder,
         AxInspector,
         InspectorFilter,
@@ -103,6 +114,8 @@ pub fn action(command: Command) -> Box<dyn gpui::Action> {
         Command::WebToolsBelow => Box::new(WebToolsBelow),
         Command::ReviewChanges => Box::new(ReviewChanges),
         Command::ShowChanges => Box::new(ShowChanges),
+        Command::ShowCode => Box::new(ShowCode),
+        Command::MovePane => Box::new(MovePane),
         Command::ZoomOut => Box::new(crate::zoom::ZoomToggle),
         Command::NewTask => Box::new(NewTask),
         Command::QuickNote => Box::new(QuickNote),
@@ -110,6 +123,7 @@ pub fn action(command: Command) -> Box<dyn gpui::Action> {
         Command::NewIdeaBelow => Box::new(NewIdeaBelow),
         Command::NewIdeaWorkspace => Box::new(NewIdeaWorkspace),
         Command::NewProject => Box::new(NewProject),
+        Command::NewTodo => Box::new(NewTodo),
         Command::NextNeedsYou => Box::new(NextTask),
         Command::WeekFocus => Box::new(crate::week_focus::WeekFocus),
         Command::CapturePane => Box::new(CapturePane),
@@ -128,9 +142,6 @@ pub fn action(command: Command) -> Box<dyn gpui::Action> {
         Command::StartFresh => Box::new(StartFresh),
         Command::Features => Box::new(features::ShowFeatures),
         Command::ColorTheme => Box::new(themes::ShowThemes),
-        Command::MarkPane => Box::new(MarkPane),
-        Command::MarkTab => Box::new(MarkTab),
-        Command::MarkJump => Box::new(MarkJump),
         Command::ListMode => Box::new(ListMode),
         Command::SneakMode => Box::new(SneakMode),
         Command::VisualMode => Box::new(VisualMode),
@@ -144,6 +155,7 @@ pub fn action(command: Command) -> Box<dyn gpui::Action> {
         Command::InspectorRefresh => Box::new(InspectorRefresh),
         Command::CopyState => Box::new(CopyState),
         Command::CitySpin => Box::new(CitySpin),
+        Command::CompareSpeech => Box::new(CompareSpeech),
         Command::TypingTime => Box::new(TypingTime),
         Command::CalendarBack => Box::new(CalendarBack),
         Command::CalendarForward => Box::new(CalendarForward),
@@ -161,6 +173,8 @@ pub fn action(command: Command) -> Box<dyn gpui::Action> {
         Command::OpenFolder => Box::new(OpenFolder),
         Command::BringBack => Box::new(BringBack),
         Command::EditSettings => Box::new(EditSettings),
+        Command::ConfigTs => Box::new(ConfigTs),
+        Command::WhatRuns => Box::new(WhatRuns),
         Command::About => Box::new(About),
         Command::Hide => Box::new(Hide),
         Command::Quit => Box::new(Quit),
@@ -179,7 +193,7 @@ pub fn action_key(keymap: &Keymap, action: &dyn gpui::Action) -> Option<String> 
     Some(strokes.join(" "))
 }
 
-fn key_text(stroke: &Keystroke) -> String {
+pub(crate) fn key_text(stroke: &Keystroke) -> String {
     let (mods, key) = key_parts(stroke);
     mods + &key
 }
@@ -222,6 +236,7 @@ impl Workspace {
                 this.copy_text(state, None, ottospace_core::clip::Verb::Copied, cx);
             }))
             .on_action(cx.listener(|this, _: &CitySpin, window, cx| this.city_spin_start(this.input, window, cx)))
+            .on_action(cx.listener(|this, _: &CompareSpeech, window, cx| this.speech_compare_open(window, cx)))
             .on_action(cx.listener(|this, _: &PauseRoutines, window, cx| this.routines_pause(window, cx)))
             .on_action(cx.listener(|this, _: &ShowNotices, window, cx| this.show_notices(true, window, cx)))
             .on_action(cx.listener(|this, _: &DrawCurtain, window, cx| {
@@ -248,6 +263,29 @@ impl Workspace {
                 this.dispatch(Action::PaletteThemes, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &EditSettings, window, cx| this.edit_settings(window, cx)))
+            .on_action(cx.listener(|this, _: &WhatRuns, window, cx| {
+                if this.config_ts_flagged_off(cx) {
+                    return;
+                }
+                let Some(folder) = crate::config::settings_dir() else { return };
+                let folder = folder.to_string_lossy().into_owned();
+                this.dispatch(Action::PaletteRuns { folder }, this.input, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ConfigTs, window, cx| {
+                if this.config_ts_flagged_off(cx) {
+                    return;
+                }
+                let toggle = ottospace_core::model::config_ts::Step::Toggle;
+                this.dispatch(Action::ConfigTs(toggle), this.input, window, cx);
+            }))
+            .on_action(cx.listener(|this, own: &OwnCommand, window, cx| {
+                // Held, it would run again and again.
+                if this.input != Origin::User || !ottospace_mac::window::key_repeating() {
+                    let OwnCommand { title, built_in } = own.clone();
+                    let key = ottospace_core::model::config_ts::Step::Key { title, built_in };
+                    this.dispatch(Action::ConfigTs(key), this.input, window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &ResetKeyCounts, window, cx| this.reset_key_use(window, cx)))
             .on_action(cx.listener(|this, _: &RecheckModels, window, cx| {
                 this.dispatch(Action::RecheckModels { told: true }, this.input, window, cx);
@@ -329,6 +367,16 @@ impl Workspace {
         self.filtered_list_key(event, action, window, cx);
     }
 
+    /// Says where the flag is, while it is off.
+    fn config_ts_flagged_off(&mut self, cx: &mut Context<Self>) -> bool {
+        let off = !self.model.features.on(ottospace_core::features::Feature::ConfigTs);
+        if off {
+            self.error = Some("config.ts is behind a flag: turn on Your own commands in Features…".into());
+            cx.notify();
+        }
+        off
+    }
+
     /// The command chosen: its menu item's action, dispatched as a key's binding would be.
     pub fn run_command(&mut self, command: Command, window: &Window, cx: &mut Context<Self>) {
         window.defer(cx, move |window, cx| window.dispatch_action(action(command), cx));
@@ -344,7 +392,7 @@ impl Workspace {
         let palette = self.model.palette.as_ref()?;
         match palette.view() {
             View::Places | View::Files => return None,
-            View::Themes => drop(std::env::var_os("OTTOSPACE_E2E")?),
+            View::Themes | View::Runs => drop(std::env::var_os("OTTOSPACE_E2E")?),
             _ => {}
         }
         let keymap = cx.key_bindings();
@@ -355,10 +403,11 @@ impl Workspace {
             let flag = item.flag.as_ref();
             serde_json::json!({
                 "command": item.command,
-                "name": item.name,
+                // Their own command's title is the user's words.
+                "name": (item.group != OWN_GROUP).then_some(&item.name),
                 "group": item.group,
                 "key": item.key,
-                "description": flag.map(|choice| choice.feature.description()).or(commands.then(|| item.command.description())),
+                "description": flag.map(|choice| choice.feature.description()).or(commands.then(|| about(&item))),
                 "stage": flag.map(|choice| choice.feature.stage().label()),
                 "on": flag.map(|choice| choice.on),
                 "rect": drawn("row", at),
@@ -415,6 +464,9 @@ impl Workspace {
         if let (View::Places | View::Files, Some(goto)) = (palette.view(), &palette.goto) {
             return self.render_goto(palette, goto, cx).into_any_element();
         }
+        if let (View::References, Some(list)) = (palette.view(), &palette.references) {
+            return self.render_references(palette, list, cx).into_any_element();
+        }
         let commands = palette.view() == View::Commands;
         let items = palette_items(palette, &cx.key_bindings().borrow());
         let rows = items.into_iter().enumerate().map(|(i, item)| {
@@ -422,9 +474,11 @@ impl Workspace {
             let small = || div().flex_none().text_xs().text_color(rgb(theme::MUTED));
             let row = match &item.flag {
                 Some(choice) => flag_row(row, i, choice),
+                None if palette.runs.is_some() => run_row(row, i, palette.run_matches()[i]),
                 // A command: what it does under its name, its group and its key each in a column.
                 None if commands => {
-                    let text = ui::two_lines(crate::cut_text(item.name), item.command.description()).flex_1();
+                    let about = about(&item);
+                    let text = ui::two_lines(crate::cut_text(item.name), about).flex_1();
                     let group = small().relative().w(px(64.)).child(item.group).child(note("group", i));
                     let key = small().w(px(56.)).text_right().children(item.key);
                     row.h_auto()
@@ -446,6 +500,12 @@ impl Workspace {
             View::Tasks => (Some("Move tab to"), "Find a task", "No task matches", "move"),
             View::Features => (Some("Features"), "Find a feature", "No feature matches", "turn on or off"),
             View::Themes => (Some("Color theme"), "Find a theme", "No theme matches", "keep"),
+            View::Runs => (
+                Some("What runs"),
+                "Find a command, section, item, layer or service",
+                "Nothing here runs",
+                "open its source",
+            ),
             _ => (None, "Find a command", "No command matches", "run"),
         };
         let back = palette.goto.is_some().then_some(("⌫", "tasks"));
@@ -510,7 +570,7 @@ impl Workspace {
                 let rows = rows.collect();
                 (
                     None,
-                    "Find a task, prompt, repo, open page…",
+                    "Find a task, PR, prompt, repo, open page…",
                     empty,
                     rows,
                     finder_foot(keys.into_iter().flatten(), Some((">", "commands".into()))),
@@ -543,6 +603,36 @@ impl Workspace {
         // Over a city it lights (`city_goto`): no dim, so its matches show.
         let dim = if self.model.goto_over_city() { 0. } else { crate::ui::dialog::DIM };
         palette_box(self.finder(field, rows, empty, foot), dim, cx)
+    }
+
+    /// Where a name is used: each line of code, the name in it bold, then its file and line.
+    fn render_references(&self, palette: &Palette, list: &References, cx: &mut Context<Self>) -> impl IntoElement {
+        let (rows, all) = list.matches(palette.query.text());
+        let shown = rows.len();
+        let rows = rows.into_iter().enumerate().map(|(i, row)| {
+            let code =
+                lit_text(&row.text, &row.lit, None).flex_1().text_xs().font_family(crate::terminal::font_family());
+            let place = short_path(&row.place, PLACE);
+            let hits = typed_in(&place, palette.query.text());
+            let place = lit_text(&place, &hits, Some(theme::TEXT)).flex_none().text_xs().text_color(rgb(theme::MUTED));
+            finder_row(("reference", i), i == palette.selected)
+                .child(code)
+                .child(place)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.dispatch(Action::PaletteChoose { index: Some(i) }, this.input, window, cx);
+                }))
+                .into_any_element()
+        });
+        let rows = rows.collect();
+        let most = if list.more { " or more" } else { "" };
+        let count = if shown < all { format!("first {shown} of {all}{most}") } else { format!("{all}{most}") };
+        let foot = finder_foot([("↵", "open")], Some(("", count)));
+        let field = self.finder_field(
+            Some(format!("Where {} is used", if list.word.is_empty() { "it" } else { &list.word }).into()),
+            "Find a file or code",
+            cx,
+        );
+        palette_box(self.finder(field, rows, "Nothing matches", foot), crate::ui::dialog::DIM, cx)
     }
 
     /// The palette's field: a magnifier, what it is in (`scope`), the words typed.
@@ -615,6 +705,15 @@ fn place_row(row: gpui::Stateful<gpui::Div>, place: &PlaceRow, query: &str, now:
                 .text_xs()
                 .text_color(rgb(theme::MUTED)),
         )
+        .children(task.is_some().then(|| {
+            // A stack's newest, and how many more.
+            let words = place.pr().map(|(number, more)| match more {
+                0 => format!("PR #{number}"),
+                more => format!("PR #{number} +{more}"),
+            });
+            let line = small().w_auto().min_w(px(76.)).whitespace_nowrap().children(words);
+            line.when(lit.pr, |d| d.text_color(rgb(theme::TEXT)).font_weight(FontWeight::BOLD))
+        }))
         .children([task, when].into_iter().flatten().map(|words| small().child(words)));
     let why = lit.why.map(|why| {
         let words = lit_text(&why.text, &why.hits, Some(theme::TEXT)).flex_1();
@@ -641,7 +740,7 @@ fn place_mark(place: &PlaceRow) -> gpui::AnyElement {
 }
 
 /// `text` on one line, cut to its room, its chars at `hits` bold (and in `colour`).
-fn lit_text(text: &str, hits: &[usize], colour: Option<theme::Token>) -> gpui::Div {
+pub(crate) fn lit_text(text: &str, hits: &[usize], colour: Option<theme::Token>) -> gpui::Div {
     // Drawn bold, the unlit runs set back to normal: `cut_text`'s room measures it bold, never short.
     let style = HighlightStyle {
         font_weight: Some(FontWeight::BOLD),
@@ -701,6 +800,9 @@ fn lit_ranges(text: &str, hits: impl Iterator<Item = usize>) -> Vec<std::ops::Ra
 fn goto_heading(words: &'static str) -> gpui::Div {
     div().h(px(24.)).px(px(10.)).flex().items_center().text_xs().text_color(rgb(theme::MUTED)).child(words)
 }
+
+/// The most characters of a reference's place.
+const PLACE: usize = 48;
 
 /// The palette's box near the top, over the workspace dimmed by `dim`. A click outside closes it.
 fn palette_box(panel: gpui::Div, dim: f32, cx: &mut Context<Workspace>) -> gpui::Stateful<gpui::Div> {
@@ -764,6 +866,28 @@ pub(crate) fn flag_row(row: gpui::Stateful<gpui::Div>, i: usize, choice: &Featur
         .child(line().w(px(24.)).justify_end().text_xs().text_color(rgb(colour)).child(state))
 }
 
+/// A row of What Runs…: its title over what sets it off and where it is, or why it failed; then how it stands.
+fn run_row(row: gpui::Stateful<gpui::Div>, i: usize, run: &what_runs::Row) -> gpui::Stateful<gpui::Div> {
+    let says = run.note(|ms| ottospace_core::calendar::clock(ms, crate::calendar::zone_offset(ms)));
+    let colour = match (run.failed(), run.state) {
+        (Some(_), _) => theme::ERROR,
+        (None, what_runs::State::Waits) => theme::WARNING,
+        _ => theme::MUTED,
+    };
+    let why = run.failed().map(String::from);
+    // What it is first: a long failure is cut, and whole in the hover.
+    let under = why.iter().fold(run.about(), |about, why| format!("{about} · {why}"));
+    let text = ui::two_lines(crate::cut_text(run.title.clone()), under).flex_1().relative().child(note("text", i));
+    row.h_auto()
+        .py(px(theme::SPACE_1_5))
+        .when(run.state == what_runs::State::Replaced, |row| row.opacity(0.55))
+        .child(text)
+        .child(div().flex_none().text_xs().text_color(rgb(colour)).child(says))
+        .when_some(why, |row, why| {
+            row.tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| Tooltip(why.clone().into()))))
+        })
+}
+
 /// A flask for an Experimental flag, its stage on hover; a Preview one has none.
 fn stage_icon(i: usize, stage: Stage) -> Option<gpui::Stateful<gpui::Div>> {
     let icon = ui::stage_icon(stage)?;
@@ -771,9 +895,18 @@ fn stage_icon(i: usize, stage: Stage) -> Option<gpui::Stateful<gpui::Div>> {
     Some(div().id(("stage", i)).relative().child(icon).child(note("stage", i)).tooltip(tip))
 }
 
-/// A palette row: its command, group and name, its key, and the flag it turns while it lists flags.
+/// What is under a command's name.
+fn about(item: &Item) -> &'static str {
+    match item.command {
+        Some(command) => command.description(),
+        None if item.group == OWN_GROUP => OWN_ABOUT,
+        None => BUILT_IN_ABOUT,
+    }
+}
+
+/// A palette row: its command (none: the user's own, or one of `config.builtins.ts`), group and name, its key, and the flag it turns while it lists flags.
 struct Item {
-    command: Command,
+    command: Option<Command>,
     group: &'static str,
     name: String,
     key: Option<String>,
@@ -785,13 +918,14 @@ struct Item {
 fn palette_items(palette: &Palette, keymap: &Keymap) -> Vec<Item> {
     let item = |command, group, name, key, flag| Item { command, group, name, key, flag };
     if palette.tasks.is_some() {
-        let task = |choice: &TaskChoice| item(Command::MoveTabToTask, "Move to", choice.title.clone(), None, None);
+        let task =
+            |choice: &TaskChoice| item(Some(Command::MoveTabToTask), "Move to", choice.title.clone(), None, None);
         return palette.task_matches().into_iter().map(task).collect();
     }
     if palette.features.is_some() {
         let flag = |choice: &FeatureChoice| {
             let (title, key) = (choice.feature.title().to_string(), choice.feature.key().map(String::from));
-            item(Command::Features, "Features", title, key, Some(choice.clone()))
+            item(Some(Command::Features), "Features", title, key, Some(choice.clone()))
         };
         return palette.feature_matches().into_iter().map(flag).collect();
     }
@@ -802,17 +936,32 @@ fn palette_items(palette: &Palette, keymap: &Keymap) -> Vec<Item> {
                 _ if choice.on => Some("in use".to_string()),
                 _ => choice.from.clone(),
             };
-            item(Command::ColorTheme, "Theme", choice.name.clone(), note, None)
+            item(Some(Command::ColorTheme), "Theme", choice.name.clone(), note, None)
         };
         return palette.theme_matches().into_iter().map(theme).collect();
     }
-    let command = |c: Command| item(c, c.group().label(), c.name().to_string(), key_of(keymap, c), None);
+    if palette.runs.is_some() {
+        let run = |row: &what_runs::Row| item(Some(Command::WhatRuns), "Runs", row.title.clone(), None, None);
+        return palette.run_matches().into_iter().map(run).collect();
+    }
+    let own_key = |title: &String, built_in| action_key(keymap, &OwnCommand { title: title.clone(), built_in });
+    let command = |row: Row| match row {
+        Row::Command(c) => item(Some(c), c.group().label(), c.name().to_string(), key_of(keymap, c), None),
+        Row::Own(title) => {
+            let key = own_key(&title, false);
+            item(None, OWN_GROUP, title, key, None)
+        }
+        Row::BuiltIn(title) => {
+            let key = own_key(&title, true);
+            item(None, ottospace_core::commands::Group::App.label(), title, key, None)
+        }
+    };
     palette.matches().into_iter().map(command).collect()
 }
 
 /// Opens the user's folder, or a file in it, as Finder would. A test run that named no folder has none.
 fn open_in_user_folder(file: Option<&str>) -> Result<(), String> {
-    let Some(home) = config::get().home.as_ref() else { return Err("no ottospace folder in this run".into()) };
+    let Some(home) = config::get().home.as_ref() else { return Err("no Taloplex folder in this run".into()) };
     let path = file.map_or_else(|| home.clone(), |file| home.join(file));
     if !path.exists() {
         return Err(format!("{} does not exist yet", path.display()));

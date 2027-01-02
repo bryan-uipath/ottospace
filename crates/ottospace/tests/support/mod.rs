@@ -360,3 +360,22 @@ fn write_folder(
     }
     (dir, notes, state.map(|s| s["frame"].clone()))
 }
+
+/// A turn that asks to run `command`: its card's ticket is its process's first, so any two's are the same.
+pub fn asks_to_run(command: &str) -> String {
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let init =
+        format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#);
+    let block = json!({"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": command}});
+    let tool = format!(r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{block}]}}}}"#);
+    let ask = json!({"type": "control_request", "request_id": "1", "request": {"subtype": "can_use_tool",
+        "tool_name": "Bash", "input": {"command": command}, "tool_use_id": "toolu_1"}});
+    [init, tool, ask.to_string()].join("\n")
+}
+
+/// git with none of the user's settings, on the test's own repository: no signing, no hooks.
+pub fn git(dir: &Path, args: &[&str]) {
+    let mut git = Command::new("git");
+    git.arg("-C").arg(dir).args(args).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
+    assert!(git.stdin(std::process::Stdio::null()).status().unwrap().success(), "git {args:?}");
+}

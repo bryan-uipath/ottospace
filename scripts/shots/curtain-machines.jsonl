@@ -1,0 +1,77 @@
+# The Curtain's board with the `workers` flag: under its repositories `machines --all` is typed (`typing`), then this
+# Mac, its load made up, and two paired machines, neither up (`listed`).
+{"env": {"OTTOSPACE_AGENTS_DIR": "{ROOT}/bin", "OTTOSPACE_CURTAIN_BOARD": "1", "OTTOSPACE_FEATURES": "workers", "OTTOSPACE_SYSTEM_USAGE": "{\"cpu\": 34, \"memory\": 62, \"cores\": [5, 95, 40, 72, 33, 12, 8, 61, 20, 4]}"}}
+{"write": "home/workers/paired.json", "text": "[{\"name\": \"atlas\", \"os\": \"windows\", \"arch\": \"x86_64\", \"pin\": {\"peer\": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], \"pairing\": [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2], \"state\": \"active\", \"written\": 0}}, {\"name\": \"studio\", \"os\": \"macos\", \"arch\": \"aarch64\", \"pin\": {\"peer\": [3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3], \"pairing\": [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4], \"state\": \"active\", \"written\": 0}}]", "first": true}
+{"tree": "repos/app", "files": 60}
+{"commit": "repos/app", "remote": "git@github.com:made-up/app.git"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/app"}
+{"until": "repos_bar.0"}
+{"tree": "repos/web", "files": 60}
+{"commit": "repos/web", "remote": "git@github.com:made-up/web.git"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/web"}
+{"until": "repos_bar.1"}
+{"tree": "repos/tools", "files": 60}
+{"commit": "repos/tools", "remote": "git@github.com:made-up/tools.git"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/tools"}
+{"until": "repos_bar.2"}
+{"cmd": "task_new", "line": "tidy the parser >app"}
+{"cmd": "section", "section": "tasks"}
+{"click": "task:1", "at": [0.3, 0.3]}
+{"click": "talk:talk-start"}
+{"cmd": "key", "keys": "cmd-shift-r", "as": "user"}
+{"settle": 1200}
+{"cmd": "task_new", "line": "fix the login loop >app"}
+{"cmd": "section", "section": "tasks"}
+{"click": "task:2", "at": [0.3, 0.3]}
+{"click": "talk:talk-start"}
+{"cmd": "key", "keys": "cmd-shift-r", "as": "user"}
+{"settle": 1200}
+{"cmd": "task_new", "line": "speed up the list >web"}
+{"cmd": "section", "section": "tasks"}
+{"click": "task:3", "at": [0.3, 0.3]}
+{"click": "talk:talk-start"}
+{"cmd": "key", "keys": "cmd-shift-r", "as": "user"}
+{"settle": 1200}
+{"cmd": "task_new", "line": "name the panes >web"}
+{"cmd": "section", "section": "tasks"}
+{"click": "task:4", "at": [0.3, 0.3]}
+{"click": "talk:talk-start"}
+{"cmd": "key", "keys": "cmd-shift-r", "as": "user"}
+{"settle": 1200}
+{"cmd": "task_new", "line": "sort the report >tools"}
+{"cmd": "section", "section": "tasks"}
+{"click": "task:5", "at": [0.3, 0.3]}
+{"click": "talk:talk-start"}
+{"cmd": "key", "keys": "cmd-shift-r", "as": "user"}
+{"settle": 1200}
+# One waiting on its background task, one in no repository.
+{"cmd": "task_new", "line": "watch the build >app"}
+{"cmd": "section", "section": "tasks"}
+{"click": "task:6", "at": [0.3, 0.3]}
+{"click": "talk:talk-start"}
+{"cmd": "key", "keys": "cmd-shift-r", "as": "user"}
+{"settle": 1200}
+{"cmd": "task_new", "line": "plan the week"}
+{"cmd": "section", "section": "tasks"}
+{"click": "task:7", "at": [0.3, 0.3]}
+{"click": "talk:talk-start"}
+{"cmd": "key", "keys": "cmd-shift-r", "as": "user"}
+{"settle": 1200}
+{"sleep_ms": 2500}
+{"cmd": "key", "keys": "escape", "as": "user"}
+{"sleep_ms": 300}
+{"cmd": "key", "keys": "cmd-shift-p", "as": "user"}
+{"sleep_ms": 500}
+{"keys_typed": "Draw the Curtain"}
+{"sleep_ms": 700}
+{"record": "start"}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"until": "curtain_drawn.board.machines.typing", "is": true}
+{"sleep_ms": 400}
+{"shot": "typing"}
+{"until": "curtain_drawn.board.machines.in", "is": 3}
+{"sleep_ms": 1000}
+{"until": "curtain_drawn.board.cursor", "is": true}
+{"until": "curtain_drawn.board.cursor", "is": false}
+{"shot": "listed"}
+{"sleep_ms": 3000}

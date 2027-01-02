@@ -1,0 +1,80 @@
+# An approved fix is landed (`factories` flag): the user says so, a check fails, it is fixed again and merged.
+{"env": {"OTTOSPACE_FEATURES": "factories", "FAKE_CTL": "{\"cmd\": \"factory_result\", \"done\": true, \"summary\": \"One cause on main\", \"packets\": [{\"title\": \"The menu test reads the old name\", \"key\": \"the_menu_opens\", \"about\": \"tests/menu.rs:41 expects Setings; failed 3 of 3 since Monday\"}]}", "FAKE_OTTOSPACE": "{REPO}/target/web/ottospace.app/Contents/MacOS/ottospace", "OTTOSPACE_GH": "{ROOT}/gh", "OTTOSPACE_LAND_LOOK": "400"}}
+{"tree": "repos/app", "files": 400}
+{"write": "repos/app/README.md", "text": "made up\n"}
+{"commit": "repos/app", "remote": "https://github.com/o/app.git"}
+{"write": "home/factories/app.yml", "text": "version: 1\nname: app\nrepo: {ROOT}/repos/app\n\nlimits:\n  runs_at_once: 1\n  runs_per_day: 12\n  open_items: 30\n\nstations:\n  e2e:\n    routine: e2e-nightly\n    trust: internal\n    to: backlog\n\n  logs:\n    routine: logs-nightly\n    trust: external\n    to: backlog\n\n  backlog:\n    queue: priority\n    release: auto\n    to: fix\n\n  fix:\n    agent: fixer\n    worktree: new\n    unasked: true\n    timeout: 90m\n    attempts: 2\n    to: review\n\n  review:\n    agent: reviewer\n    access: read\n    worktree: fix\n    on: { approve: land, changes: fix }\n    rounds: 3\n    model: claude/opus@high\n    prompt: |\n      Check each changed screen against the design system:\n      * spacing and type\n      * words and order\n      * empty, broken and selected states\n      * keys: Enter, Esc and the list's own\n\n      Open the nearest screen we have and compare. Name the file and line of each finding. Leave out what was there before this change.\n\n  land:\n    gate: ready-to-land\n    release: ask\n"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/app"}
+{"until": "repos_bar.0"}
+{"cmd": "close"}
+{"cmd": "open_file", "path": "{ROOT}/home/factories/app.yml"}
+{"until": "viewers.1.factory.stations", "is": 6}
+{"until": "viewers.1.factory.code", "is": true}
+{"until": "viewers.1.factory.power", "is": "Off"}
+{"cmd": "section", "section": "routines"}
+{"settle": 400}
+{"click": "bar:pin"}
+{"until": "state.sidebar_pinned", "is": true}
+{"settle": 800}
+{"click": "factory-power:1"}
+{"until": "state.confirm.factory", "is": true}
+{"settle": 300}
+{"cmd": "key", "keys": "cmd-enter", "as": "user"}
+{"until": "viewers.1.factory.power", "is": "On"}
+{"write": "agent-record/say-2", "text": "{\"cmd\": \"factory_result\", \"done\": true, \"summary\": \"The test reads Settings now\", \"pr\": \"o/app#12\"}"}
+{"write": "agent-record/say-3", "text": "{\"cmd\": \"factory_result\", \"done\": true, \"summary\": \"It holds in each language the app has\", \"decision\": \"approve\"}"}
+{"write": "agent-record/say-4", "text": "{\"cmd\": \"factory_result\", \"done\": true, \"summary\": \"The test waits for the menu to open\", \"pr\": \"o/app#12\"}"}
+{"write": "agent-record/say-5", "text": "{\"cmd\": \"factory_result\", \"done\": true, \"summary\": \"It holds, and waits for the menu\", \"decision\": \"approve\"}"}
+{"click": "routine-run:0"}
+{"until": "state.agents", "len": 1}
+{"click": "top:back"}
+{"write": "agent-record/ask-1", "text": ""}
+{"until": "viewers.1.factory.held.3", "is": 1}
+{"sleep_ms": 1500}
+{"write": "agent-record/ask-2", "text": ""}
+{"until": "viewers.1.factory.held.4", "is": 1}
+{"sleep_ms": 1500}
+{"record": "start"}
+{"sleep_ms": 600}
+{"write": "agent-record/ask-3", "text": ""}
+{"until": "viewers.1.factory.held.5", "is": 1}
+{"sleep_ms": 1800}
+{"click": "factory-station:1:land"}
+{"sleep_ms": 1500}
+{"shot": "approved"}
+{"click": "factory-land:1:1"}
+{"sleep_ms": 4200}
+{"shot": "in-line"}
+{"sleep_ms": 900}
+{"write": "checks", "text": "FAILURE"}
+{"until": "viewers.1.factory.moving", "is": 1}
+{"sleep_ms": 1200}
+{"shot": "check-failed"}
+{"until": "viewers.1.factory.held.3", "is": 1}
+{"sleep_ms": 900}
+{"write": "checks", "text": "SUCCESS"}
+{"click": "factory-station:1:fix"}
+{"sleep_ms": 1500}
+{"shot": "fixed-again"}
+{"cmd": "key", "keys": "escape", "as": "user"}
+{"sleep_ms": 1200}
+{"write": "agent-record/ask-4", "text": ""}
+{"until": "viewers.1.factory.held.4", "is": 1}
+{"sleep_ms": 1800}
+{"write": "agent-record/ask-5", "text": ""}
+{"until": "viewers.1.factory.held.5", "is": 1}
+{"sleep_ms": 1500}
+{"click": "factory-station:1:land"}
+{"sleep_ms": 1200}
+{"click": "factory-land:1:1"}
+{"sleep_ms": 3600}
+{"cmd": "key", "keys": "escape", "as": "user"}
+{"sleep_ms": 600}
+{"write": "state", "text": "MERGED"}
+{"until": "viewers.1.factory.moving", "is": 1}
+{"sleep_ms": 1500}
+{"shot": "merging"}
+{"until": "viewers.1.factory.landed", "is": 1}
+{"sleep_ms": 1500}
+{"shot": "merged"}
+{"record": "stop"}

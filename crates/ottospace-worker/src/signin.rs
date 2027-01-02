@@ -9,12 +9,35 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use ottospace_core::runner::{RunnerId, SignIn};
+use ottospace_core::runner::{Confined, Lent, RunnerId, SignIn};
 
 use crate::home::{self, Home};
 
 /// A token this close to its end is not handed to a job: it would end mid-turn.
 const MARGIN_MS: u64 = 10 * 60_000;
+
+/// What Codex keeps in its config folder and a resume or another job running needs, besides its databases and locks.
+const KEPT: [&str; 6] = ["sessions", "thread-writer-locks", "installation_id", "models_cache.json", "tmp", ".tmp"];
+
+/// Settings, rules, skills and instructions out of a runner's config folder before each job: one with full
+/// access could have left some there for the next.
+fn shed(dir: &Path, sign_in: &str) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name == sign_in || KEPT.contains(&&*name) || name.contains(".sqlite") || name.ends_with(".lock") {
+            continue;
+        }
+        let gone = match entry.file_type()?.is_dir() {
+            true => std::fs::remove_dir_all(entry.path()),
+            false => std::fs::remove_file(entry.path()),
+        };
+        // Another job starting may have taken it first.
+        gone.or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) })?;
+    }
+    Ok(())
+}
 
 /// How long `auth status` or the Keychain may take: the worker's loop waits on them.
 const PROBE: Duration = Duration::from_secs(10);
@@ -30,6 +53,12 @@ pub(crate) fn config(
     let c = r.spec().confined.ok_or("not a runner the worker can confine")?;
     let program = r.spec().terminal.program;
     let own = dir(home, program)?;
+    let Some(lent) = c.sign_in.lent else {
+        shed(&own, c.sign_in.file).map_err(|e| format!("{}: {e}", own.display()))?;
+        let no =
+            format!("no {} sign-in here: run `ottospace-worker login {program}` on this machine", r.spec().display);
+        return if signed_in(r, c.config_env, &own) { Ok((c.config_env, own)) } else { Err(no) };
+    };
     let user = dir(home, &format!("{program}-user"))?;
     let ours = session.is_some_and(|id| holds(&own, id));
     let theirs = session.is_some_and(|id| holds(&user, id)) && !ours;
@@ -41,7 +70,7 @@ pub(crate) fn config(
         return Err(format!("the worker's own sign-in has lapsed: `ottospace-worker login {program}`"));
     }
     let s = c.sign_in;
-    let token = users(&s, c.config_env, now).ok_or(
+    let token = users(&s, &lent, c.config_env, now).ok_or(
         "no Claude sign-in here: run `claude` on this machine (its sign-in lasts 8 h), or `ottospace-worker login claude`",
     )?;
     home::write_json(&user.join(s.file), &token)?;
@@ -53,17 +82,18 @@ pub(crate) fn config(
 pub(crate) fn ready(home: &Home, r: RunnerId, now: u64) -> Result<bool, String> {
     let c = r.spec().confined.ok_or("not a runner the worker can confine")?;
     let own = dir(home, r.spec().terminal.program)?;
-    Ok(signed_in(r, c.config_env, &own) || users(&c.sign_in, c.config_env, now).is_some())
+    let lent = || c.sign_in.lent.is_some_and(|lent| users(&c.sign_in, &lent, c.config_env, now).is_some());
+    Ok(signed_in(r, c.config_env, &own) || lent())
 }
 
 /// The user's own sign-in, as a job is given it.
-fn users(s: &SignIn, config_env: &str, now: u64) -> Option<serde_json::Value> {
-    stored(s, config_env).and_then(|json| token(&json, s, now))
+fn users(s: &SignIn, lent: &Lent, config_env: &str, now: u64) -> Option<serde_json::Value> {
+    stored(s, lent, config_env).and_then(|json| token(&json, lent, now))
 }
 
-/// Removes every variable that carries a sign-in from `command` (`SignIn::env`).
-pub(crate) fn scrub(command: &mut Command, r: RunnerId) {
-    for var in r.spec().confined.map_or(&[][..], |c| c.sign_in.env) {
+/// Removes every variable that carries a sign-in, any runner's, from `command` (`SignIn::env`).
+pub(crate) fn scrub(command: &mut Command) {
+    for var in RunnerId::ALL.iter().filter_map(|r| r.spec().confined).flat_map(|c| c.sign_in.env) {
         command.env_remove(var);
     }
 }
@@ -84,12 +114,16 @@ fn holds(dir: &Path, id: &str) -> bool {
     folders.flatten().any(|f| f.path().join(format!("{id}.jsonl")).is_file())
 }
 
-/// Whether `<program> auth status`, its config folder `dir`, says `loggedIn`.
+/// Whether the CLI says it is signed in, its config folder `dir`: by its exit, and Claude's `loggedIn`.
 fn signed_in(r: RunnerId, var: &str, dir: &Path) -> bool {
     let mut command = Command::new(r.spec().terminal.program);
-    command.args(["auth", "status", "--json"]).env(var, dir).current_dir(dir);
-    scrub(&mut command, r);
+    let args = r.spec().confined.map_or(&[][..], |c| c.sign_in.status);
+    command.args(args).env(var, dir).current_dir(dir);
+    scrub(&mut command);
     let Some((ok, out)) = output_within(command) else { return false };
+    if r == RunnerId::Codex {
+        return ok;
+    }
     let status: Option<serde_json::Value> = serde_json::from_slice(&out).ok();
     ok && status.and_then(|v| v.get("loggedIn")?.as_bool()) == Some(true)
 }
@@ -121,33 +155,32 @@ pub(crate) fn output_within(mut command: Command) -> Option<(bool, Vec<u8>)> {
 }
 
 /// The store's JSON. A test run reads only `OTTOSPACE_SIGN_IN` (a made-up store), never the user's.
-fn stored(s: &SignIn, config_env: &str) -> Option<Vec<u8>> {
+fn stored(s: &SignIn, lent: &Lent, config_env: &str) -> Option<Vec<u8>> {
     if Home::test_run() {
         return std::fs::read(std::env::var_os("OTTOSPACE_SIGN_IN")?).ok();
     }
-    user_store(s, config_env)
+    user_store(s, lent, config_env)
 }
 
 /// As the CLI reads it, through `/usr/bin/security`, which the item's access list trusts: no
 /// Keychain prompt. The secret goes to this pipe only.
 #[cfg(target_os = "macos")]
-fn user_store(s: &SignIn, _: &str) -> Option<Vec<u8>> {
+fn user_store(_: &SignIn, lent: &Lent, _: &str) -> Option<Vec<u8>> {
     let user = std::env::var("USER").ok()?;
     let mut command = Command::new("/usr/bin/security");
-    command.args(["find-generic-password", "-s", s.keychain_service, "-a", &user, "-w"]);
+    command.args(["find-generic-password", "-s", lent.keychain_service, "-a", &user, "-w"]);
     let (ok, out) = output_within(command)?;
     ok.then_some(out)
 }
 
 /// `<file>` in the user's config folder (Windows, Linux).
 #[cfg(not(target_os = "macos"))]
-fn user_store(s: &SignIn, config_env: &str) -> Option<Vec<u8>> {
+fn user_store(s: &SignIn, _: &Lent, config_env: &str) -> Option<Vec<u8>> {
     std::fs::read(user_dir(s, config_env)?.join(s.file)).ok()
 }
 
 /// The user's config folders: the one they name (`config_env`, not empty), and `~/<config_dir>`,
 /// as `ottospace_sessions::config_dirs` reads them. The first is the runner's.
-#[cfg(not(target_os = "macos"))]
 fn user_dir_list(s: &SignIn, config_env: &str) -> Vec<PathBuf> {
     let set = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
     let default = set(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(|home| home.join(s.config_dir));
@@ -162,9 +195,10 @@ fn user_dir(s: &SignIn, config_env: &str) -> Option<PathBuf> {
 /// Every confined runner's config folder of the user's, the default too (it may still hold a
 /// sign-in), and the sign-in's file, which may be a link elsewhere: no job's folder holds one or is
 /// in one.
-#[cfg(not(target_os = "macos"))]
 pub(crate) fn user_dirs() -> Vec<PathBuf> {
-    let dirs = RunnerId::ALL.iter().filter_map(|r| r.spec().confined);
+    // On a Mac a lent sign-in is in the keychain, no file.
+    let filed = |c: &Confined| !cfg!(target_os = "macos") || c.sign_in.lent.is_none();
+    let dirs = RunnerId::ALL.iter().filter_map(|r| r.spec().confined).filter(filed);
     dirs.flat_map(|c| {
         let dirs = user_dir_list(&c.sign_in, c.config_env);
         dirs.into_iter().flat_map(move |d| [d.join(c.sign_in.file), d])
@@ -174,7 +208,7 @@ pub(crate) fn user_dirs() -> Vec<PathBuf> {
 
 /// What the worker's config folder is given from the store: `{<key>: {accessToken, expiresAt,
 /// scopes, subscriptionType}}`, if it outlives `now` by `MARGIN_MS`. No refresh token.
-fn token(json: &[u8], s: &SignIn, now: u64) -> Option<serde_json::Value> {
+fn token(json: &[u8], s: &Lent, now: u64) -> Option<serde_json::Value> {
     let v: serde_json::Value = serde_json::from_slice(json).ok()?;
     let entry = v.get(s.key)?;
     let token = entry.get("accessToken")?.as_str()?;
@@ -194,6 +228,13 @@ fn token(json: &[u8], s: &SignIn, now: u64) -> Option<serde_json::Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Codex's sign-in is a file on every system: no job is given its folder, nor one that holds it.
+    #[test]
+    fn codexs_config_folder_is_kept_from_jobs() {
+        assert!(user_dirs().iter().any(|dir| dir.ends_with(".codex")));
+        assert!(user_dirs().iter().any(|dir| dir.ends_with(".codex/auth.json")));
+    }
 
     /// The sign-in's file may be a link into a folder that would be granted.
     #[cfg(not(target_os = "macos"))]
@@ -217,8 +258,8 @@ mod tests {
         assert_eq!(output_within(quick), Some((true, b"hi\n".to_vec())));
     }
 
-    fn claude() -> SignIn {
-        RunnerId::Claude.spec().confined.unwrap().sign_in
+    fn claude() -> Lent {
+        RunnerId::Claude.spec().confined.unwrap().sign_in.lent.unwrap()
     }
 
     #[test]

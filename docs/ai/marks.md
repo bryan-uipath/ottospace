@@ -1,10 +1,10 @@
 # Marks
 
-Status: built. The owner's ask: "bookmark certain panes / tabs (ie, a notes tab, a slack tab) -
+Status: **removed** (2026-12-30), barely used. This note says what it was; the API it would need to come back in
+`config.ts` is in [config-ts/marks.md](config-ts/marks.md). The owner's ask: "bookmark certain panes / tabs (ie, a notes tab, a slack tab) -
 maybe a 'marks' in the left pane".
 
-A mark is a named, saved way back to a pane or a whole tab. Keys, requests and the state are in
-`docs/reference.md` and `crates/ottospace/skill/guide.md`. This note says what a mark is made of,
+A mark is a named, saved way back to a pane or a whole tab. This note says what a mark is made of,
 what was decided, and how it sits beside other features.
 
 ## What a mark records
@@ -114,6 +114,7 @@ its name and letter.
 
 ## Later
 
+- **To be taken out**, and the API it would need to come back in `config.ts`: [config-ts/marks.md](config-ts/marks.md).
 - **Commands.** A first version let a mark carry a command typed into the terminal it opened. It
   was taken out: a socket client could attach one to a mark the user made, nothing showed it,
   and the user's own key typed it later. If commands return, a command is shown in the mark's

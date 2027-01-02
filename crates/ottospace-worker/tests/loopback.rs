@@ -15,14 +15,16 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use ottospace_core::workers::{Access, HOME_ALIAS};
 use ottospace_link::code::PairingCode;
 use ottospace_link::frame::Decoder;
-use ottospace_link::msg::{self, Answer, Event, JobId, Rejection, Reply, ToMain, ToWorker, Work};
+use ottospace_link::msg::{self, Answer, Event, JobId, Rejection, Reply, ToMain, ToWorker, Tree, Work};
 use ottospace_link::pairing::{Notice, PairingWindow, Pin, PinState};
 use ottospace_link::reconnect::{Accept, Greeted, Reconciled};
 use ottospace_link::{Error, Keypair, Session};
 use ottospace_worker_core::control::Req;
 use ottospace_worker_core::lease::GRACE;
+use ottospace_worker_core::policy::Folder;
 
 // The window's client, as the window compiles it.
 #[path = "../src/client.rs"]
@@ -107,6 +109,8 @@ impl World {
         let work = dir.0.join("work");
         std::fs::create_dir_all(&work).unwrap();
         std::fs::create_dir_all(dir.0.join("fake")).unwrap();
+        // Its user's home folder: Windows names none that is not there, and `access` needs it.
+        std::fs::create_dir_all(dir.0.join("nohome")).unwrap();
         // Every folder allows every tool in its own settings: the worker must not load them.
         std::fs::create_dir_all(work.join(".claude")).unwrap();
         let all =
@@ -199,6 +203,7 @@ impl World {
         c.env("AGENTS_FAKES", agents).env("OTTOSPACE_SIGN_IN", self.dir.0.join("fake/sign-in.json"));
         // A sign-in in the worker's own environment: never passed on to a job.
         c.env("CLAUDE_CODE_OAUTH_TOKEN", "parent-token").env("ANTHROPIC_API_KEY", "parent-key");
+        c.env("OPENAI_API_KEY", "parent-key-codex");
         if self.kids {
             c.env("FAKE_KIDS", "1").env("FAKE_SHED", "1");
         }
@@ -411,6 +416,7 @@ impl World {
             effort: Some("high".into()),
             told: Some("--Be brief.".into()),
             work: None,
+            own: None,
         });
         conn.until(|m| matches!(m, ToMain::Accepted { .. }), 10);
     }
@@ -658,6 +664,7 @@ fn pairing_a_job_reconnect_and_resume() {
         effort: None,
         told: None,
         work: None,
+        own: None,
     });
     conn.until(|m| matches!(m, ToMain::Rejected { reason: Rejection::Conflict, .. }), 10);
     // Stopped, then resumed: its session again, by the job, never a session id from the main.
@@ -726,7 +733,6 @@ fn usage_limits_are_said_to_a_main_that_asked_on_this_connection() {
 #[test]
 fn full_access_asks_nothing_and_needs_no_repository() {
     let (mut w, conn) = World::started("full", 3_600_000, false);
-    std::fs::create_dir_all(w.dir.0.join("nohome")).unwrap();
     let fx = w.dir.0.join("fixtures");
     std::fs::copy(fx.join("turn1-allowed.jsonl"), fx.join("turn2-allowed.jsonl")).unwrap();
     let access = |to: &str| w.command(&["access", to]).output().unwrap();
@@ -746,6 +752,7 @@ fn full_access_asks_nothing_and_needs_no_repository() {
         effort: None,
         told: None,
         work: None,
+        own: None,
     };
     conn.send(&start("j1", 2));
     let turn = |conn: &mut Conn| {
@@ -772,6 +779,308 @@ fn full_access_asks_nothing_and_needs_no_repository() {
     conn.until(|m| matches!(m, ToMain::Rejected { reason: Rejection::Alias, .. }), 10);
 }
 
+/// Auto: the runner starts in its own auto mode, no ask rule over it; what it still asks is the main's. No home
+/// folder with it, and taken back, what runs under it stops.
+#[test]
+fn auto_starts_the_runner_in_its_own_mode_and_still_asks_the_main() {
+    let (mut w, conn) = World::started("auto", 3_600_000, false);
+    let access = |w: &World, args: &[&str]| w.command(&[&["access"], args].concat()).output().unwrap().status.success();
+    assert!(!access(&w, &["auto", "nobody"]));
+    assert!(access(&w, &["auto", "claude"]));
+    drop(conn);
+    let mut conn = w.accept();
+    let start = |job: &str, alias: &str, rev| ToWorker::Start {
+        job: JobId(job.into()),
+        runner: "claude".into(),
+        model: None,
+        alias: alias.into(),
+        mode: None,
+        prompt: "hi".into(),
+        policy_rev: rev,
+        effort: None,
+        told: None,
+        work: None,
+        own: None,
+    };
+    conn.send(&start("j0", "~", 2));
+    conn.until(|m| matches!(m, ToMain::Rejected { reason: Rejection::Alias, .. }), 10);
+    conn.send(&start("j1", "app", 2));
+    conn.until(|m| matches!(m, ToMain::Pending { .. }), 10);
+    let argv = std::fs::read_to_string(w.dir.0.join("fake/argv")).unwrap();
+    assert!(argv.contains("--permission-mode\nauto\n") && !argv.contains("\"ask\""), "{argv}");
+    assert!(argv.contains("--setting-sources\n\n"), "confined as ever: {argv}");
+    assert!(access(&w, &["ask"]));
+    drop(conn);
+    let mut conn = w.accept();
+    conn.until(|m| matches!(m, ToMain::Exited { job, .. } if job.0 == "j1"), 10);
+    conn.send(&start("j2", "app", 3));
+    conn.until(|m| matches!(m, ToMain::Pending { .. }), 10);
+    let argv = std::fs::read_to_string(w.dir.0.join("fake/argv")).unwrap();
+    assert!(argv.contains("--permission-mode\ndefault\n") && argv.contains("\"ask\""), "{argv}");
+    // The main no longer allows commands, nor does anyone here: what runs them unasked ends.
+    assert!(access(&w, &["auto"]));
+    drop(conn);
+    let mut conn = w.accept();
+    conn.send(&start("j3", "app", 4));
+    conn.until(|m| matches!(m, ToMain::Accepted { job } if job.0 == "j3"), 10);
+    let mut policy: serde_json::Value =
+        serde_json::from_slice(&w.command(&["policy"]).output().unwrap().stdout).unwrap();
+    policy["main_approves_shell"] = false.into();
+    let file = w.dir.0.join("shut.json");
+    std::fs::write(&file, policy.to_string()).unwrap();
+    let out = w.command(&["policy", file.to_str().unwrap()]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    drop(conn);
+    let mut conn = w.accept();
+    conn.until(|m| matches!(m, ToMain::Exited { job, .. } if job.0 == "j3"), 10);
+}
+
+/// One job may be given more than its runner's level only where this machine lets it; taken back, it stops.
+#[test]
+fn a_job_has_a_level_of_its_own_where_let() {
+    let (mut w, conn) = World::started("task-level", 3_600_000, false);
+    let tasks = |w: &World, on| w.command(&["access", "tasks", on]).output().unwrap().status.success();
+    drop(conn);
+    let mut conn = w.accept();
+    let start = |job: &str, mode: Option<&str>, rev| ToWorker::Start {
+        job: JobId(job.into()),
+        runner: "claude".into(),
+        model: None,
+        alias: "app".into(),
+        mode: mode.map(str::to_string),
+        prompt: "hi".into(),
+        policy_rev: rev,
+        effort: None,
+        told: None,
+        work: None,
+        own: None,
+    };
+    conn.send(&start("j1", Some("full"), 1));
+    conn.until(|m| matches!(m, ToMain::Rejected { job, .. } if job.0 == "j1"), 10);
+    assert!(tasks(&w, "on"));
+    drop(conn);
+    let mut conn = w.accept();
+    conn.send(&start("j2", Some("full"), 2));
+    let done = |m: &ToMain| matches!(m, ToMain::Ev { event: Event::TurnFinished { .. }, .. });
+    let seen = conn.until(done, 10);
+    assert!(!seen.iter().any(|m| matches!(m, ToMain::Pending { .. })), "asked: {seen:#?}");
+    // Its runner's level is as it was.
+    conn.send(&start("j3", None, 2));
+    conn.until(|m| matches!(m, ToMain::Pending { job, .. } if job.0 == "j3"), 10);
+    assert!(tasks(&w, "off"));
+    drop(conn);
+    let mut conn = w.accept();
+    conn.until(|m| matches!(m, ToMain::Exited { job, .. } if job.0 == "j2"), 10);
+    // Its runner's default lowered stops one given as much for itself, though this main may still give more.
+    assert!(tasks(&w, "on") && w.command(&["access", "full", "claude"]).output().unwrap().status.success());
+    drop(conn);
+    let mut conn = w.accept();
+    conn.send(&start("j4", Some("full"), 5));
+    conn.until(done, 10);
+    assert!(w.command(&["access", "ask", "claude"]).output().unwrap().status.success());
+    drop(conn);
+    let mut conn = w.accept();
+    conn.until(|m| matches!(m, ToMain::Exited { job, .. } if job.0 == "j4"), 10);
+}
+
+/// Codex runs on the worker's own sign-in and an empty config, its thread held to its level: each file of a
+/// patch is decided, and a session it named itself is the one resumed.
+#[cfg(unix)]
+#[test]
+fn codex_runs_held_to_its_level_and_goes_on_with_its_own_session() {
+    let (w, mut conn) = World::started("codex", 3_600_000, false);
+    let start = |job: &str, rev| ToWorker::Start {
+        job: JobId(job.into()),
+        runner: "codex".into(),
+        model: None,
+        alias: "app".into(),
+        mode: None,
+        prompt: "hi".into(),
+        policy_rev: rev,
+        effort: None,
+        told: None,
+        work: None,
+        own: None,
+    };
+    let ended =
+        |conn: &mut Conn, job: &str| conn.until(|m| matches!(m, ToMain::Exited { job: j, .. } if j.0 == job), 10);
+    // Signed out: said, never run on the user's own sign-in.
+    conn.send(&start("j0", 1));
+    ended(&mut conn, "j0");
+    assert!(!w.dir.0.join("fake/codex_home").exists());
+
+    let own = w.home().join("worker/runners/codex");
+    std::fs::write(own.join("auth.json"), "{}").unwrap();
+    // What a job with full access could leave for the next.
+    std::fs::write(own.join("config.toml"), "approval_policy = \"never\"").unwrap();
+    std::fs::create_dir_all(own.join("rules")).unwrap();
+    std::fs::write(own.join("rules/default.rules"), "prefix_rule(pattern=[\"rm\"], decision=\"allow\")").unwrap();
+    let fx = w.dir.0.join("fixtures/codex");
+    std::fs::create_dir_all(&fx).unwrap();
+    let write = |name: &str, lines: &[serde_json::Value]| {
+        let lines: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        std::fs::write(fx.join(name), lines).unwrap();
+    };
+    let opened = |approval: &str| {
+        serde_json::json!({"id": 1, "result": {"thread": {"id": SESSION}, "model": "m", "approvalPolicy": approval,
+            "cwd": w.work, "runtimeWorkspaceRoots": [w.work],
+            "approvalsReviewer": "user", "sandbox": {"type": "workspaceWrite", "writableRoots": [],
+            "networkAccess": false, "excludeTmpdirEnvVar": true, "excludeSlashTmp": true}}})
+    };
+    let patch = |id: u32, path: &str| {
+        let item = format!("i{id}");
+        [
+            serde_json::json!({"method": "item/started", "params": {"threadId": SESSION, "turnId": "t", "item": {
+                "type": "fileChange", "id": item, "status": "inProgress",
+                "changes": [{"path": path, "kind": {"type": "add"}, "diff": "hi"}]}}}),
+            serde_json::json!({"id": 70 + id, "method": "item/fileChange/requestApproval", "params": {
+                "itemId": item, "threadId": SESSION, "turnId": "t", "startedAtMs": 1}}),
+        ]
+    };
+    let turn = serde_json::json!({"id": 2, "result": {"turn": {"id": "t"}}});
+    let (outside, inside) = (patch(1, OUTSIDE), patch(2, w.work.join("a.txt").to_str().unwrap()));
+    write("turn1.jsonl", &[&[turn], &outside[..], &inside[..]].concat());
+    // A thread not opened as asked runs no turn.
+    write("thread.jsonl", &[opened("never")]);
+    conn.send(&start("j1", 1));
+    conn.until(|m| matches!(m, ToMain::Ev { event: Event::TurnFinished { .. }, .. }), 10);
+    let sent = || std::fs::read_to_string(w.dir.0.join("fake/stdin")).unwrap();
+    assert!(!sent().contains("turn/start"), "{}", sent());
+
+    write("thread.jsonl", &[opened("untrusted")]);
+    conn.send(&start("j2", 1));
+    conn.until(|m| matches!(m, ToMain::Ev { event: Event::AutoDenied { .. }, .. }), 10);
+    let asked = conn.until(|m| matches!(m, ToMain::Pending { pending, .. } if !pending.is_empty()), 10);
+    let Some(ToMain::Pending { pending, .. }) = asked.last() else { unreachable!() };
+    assert!(pending.len() == 1 && pending[0].detail.contains("a.txt"), "{pending:?}");
+    let last = sent().lines().rfind(|l| l.contains("thread/start")).unwrap().to_string();
+    let params = serde_json::from_str::<serde_json::Value>(&last).unwrap()["params"].clone();
+    assert_eq!(
+        (params["approvalPolicy"].as_str(), params["sandbox"].as_str()),
+        (Some("untrusted"), Some("workspace-write"))
+    );
+    assert_eq!(params["config"]["projects"][w.work.to_str().unwrap()]["trust_level"], "untrusted");
+    let read = |name: &str| std::fs::read_to_string(w.dir.0.join("fake").join(name)).unwrap();
+    assert_eq!((read("codex_home").as_str(), read("codex_holds").as_str()), (own.to_str().unwrap(), "auth.json\n"));
+    assert!(!read("child_env").contains("parent-key-codex"), "no sign-in of the worker's environment");
+
+    conn.send(&ToWorker::Stop { job: JobId("j2".into()) });
+    ended(&mut conn, "j2");
+    conn.send(&ToWorker::Resume { job: JobId("j2".into()) });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !sent().contains("thread/resume") {
+        assert!(Instant::now() < deadline, "resumed");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let resumed = sent().lines().rfind(|l| l.contains("thread/resume")).unwrap().to_string();
+    assert!(resumed.contains("\"excludeTurns\":true"), "{resumed}");
+    assert!(resumed.contains(SESSION) && resumed.contains("\"approvalPolicy\":\"untrusted\""), "{resumed}");
+}
+
+/// Codex's agent attaches as Claude's does (`a_jobs_agent_attaches_files_of_its_worktree_as_evidence`): its call is
+/// answered once the file is kept.
+#[cfg(unix)]
+#[test]
+fn a_codex_jobs_agent_attaches_a_file() {
+    let (w, mut conn) = World::started("codex-evidence", 3_600_000, false);
+    git(&w.work, &["init", "-q", "-b", "main"]);
+    std::fs::write(w.work.join("b.txt"), "ok\n").unwrap();
+    git(&w.work, &["add", "b.txt"]);
+    git(&w.work, &["commit", "-q", "-m", "base"]);
+    let own = w.home().join("worker/runners/codex");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(own.join("auth.json"), "{}").unwrap();
+    let fx = w.dir.0.join("fixtures/codex");
+    std::fs::create_dir_all(&fx).unwrap();
+    let call = serde_json::json!({"id": 70, "method": "item/tool/call", "params": {"threadId": SESSION, "turnId": "t",
+        "callId": "c", "tool": "task_evidence", "arguments": {"path": "b.txt", "kind": "tests", "summary": "It works"}}});
+    let turn = serde_json::json!({"id": 2, "result": {"turn": {"id": "t"}}});
+    std::fs::write(fx.join("turn1.jsonl"), format!("{turn}\n{call}\n")).unwrap();
+    // Opened in the job's worktree, wherever that is: `CWD`, by the fake.
+    let opened = serde_json::json!({"id": 1, "result": {"thread": {"id": SESSION}, "model": "m",
+        "approvalPolicy": "untrusted", "cwd": "CWD", "runtimeWorkspaceRoots": ["CWD"], "approvalsReviewer": "user",
+        "sandbox": {"type": "workspaceWrite", "writableRoots": [], "networkAccess": false,
+            "excludeTmpdirEnvVar": true, "excludeSlashTmp": true}}});
+    std::fs::write(fx.join("thread.jsonl"), format!("{opened}\n")).unwrap();
+    conn.send(&ToWorker::TakesEvidence);
+    let job = JobId("ev-codex1".into());
+    conn.send(&ToWorker::Start {
+        job: job.clone(),
+        runner: "codex".into(),
+        model: None,
+        alias: "app".into(),
+        mode: None,
+        prompt: "hi".into(),
+        policy_rev: 1,
+        effort: None,
+        told: None,
+        work: None,
+        own: Some("ev-codex1".into()),
+    });
+    let seen = conn.until(|m| matches!(m, ToMain::EvidencePart { .. }), 20);
+    let [.., ToMain::Evidence { n, what, .. }, ToMain::EvidencePart { data, last: true, .. }] = &seen[..] else {
+        panic!("{seen:?}")
+    };
+    assert_eq!((what.name.as_str(), STANDARD.decode(data).unwrap()), ("b.txt", b"ok\n".to_vec()));
+    let said = || std::fs::read_to_string(w.dir.0.join("fake/stdin")).unwrap();
+    assert!(said().contains("dynamicTools") && !said().contains("contentItems"), "{}", said());
+    conn.send(&ToWorker::EvidenceKept { job, n: *n, why: None });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !said().lines().any(|line| line.contains(r#""id":70"#) && line.contains(r#""success":true"#)) {
+        assert!(Instant::now() < deadline, "{}", said());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The user's images reach the job's agent with the prompt and the message they came before, each message once.
+#[test]
+fn a_jobs_agent_sees_the_users_images() {
+    let (w, mut conn) = World::started("images", 3_600_000, false);
+    let job = JobId("im-00001".into());
+    let image = |op, bytes: &[u8], last| ToWorker::Image { job: job.clone(), op, data: STANDARD.encode(bytes), last };
+    conn.send(&image(0, b"\x89PNG first", true));
+    conn.send(&ToWorker::Start {
+        job: job.clone(),
+        runner: "claude".into(),
+        model: None,
+        alias: "app".into(),
+        mode: None,
+        prompt: "hi".into(),
+        policy_rev: 1,
+        effort: None,
+        told: None,
+        work: None,
+        own: None,
+    });
+    conn.until(|m| matches!(m, ToMain::Accepted { .. }), 20);
+    for _ in 0..2 {
+        conn.send(&image(5, b"\x89PNG la", false));
+        conn.send(&image(5, b"ter", true));
+        conn.send(&ToWorker::Send { job: job.clone(), op: 5, text: "look".into() });
+        conn.until(|m| matches!(m, ToMain::Seen { op: 5, .. }), 20);
+    }
+    conn.send(&ToWorker::Send { job: job.clone(), op: 6, text: "last".into() });
+    let sent = || std::fs::read_to_string(w.dir.0.join("fake/stdin")).unwrap_or_default();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !sent().contains("last") {
+        assert!(Instant::now() < deadline, "{}", sent());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let images = |text: &str| -> Vec<Vec<String>> {
+        let sent = sent();
+        let lines = sent.lines().filter(|l| l.contains(&format!(r#""text":"{text}""#)));
+        let data = |line: &str| {
+            let line: serde_json::Value = serde_json::from_str(line).unwrap();
+            let content = line["message"]["content"].as_array().unwrap().clone();
+            content.iter().filter_map(|c| c["source"]["data"].as_str().map(str::to_string)).collect()
+        };
+        lines.map(data).collect()
+    };
+    assert_eq!(images("hi"), [[STANDARD.encode(b"\x89PNG first")]]);
+    assert_eq!(images("look"), [[STANDARD.encode(b"\x89PNG later")]], "once, though sent twice");
+    assert_eq!(images("last"), [Vec::<String>::new()]);
+}
+
 /// The user's variables reach a task begun after them, by its environment alone: never a listing or the log.
 #[test]
 fn a_task_gets_the_variables_its_machines_user_set() {
@@ -784,8 +1093,11 @@ fn a_task_gets_the_variables_its_machines_user_set() {
         let said = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
         (out.status.success(), said(&out.stdout), said(&out.stderr))
     };
-    let (ok, said, _) = variables(&["set"], "# a feed's\nFEED_TOKEN='made-up 1'\nexport REGION=west\nGONE=x\n");
-    assert!(ok && said == "variable:FEED_TOKEN\nvariable:GONE\nvariable:REGION\n", "{said}");
+    let (ok, said, _) = variables(
+        &["set"],
+        "# a feed's\nFEED_TOKEN='made-up 1'\nexport REGION=west\nGONE=x\nOPENAI_API_KEY=made-up-3\n",
+    );
+    assert!(ok && said == "variable:FEED_TOKEN\nvariable:GONE\nvariable:OPENAI_API_KEY\nvariable:REGION\n", "{said}");
     let (ok, _, why) = variables(&["set"], "REGION=east\nmade-up-2");
     assert!(!ok && why.contains("line 2") && !why.contains("made-up"), "{why}");
     assert!(!variables(&["set"], "ANTHROPIC_API_KEY=x").0 && !variables(&["set"], "\n").0);
@@ -795,8 +1107,11 @@ fn a_task_gets_the_variables_its_machines_user_set() {
     conn.until(|m| matches!(m, ToMain::Pending { .. }), 10);
     let env = std::fs::read_to_string(w.dir.0.join("fake/child_env")).unwrap();
     let has = |line: &str| env.lines().any(|l| l == line);
-    assert!(has("FEED_TOKEN=made-up 1") && has("REGION=west") && !env.contains("GONE="), "{env}");
-    assert_eq!(variables(&[], "").1, "variable:FEED_TOKEN\nvariable:REGION\n");
+    assert!(
+        has("FEED_TOKEN=made-up 1") && has("REGION=west") && has("OPENAI_API_KEY=made-up-3") && !env.contains("GONE="),
+        "{env}"
+    );
+    assert_eq!(variables(&[], "").1, "variable:FEED_TOKEN\nvariable:OPENAI_API_KEY\nvariable:REGION\n");
     // Not readable: no task starts without them, and why is said.
     let kept = w.home().join("worker/test-variables");
     std::fs::write(&kept, "FEED_TOKEN=made-up 1").unwrap();
@@ -821,6 +1136,7 @@ fn a_start_outside_the_policy_is_rejected() {
         effort: None,
         told: None,
         work: None,
+        own: None,
     };
     conn.send(&start("app", 0));
     conn.until(|m| matches!(m, ToMain::Rejected { reason: Rejection::Stale, .. }), 10);
@@ -966,10 +1282,15 @@ fn lease_expiry_ends_every_descendant_it_can_find() {
 fn a_renewed_lease_keeps_the_job() {
     let (w, mut conn) = World::started("renew", 1_000, false);
     w.start(&mut conn, "j1");
-    let until = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < until {
-        conn.send(&ToWorker::Renew { jobs: vec![JobId("j1".into())] });
-        let _ = conn.recv(Duration::from_millis(300));
+    let job = JobId("j1".into());
+    // An image's parts too: a `Renew` waits behind them.
+    let part = ToWorker::Image { job: job.clone(), op: 5, data: "AAAA".into(), last: false };
+    for msg in [ToWorker::Renew { jobs: vec![job] }, part] {
+        let until = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < until {
+            conn.send(&msg);
+            let _ = conn.recv(Duration::from_millis(300));
+        }
     }
     conn.send(&ToWorker::Renew { jobs: vec![JobId("j1".into())] });
     let status = w.command(&["status"]).output().unwrap();
@@ -1144,6 +1465,50 @@ fn window_demo() {
     drop(conn);
 }
 
+/// The window's levels, as it saves them: the runners found here, and *Full access* with a home folder's path only
+/// the worker knows.
+#[test]
+fn the_window_gives_each_runner_a_level() {
+    let (w, _conn) = World::started("window-level", 3_600_000, false);
+    let state = || match client::ask(&w.home().join("worker"), &Req::State) {
+        Asked::Reply(reply) => *reply.state.expect("a state"),
+        _ => panic!("no state"),
+    };
+    assert!(state().runners.iter().any(|r| r == "claude"), "{:?}", state().runners);
+    for level in [Access::Auto, Access::Full, Access::Ask] {
+        let mut policy = state().policy;
+        let home = Folder { alias: HOME_ALIAS.into(), path: String::new(), write: true, bypass: false };
+        policy.set_level("claude", level, home);
+        let base = Some(policy.rev);
+        let req = Req::Policy { policy: Some(Box::new(policy)), base };
+        let Asked::Reply(reply) = client::ask(&w.home().join("worker"), &req) else { panic!("no reply") };
+        assert!(reply.ok, "{}", reply.text);
+        let now = state().policy;
+        assert_eq!(now.level("claude"), level);
+        assert_eq!(now.whole().is_some_and(|f| !f.path.is_empty()), level == Access::Full);
+    }
+}
+
+/// Home, then work: the Mac's address there added, not paired again. Another machine has its home address at work.
+#[test]
+fn a_main_is_found_on_its_other_network() {
+    let (mut w, conn) = World::started("networks", 3_600_000, false);
+    let address = |w: &World, verb: &str, at: &str| w.command(&["address", verb, "test-main", at]).output().unwrap();
+    let home_at = w.addr();
+    let home = std::mem::replace(&mut w.listener, TcpListener::bind("127.0.0.1:0").unwrap());
+    drop(conn);
+    // Not the Mac: it ends whatever dials it. Blocking: `accept` left it not so.
+    home.set_nonblocking(false).unwrap();
+    std::thread::spawn(move || home.incoming().for_each(drop));
+    assert!(address(&w, "add", &w.addr()).status.success());
+    drop(w.accept());
+    // Its last address stays; the other may go.
+    assert!(w.status().contains(&format!("{home_at}, {}", w.addr())), "{}", w.status());
+    assert!(address(&w, "remove", &home_at).status.success());
+    assert!(!address(&w, "remove", &w.addr()).status.success());
+    drop(w.accept());
+}
+
 /// Start at login: unset until chosen; on writes the entry that starts this worker (macOS: a
 /// LaunchAgent; Linux: an enabled systemd user unit; Windows: a Run value; a test run's in its home); off removes it.
 #[test]
@@ -1186,6 +1551,48 @@ fn start_at_login_on_and_off() {
     said(&["start-at-login", "off"]);
     assert_eq!(said(&["start-at-login"]), "off");
     assert!(!Path::new(&entry).exists());
+}
+
+/// Keep awake: held while the worker runs unless turned off, followed by a running one, over with it.
+#[cfg(target_os = "macos")]
+#[test]
+fn it_keeps_the_mac_awake_while_it_runs_unless_turned_off() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut w = World::new("awake");
+    // Its key, which `run` needs.
+    w.pair();
+    // Stands for `caffeinate`: says its arguments and pid, and stays.
+    let (fake, log) = (w.dir.0.join("caffeinate"), w.dir.0.join("awake.log"));
+    std::fs::write(&fake, format!("#!/bin/sh\necho \"$* $$\" >> '{}'\nexec sleep 30\n", log.display())).unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let held = || std::fs::read_to_string(&log).unwrap_or_default().lines().map(String::from).collect::<Vec<_>>();
+    let wait = |what: &str, done: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !done() {
+            assert!(Instant::now() < deadline, "{what}: {:?}", held());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let say = |w: &World, args: &[&str]| {
+        let out = w.command(args).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    };
+    assert_eq!(say(&w, &["keep-awake"]), "on");
+    let run = w.command(&["run"]).env("OTTOSPACE_CAFFEINATE", &fake).stderr(Stdio::null()).spawn().unwrap();
+    let worker = run.id();
+    w.worker = Some(run);
+    wait("held", &|| held().len() == 1);
+    let line = held().remove(0);
+    let pid: i32 = line.strip_prefix(&format!("-s -w {worker} ")).expect("for the worker's life").parse().unwrap();
+    say(&w, &["keep-awake", "off"]);
+    assert_eq!(say(&w, &["keep-awake"]), "off");
+    wait("let go", &|| !alive(pid));
+    say(&w, &["keep-awake", "on"]);
+    wait("held again", &|| held().len() == 2);
+    let last: i32 = held()[1].rsplit(' ').next().unwrap().parse().unwrap();
+    // SAFETY: the stand-in this test started.
+    unsafe { libc::kill(last, libc::SIGKILL) };
 }
 
 /// Forgotten, then paired again while the worker runs: the new pairing is dialed then, and the
@@ -1258,11 +1665,20 @@ fn a_main_over_ssh_joins_and_the_worker_dials_where_carry_says() {
     // pairing stays, whatever the main offers: the worker may dial with it before the main hears.
     std::fs::create_dir_all(w.dir.0.join("nohome/web/.git")).unwrap();
     std::fs::remove_dir_all(w.dir.0.join("nohome/workspace/app")).unwrap();
+    // This main may give a task more, until said not to here: joined again, still not.
+    let raised = |w: &World| {
+        let policy: serde_json::Value =
+            serde_json::from_slice(&w.command(&["policy"]).output().unwrap().stdout).unwrap();
+        policy["raises"].as_object().unwrap().values().map(|on| on == true).collect::<Vec<_>>()
+    };
+    assert_eq!(raised(&w), [true]);
+    assert!(w.command(&["access", "tasks", "off"]).output().unwrap().status.success());
     let again = serde_json::json!({"main": main, "name": "test-main", "pairing": random32(8)});
     let (child, _) = say(&w, &["join"], &again);
     let said: serde_json::Value = serde_json::from_slice(&child.wait_with_output().unwrap().stdout).unwrap();
     assert_eq!(said["pairing"], serde_json::json!(pairing));
     assert_eq!(folders(&w), ["web"]);
+    assert_eq!(raised(&w), [false]);
 }
 
 /// Joined again, its service would be started again: not while a job runs.
@@ -1297,6 +1713,105 @@ fn pack(dir: &Path, commit: &str, base: &str) -> Vec<u8> {
     let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
     child.stdin.take().unwrap().write_all(format!("{commit}\n^{base}\n").as_bytes()).unwrap();
     child.wait_with_output().unwrap().stdout
+}
+
+/// Two tasks of one title sent at once: a branch and worktree each, the shared checkout as it was.
+/// In a folder that is no repository: that folder, and why.
+#[test]
+fn each_task_works_in_a_worktree_of_its_own() {
+    let mut w = World::new("trees");
+    w.pair();
+    w.grant(60_000);
+    w.run();
+    let mut conn = w.accept();
+    let start = |job: &str| ToWorker::Start {
+        job: JobId(job.into()),
+        runner: "claude".into(),
+        model: None,
+        alias: "app".into(),
+        mode: None,
+        prompt: "hi".into(),
+        policy_rev: 1,
+        effort: None,
+        told: None,
+        work: None,
+        own: Some("Fix: the thing".into()),
+    };
+    let stop = |conn: &mut Conn, job: &str| {
+        conn.send(&ToWorker::Stop { job: JobId(job.into()) });
+        conn.until(|m| matches!(m, ToMain::Exited { job: of, .. } if of.0 == job), 20);
+    };
+    conn.send(&start("own-0000"));
+    let noted =
+        |m: &ToMain, said: &str| matches!(m, ToMain::Ev { event: Event::Note { text }, .. } if text.contains(said));
+    conn.until(|m| noted(m, "not a git repository"), 20);
+    stop(&mut conn, "own-0000");
+
+    git(&w.work, &["init", "-q", "-b", "main"]);
+    git(&w.work, &["config", "core.autocrlf", "false"]);
+    std::fs::write(w.work.join("a.txt"), "one\n").unwrap();
+    git(&w.work, &["add", "a.txt"]);
+    git(&w.work, &["commit", "-q", "-m", "base"]);
+    std::fs::write(w.work.join("a.txt"), "theirs\n").unwrap();
+    conn.send(&start("own-0001"));
+    conn.send(&start("own-0002"));
+    let (mut said, mut landed) = (Vec::new(), Vec::new());
+    while said.len() < 2 {
+        said.extend(conn.until(|m| noted(m, "on the branch"), 20).into_iter().filter_map(|m| match m {
+            ToMain::Ev { event: Event::Note { text }, .. } => Some(text),
+            ToMain::Landed { job, branch, .. } => {
+                landed.push((branch, job.0));
+                None
+            }
+            _ => None,
+        }));
+    }
+    said.sort();
+    landed.sort();
+    // Started at once, either may take the first name.
+    let (branches, jobs): (Vec<_>, Vec<_>) = landed.into_iter().unzip();
+    assert_eq!(branches, ["ottospace/fix-the-thing", "ottospace/fix-the-thing-2"]);
+    let [first, second] = &jobs[..] else { panic!("{jobs:?}") };
+    assert!(first != second && jobs.iter().all(|job| ["own-0001", "own-0002"].contains(&job.as_str())), "{jobs:?}");
+    let on = |branch: &str| format!("It works in a worktree of its own there, on the branch ottospace/{branch}.");
+    assert_eq!(said, [on("fix-the-thing-2"), on("fix-the-thing")]);
+    for name in ["fix-the-thing", "fix-the-thing-2"] {
+        let made = w.work.join(".ottospace/worktrees").join(name);
+        assert_eq!(std::fs::read_to_string(made.join("a.txt")).unwrap(), "one\n");
+    }
+    assert_eq!(git(&w.work, &["branch", "--show-current"]), "main");
+    assert_eq!(std::fs::read_to_string(w.work.join("a.txt")).unwrap(), "theirs\n");
+
+    // Listed with who works there; one goes only once its agent ended, and as it was seen.
+    let ask = |conn: &mut Conn, msg: ToWorker| -> (Vec<Tree>, Option<String>) {
+        conn.send(&msg);
+        let said = conn.until(|m| matches!(m, ToMain::Trees { .. }), 20).pop();
+        let Some(ToMain::Trees { mut trees, why }) = said else { panic!("{said:?}") };
+        trees.sort_by(|a, b| a.name.cmp(&b.name));
+        (trees, why)
+    };
+    let drop = |name: &str, changes| ToWorker::DropTree { alias: "app".into(), name: name.into(), changes };
+    stop(&mut conn, first);
+    std::fs::write(w.work.join(".ottospace/worktrees/fix-the-thing/new.txt"), "new\n").unwrap();
+    let (trees, why) = ask(&mut conn, ToWorker::ReadTrees);
+    let short: Vec<_> = trees.iter().map(|t| (t.name.as_str(), t.busy, t.changes, t.commits)).collect();
+    assert_eq!(short, [("fix-the-thing", false, Some(1), 0), ("fix-the-thing-2", true, Some(0), 0)]);
+    assert_eq!((trees[0].alias.as_str(), trees[0].job.clone()), ("app", Some(JobId(first.clone()))));
+    assert_eq!((trees[0].branch.as_deref(), why), (Some("ottospace/fix-the-thing"), None));
+    for (name, changes, said) in
+        [("fix-the-thing-2", 0, "an agent works there"), ("fix-the-thing", 0, "changed"), ("../..", 0, "not there")]
+    {
+        let (trees, why) = ask(&mut conn, drop(name, changes));
+        assert_eq!(trees.len(), 2, "{name}");
+        assert!(why.as_deref().is_some_and(|why| why.contains(said)), "{name}: {why:?}");
+    }
+    let (trees, why) = ask(&mut conn, drop("fix-the-thing", 1));
+    assert_eq!((trees.len(), why), (1, None));
+    assert!(!w.work.join(".ottospace/worktrees/fix-the-thing").exists());
+    // Its agent cannot go on there: it says why.
+    conn.send(&ToWorker::Resume { job: JobId(first.clone()) });
+    conn.until(|m| noted(m, "moved or deleted"), 20);
+    stop(&mut conn, second);
 }
 
 /// A moved task's work: the commits in common, the pack in parts, then its agent in a worktree of its own
@@ -1346,6 +1861,7 @@ fn a_moved_tasks_work_lands_in_its_own_worktree() {
         effort: None,
         told: None,
         work,
+        own: None,
     };
     let work = Work { name: "Fix: the thing".into(), commit: commit.clone(), head: head.clone() };
     let refused = |m: &ToMain| matches!(m, ToMain::Rejected { reason: Rejection::Work { .. }, .. });
@@ -1381,16 +1897,27 @@ fn a_moved_tasks_work_lands_in_its_own_worktree() {
     conn.until(|m| matches!(m, ToMain::Accepted { .. }), 10);
 
     // Back: only once its agent has ended, and only to a main that has some of its commits.
-    let fetch = |commits: &[&String]| ToWorker::Fetch {
+    let ask = |commits: &[&String], look| ToWorker::Fetch {
         job: job.clone(),
         ask: 7,
+        look,
         commits: commits.iter().map(|commit| commit.to_string()).collect(),
     };
+    let fetch = |commits: &[&String]| ask(commits, false);
     let kept = |conn: &mut Conn, said: &str| {
         conn.until(|m| matches!(m, ToMain::Kept { ask: 7, why, .. } if why.contains(said)), 20);
     };
     conn.send(&fetch(&[&head]));
     kept(&mut conn, "still runs");
+    // Only to look at: as it is now, while its agent runs, and left so.
+    conn.send(&ask(&[&head], true));
+    let seen = conn.until(|m| matches!(m, ToMain::Part { n: 0, last: true, .. }), 20);
+    let looked = seen.iter().any(
+        |m| matches!(m, ToMain::Work { ask: 7, head: at, commits: 0, files: 2, base: Some(_), .. } if *at == head),
+    );
+    assert!(looked, "{seen:?}");
+    conn.send(&ToWorker::Got { job: job.clone(), n: 0 });
+    assert_eq!(git(&made, &["status", "--porcelain"]), "M a.txt\n?? new.txt");
     conn.send(&ToWorker::Stop { job: job.clone() });
     conn.until(|m| matches!(m, ToMain::Exited { .. }), 20);
     git(&made, &["commit", "-q", "-a", "-m", "theirs"]);
@@ -1413,4 +1940,284 @@ fn a_moved_tasks_work_lands_in_its_own_worktree() {
     assert!(index.wait().unwrap().success());
     assert_eq!(git(&mac, &["diff", "--name-only", &theirs, commit]), "new.txt");
     assert_eq!(git(&made, &["status", "--porcelain"]), "?? new.txt", "it stays there as it was");
+}
+
+/// A job's agent attaches files (plan §12): a part at a time to a main that takes evidence, each call answered once
+/// kept or not, one after another; nothing to a main that never said so, nothing outside its worktree, and a lost
+/// connection fails it at once.
+#[test]
+fn a_jobs_agent_attaches_files_of_its_worktree_as_evidence() {
+    let mut w = World::new("evidence");
+    w.pair();
+    w.grant(60_000);
+    let shot = vec![7u8; msg::PART + 10];
+    git(&w.work, &["init", "-q", "-b", "main"]);
+    std::fs::write(w.work.join("a.png"), &shot).unwrap();
+    std::fs::write(w.work.join("b.txt"), "ok\n").unwrap();
+    git(&w.work, &["add", "a.png", "b.txt"]);
+    git(&w.work, &["commit", "-q", "-m", "base"]);
+    let call = |id: &str, path: &str, kind: &str| {
+        let arguments = format!(r#"{{"path":"{path}","kind":"{kind}","summary":"It works","subject":"menu"}}"#);
+        format!(
+            r#"{{"type":"control_request","request_id":"{id}","request":{{"subtype":"mcp_message","server_name":"ottospace_task","message":{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"task_evidence","arguments":{arguments}}}}}}}}}"#
+        )
+    };
+    let fx = w.dir.0.join("fixtures/turn1.jsonl");
+    let init = std::fs::read_to_string(&fx).unwrap().lines().next().unwrap().to_string();
+    let mut calls =
+        vec![call("e1", "a.png", "screenshot"), call("e2", "b.txt", "tests"), call("e3", "../../../b.txt", "tests")];
+    // Enough behind them that a connection is back before one a tick would have emptied the queue.
+    let behind: Vec<String> = (4..12).map(|n| format!("e{n}")).collect();
+    calls.extend(behind.iter().map(|id| call(id, "b.txt", "tests")));
+    std::fs::write(&fx, format!("{init}\n{}\n", calls.join("\n"))).unwrap();
+    w.run();
+    let mut conn = w.accept();
+    let start = |job: &str| ToWorker::Start {
+        job: JobId(job.into()),
+        runner: "claude".into(),
+        model: None,
+        alias: "app".into(),
+        mode: None,
+        prompt: "hi".into(),
+        policy_rev: 1,
+        effort: None,
+        told: None,
+        work: None,
+        own: Some(job.into()),
+    };
+    let fake = w.dir.0.join("fake");
+    // The line that answered call `id`.
+    let answered = |id: &str| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let said = std::fs::read_to_string(fake.join("stdin")).unwrap_or_default();
+            if let Some(line) = said.lines().find(|line| line.contains(&format!(r#""request_id":"{id}""#))) {
+                return line.to_string();
+            }
+            assert!(Instant::now() < deadline, "{id} was never answered: {said}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let clear = || drop(std::fs::remove_file(fake.join("stdin")));
+
+    // A main that never said it takes evidence: no tool, and a call all the same is refused.
+    conn.send(&start("ev-00001"));
+    conn.until(|m| matches!(m, ToMain::Accepted { .. }), 20);
+    assert!(answered("e1").contains(r#""subtype":"error""#));
+    assert!(!std::fs::read_to_string(fake.join("argv")).unwrap().contains("--mcp-config"));
+    conn.send(&ToWorker::Stop { job: JobId("ev-00001".into()) });
+    let seen = conn.until(|m| matches!(m, ToMain::Exited { .. }), 20);
+    assert!(!seen.iter().any(|m| matches!(m, ToMain::Evidence { .. })), "{seen:#?}");
+
+    clear();
+    conn.send(&ToWorker::TakesEvidence);
+    conn.send(&start("ev-00002"));
+    let job = JobId("ev-00002".into());
+    let part = |conn: &mut Conn| match conn.until(|m| matches!(m, ToMain::EvidencePart { .. }), 20).pop() {
+        Some(ToMain::EvidencePart { n, part, data, last, .. }) => (n, part, STANDARD.decode(data).unwrap(), last),
+        other => panic!("{other:?}"),
+    };
+    let what = |conn: &mut Conn| match conn.until(|m| matches!(m, ToMain::Evidence { .. }), 20).pop() {
+        Some(ToMain::Evidence { n, what, .. }) => (n, what),
+        other => panic!("{other:?}"),
+    };
+    let (n, said) = what(&mut conn);
+    let want = msg::Evidence {
+        kind: "screenshot".into(),
+        name: "a.png".into(),
+        summary: "It works".into(),
+        subject: Some("menu".into()),
+        role: None,
+        size: shot.len() as u64,
+        there: said.there.clone(),
+    };
+    assert_eq!(said, want);
+    let at = said.there.unwrap();
+    assert!(at.said == "a.png" && at.path == "a.png" && at.root.contains("ev-00002"), "in its worktree: {at:?}");
+    let first = part(&mut conn);
+    assert_eq!((first.0, first.1, first.2.len(), first.3), (n, 0, msg::PART, false));
+    assert!(answered("e3").contains("not a file in your worktree"), "refused while another goes");
+    conn.send(&ToWorker::EvidenceGot { job: job.clone(), n, part: 0 });
+    let last = part(&mut conn);
+    assert_eq!((last.1, last.3, [first.2, last.2].concat() == shot), (1, true, true));
+    conn.send(&ToWorker::EvidenceKept { job: job.clone(), n, why: None });
+    assert!(answered("e1").contains(r#""isError":false"#));
+    // The next, its turn come: the connection goes, and it is not sent again.
+    assert_eq!(what(&mut conn).1.name, "b.txt");
+    drop(conn);
+    // Nor those behind it, to a main that has not said it takes any.
+    let mut conn = w.accept();
+    for id in ["e2".to_string()].iter().chain(&behind) {
+        assert!(answered(id).contains("went away"), "{id}");
+    }
+    let nothing = |conn: &mut Conn| {
+        let until = Instant::now() + Duration::from_secs(1);
+        while let Some(msg) = conn.recv(until.saturating_duration_since(Instant::now())) {
+            assert!(!matches!(msg, ToMain::Evidence { .. } | ToMain::EvidencePart { .. }), "{msg:?}");
+        }
+    };
+    nothing(&mut conn);
+    conn.send(&ToWorker::Stop { job });
+    conn.until(|m| matches!(m, ToMain::Exited { .. }), 20);
+
+    // A job stopped with files waiting sends none of them.
+    clear();
+    conn.send(&ToWorker::TakesEvidence);
+    conn.send(&start("ev-00003"));
+    part(&mut conn);
+    conn.send(&ToWorker::Stop { job: JobId("ev-00003".into()) });
+    let seen = conn.until(|m| matches!(m, ToMain::Exited { .. }), 20);
+    assert!(!seen.iter().any(|m| matches!(m, ToMain::Evidence { .. })), "{seen:#?}");
+    nothing(&mut conn);
+}
+
+/// The CLI's request `id`: its agent calls `name` of the worker's tools.
+fn tool_call(id: &str, name: &str, arguments: &str) -> String {
+    format!(
+        r#"{{"type":"control_request","request_id":"{id}","request":{{"subtype":"mcp_message","server_name":"ottospace_task","message":{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"{name}","arguments":{arguments}}}}}}}}}"#
+    )
+}
+
+/// A job in the shared folder itself: it needs no worktree of its own to ask its main.
+fn start_in_app(job: &str) -> ToWorker {
+    ToWorker::Start {
+        job: JobId(job.into()),
+        runner: "claude".into(),
+        model: None,
+        alias: "app".into(),
+        mode: None,
+        prompt: "hi".into(),
+        policy_rev: 1,
+        effort: None,
+        told: None,
+        work: None,
+        own: None,
+    }
+}
+
+/// The line that answered request `id`, as the fake CLI read it.
+fn answered(fake: &Path, id: &str) -> String {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let said = std::fs::read_to_string(fake.join("stdin")).unwrap_or_default();
+        if let Some(line) = said.lines().find(|line| line.contains(&format!(r#""request_id":"{id}""#))) {
+            return line.to_string();
+        }
+        assert!(Instant::now() < deadline, "{id} was never answered: {said}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A job's agent saves a note on its machine, kept by its main (plan §14): the tool only with a main that takes
+/// notes, a bad key refused there and never sent, the main's answer the call's.
+#[test]
+fn a_jobs_agent_saves_a_note_on_its_machine() {
+    let mut w = World::new("notes");
+    w.pair();
+    w.grant(60_000);
+    let fx = w.dir.0.join("fixtures/turn1.jsonl");
+    let init = std::fs::read_to_string(&fx).unwrap().lines().next().unwrap().to_string();
+    // One letter and 5 MB of spaces: past the link's limit, though short once trimmed.
+    let huge = format!(r#"{{"scope":"machine","key":"k","note":"x{}"}}"#, " ".repeat(5 << 20));
+    let calls = [
+        tool_call("n1", "agent_memory", r#"{"scope":"machine","key":"no spaces","note":"made up"}"#),
+        tool_call("n3", "agent_memory", &huge),
+        tool_call("n2", "agent_memory", r#"{"scope":"machine","key":"screen","note":"No screen: xvfb-run"}"#),
+    ];
+    std::fs::write(&fx, format!("{init}\n{}\n", calls.join("\n"))).unwrap();
+    w.run();
+    let mut conn = w.accept();
+    let fake = w.dir.0.join("fake");
+    let answered = |id: &str| answered(&fake, id);
+
+    // An older main answers queries, but keeps no notes: no such tool.
+    conn.send(&ToWorker::TakesQueries);
+    conn.send(&start_in_app("no-00001"));
+    assert!(answered("n2").contains("refused: only machines, task_new"));
+    conn.send(&ToWorker::Stop { job: JobId("no-00001".into()) });
+    let seen = conn.until(|m| matches!(m, ToMain::Exited { .. }), 20);
+    assert!(!seen.iter().any(|m| matches!(m, ToMain::Query { .. })), "{seen:#?}");
+
+    std::fs::remove_file(fake.join("stdin")).unwrap();
+    conn.send(&ToWorker::TakesNotes);
+    let job = JobId("no-00002".into());
+    conn.send(&start_in_app("no-00002"));
+    let Some(ToMain::Query { n, query, .. }) = conn.until(|m| matches!(m, ToMain::Query { .. }), 20).pop() else {
+        panic!("nothing asked")
+    };
+    let want = msg::Query::Note { key: "screen".into(), note: Some("No screen: xvfb-run".into()) };
+    assert_eq!(query, want, "neither the bad key nor the huge note went");
+    assert!(answered("n3").contains("longer than"));
+    assert!(answered("n1").contains("a note needs a key"));
+    conn.send(&ToWorker::Queried { job: job.clone(), n, said: "made-up saved".into(), failed: false });
+    let said = answered("n2");
+    assert!(said.contains("made-up saved") && said.contains(r#""isError":false"#), "{said}");
+    conn.send(&ToWorker::Stop { job });
+    conn.until(|m| matches!(m, ToMain::Exited { .. }), 20);
+}
+
+/// A job's agent asks its main for the machines and files a task (plan §14): each call answered once, by the main it
+/// was asked of; none to a main that never said it answers, and a lost connection fails those waiting.
+#[test]
+fn a_jobs_agent_lists_machines_and_files_a_task_on_its_main() {
+    let mut w = World::new("queries");
+    w.pair();
+    w.grant(60_000);
+    let fx = w.dir.0.join("fixtures/turn1.jsonl");
+    let init = std::fs::read_to_string(&fx).unwrap().lines().next().unwrap().to_string();
+    let filed = r#"{"line":"shoot it >app","body":"made up","machine":"atlas"}"#;
+    let calls = [
+        tool_call("q1", "machines", "{}"),
+        tool_call("q2", "task_new", filed),
+        tool_call("q3", "task_new", filed),
+        tool_call("q4", "task_evidence", r#"{"path":"a.png","kind":"screenshot","summary":"s"}"#),
+    ];
+    std::fs::write(&fx, format!("{init}\n{}\n", calls.join("\n"))).unwrap();
+    w.run();
+    let mut conn = w.accept();
+    let fake = w.dir.0.join("fake");
+    let answered = |id: &str| answered(&fake, id);
+
+    // A main that never said it answers: no tool, and nothing is asked of it.
+    conn.send(&start_in_app("qu-00001"));
+    assert!(answered("q1").contains(r#""subtype":"error""#));
+    conn.send(&ToWorker::Stop { job: JobId("qu-00001".into()) });
+    let seen = conn.until(|m| matches!(m, ToMain::Exited { .. }), 20);
+    assert!(!seen.iter().any(|m| matches!(m, ToMain::Query { .. })), "{seen:#?}");
+
+    std::fs::remove_file(fake.join("stdin")).unwrap();
+    conn.send(&ToWorker::TakesQueries);
+    let job = JobId("qu-00002".into());
+    conn.send(&start_in_app("qu-00002"));
+    let asked = |conn: &mut Conn| match conn.until(|m| matches!(m, ToMain::Query { .. }), 20).pop() {
+        Some(ToMain::Query { n, query, .. }) => (n, query),
+        other => panic!("{other:?}"),
+    };
+    let (machines, task, last) = (asked(&mut conn), asked(&mut conn), asked(&mut conn));
+    assert_eq!(machines.1, msg::Query::Machines);
+    let want = msg::Query::TaskNew {
+        line: "shoot it >app".into(),
+        body: Some("made up".into()),
+        machine: Some("atlas".into()),
+    };
+    assert_eq!((&task.1, &last.1), (&want, &want));
+    let argv = std::fs::read_to_string(fake.join("argv")).unwrap();
+    assert!(argv.contains("mcp__ottospace_task__machines,mcp__ottospace_task__task_new"), "{argv}");
+    assert!(answered("q4").contains("refused: only machines, task_new"), "this main takes no evidence");
+    // Out of order, each its own call's.
+    let queried =
+        |n: u64, said: &str, failed: bool| ToWorker::Queried { job: job.clone(), n, said: said.into(), failed };
+    conn.send(&queried(task.0, "atlas is offline", true));
+    conn.send(&queried(machines.0, "made-up machines", false));
+    let (one, two) = (answered("q1"), answered("q2"));
+    assert!(one.contains("made-up machines") && one.contains(r#""isError":false"#), "{one}");
+    assert!(two.contains("atlas is offline") && two.contains(r#""isError":true"#), "{two}");
+    // The last still waits as the connection goes: it fails, and is not asked again.
+    drop(conn);
+    let mut conn = w.accept();
+    let lost = answered("q3");
+    assert!(lost.contains("went away") && lost.contains("may be filed"), "{lost}");
+    conn.send(&ToWorker::Stop { job });
+    let seen = conn.until(|m| matches!(m, ToMain::Exited { .. }), 20);
+    assert!(!seen.iter().any(|m| matches!(m, ToMain::Query { .. })), "{seen:#?}");
 }

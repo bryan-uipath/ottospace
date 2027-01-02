@@ -83,8 +83,15 @@ impl DockPrefs for Defaults {
 
     fn set(&self, prefs: Prefs) -> Result<(), String> {
         let delay = prefs.delay.map(|d| d.to_string());
-        Self::write("autohide", prefs.autohide.map(|on| ["-bool", if on { "true" } else { "false" }]))?;
-        Self::write("autohide-delay", delay.as_deref().map(|d| ["-float", d]))?;
+        let autohide =
+            || Self::write("autohide", prefs.autohide.map(|on| ["-bool", if on { "true" } else { "false" }]));
+        let delay = || Self::write("autohide-delay", delay.as_deref().map(|d| ["-float", d]));
+        // The delay the first set and the last put back: as long as it is ours, so is the rest (`ours`).
+        if prefs == HIDDEN {
+            delay().and_then(|()| autohide())?
+        } else {
+            autohide().and_then(|()| delay())?
+        }
         Self::run("/usr/bin/killall", &["Dock"])
     }
 }
@@ -129,13 +136,22 @@ pub(crate) fn quit() {
     }
 }
 
+/// The Dock is as ottospace set it, or it cannot be told. Not: the user changed it since, so what was saved is old.
+fn ours(dock: &impl DockPrefs) -> bool {
+    dock.get().map_or(true, |now| now.delay == HIDDEN.delay)
+}
+
+fn forget(home: &Path) -> Result<(), String> {
+    config::removed(fs::remove_file(home.join(RECORD))).map_err(|e| e.to_string())
+}
+
 fn recorded(home: &Path) -> Result<Option<Record>, String> {
     let bytes = match fs::read(home.join(RECORD)) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("{RECORD} could not be read: {e}")),
     };
-    serde_json::from_slice(&bytes).map(Some).map_err(|_| format!("{RECORD} is not one ottospace wrote, left as it is"))
+    serde_json::from_slice(&bytes).map(Some).map_err(|_| format!("{RECORD} is not one Taloplex wrote, left as it is"))
 }
 
 fn write(home: &Path, record: &Record) -> Result<(), String> {
@@ -157,12 +173,16 @@ fn start_with(
     }
     let left = record.map(|r| r.saved);
     if !on {
-        return left.map_or(Ok(()), |saved| restore(dock, home, saved));
+        return match left {
+            Some(saved) if ours(dock) => restore(dock, home, saved),
+            Some(_) => forget(home),
+            None => Ok(()),
+        };
     }
     // A crashed run's record holds the user's values: what is set now is ottospace's.
     // Already hidden with no record (another ottospace's, its record elsewhere): macOS's defaults
     // are saved instead, so a quit never puts back a hidden Dock.
-    let saved = match left {
+    let saved = match left.filter(|_| ours(dock)) {
         Some(saved) => saved,
         None => Some(dock.get()?).filter(|now| *now != HIDDEN).unwrap_or_default(),
     };
@@ -174,7 +194,10 @@ fn start_with(
 
 fn quit_with(dock: &impl DockPrefs, home: &Path, me: Run) -> Result<(), String> {
     match recorded(home)? {
-        Some(record) if (record.pid, record.started) == me => restore(dock, home, record.saved),
+        Some(record) if (record.pid, record.started) != me => Ok(()),
+        // Shown since (Toggle Dock), and maybe set another way.
+        Some(_) if !ours(dock) => forget(home),
+        Some(record) => restore(dock, home, record.saved),
         _ => Ok(()),
     }
 }
@@ -182,7 +205,7 @@ fn quit_with(dock: &impl DockPrefs, home: &Path, me: Run) -> Result<(), String> 
 /// Puts `saved` back, then forgets the record.
 fn restore(dock: &impl DockPrefs, home: &Path, saved: Prefs) -> Result<(), String> {
     dock.set(saved)?;
-    config::removed(fs::remove_file(home.join(RECORD))).map_err(|e| e.to_string())
+    forget(home)
 }
 
 #[cfg(test)]
@@ -237,6 +260,114 @@ mod tests {
         assert_eq!(dock.0.get(), HIDDEN);
         assert_eq!(quit_with(&dock, home.as_ref(), (1, 0)), Ok(()));
         assert_eq!((dock.0.get(), recorded(home.as_ref())), (USERS, Ok(None)));
+    }
+
+    /// `config.builtins.ts`'s Toggle Dock, with stand-ins for `defaults` and `killall`: never this Mac's Dock.
+    /// Nothing where there is no bun.
+    #[test]
+    fn toggle_dock_never_loses_the_users_settings() {
+        let Ok(bun) = crate::config_ts::bun() else { return eprintln!("skipped: no bun") };
+        let home = home("toggle");
+        let bin = home.join("bin");
+        fs::create_dir(&bin).unwrap();
+        // `defaults read|write|delete com.apple.dock <key> [<kind> <value>]`, each key a file; one named in `fail` fails.
+        let defaults = r#"#!/bin/sh
+cd "${0%/*}"
+[ "$1 $3" = "$(cat fail 2>/dev/null)" ] && { echo no >&2; exit 1; }
+case "$1 $5" in
+  read*) cat "$3" 2>/dev/null || { echo "it does not exist" >&2; exit 1; } ;;
+  delete*) rm "$3" ;;
+  *true) echo 1 >"$3" ;;
+  *false) echo 0 >"$3" ;;
+  *) echo "$5" >"$3" ;;
+esac
+"#;
+        for (name, script) in [("defaults", defaults), ("killall", "#!/bin/sh\n")] {
+            fs::write(bin.join(name), script).unwrap();
+            fs::set_permissions(bin.join(name), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        }
+        let text = format!(
+            "process.env.PATH = '{}:/bin:/usr/bin';\nprocess.env.OTTOSPACE_HOME = '{}';\n{}",
+            bin.display(),
+            home.display(),
+            // Without Projects: its file is beside the text as it is alone.
+            crate::config_ts::BUILT_INS.replace("await import(\"./projects.builtins.ts\");", "")
+        );
+        let put = |key: &str, value: Option<&str>| match value {
+            Some(value) => fs::write(bin.join(key), value).unwrap(),
+            None => drop(fs::remove_file(bin.join(key))),
+        };
+        let set = |autohide, delay| {
+            put("autohide", autohide);
+            put("autohide-delay", delay);
+        };
+        let now = || {
+            let key = |key: &str| fs::read_to_string(bin.join(key)).ok().map(|value| value.trim().to_string());
+            (key("autohide"), key("autohide-delay"))
+        };
+        let toggle = || {
+            let answers = crate::config_ts::Answers::kept_in(bin.join("data"));
+            let said = crate::config_ts::run(&bun, &text, Some(("Toggle Dock", answers)), Some(&false.into()));
+            (said.is_ok(), now())
+        };
+        let is = |autohide: Option<&str>, delay: Option<&str>| (autohide.map(String::from), delay.map(String::from));
+        let hidden = (true, is(Some("1"), Some("1000")));
+        let saved = || recorded(home.as_ref()).unwrap().map(|record| record.saved);
+        for (autohide, delay) in [(None, None), (Some("0"), None), (Some("1"), None), (Some("0"), Some("0.5"))] {
+            set(autohide, delay);
+            assert_eq!((toggle(), toggle()), (hidden.clone(), (true, is(autohide, delay))));
+            assert_eq!(saved(), None);
+            // One that fails at any step, then again until it is through.
+            for fail in ["read autohide-delay", "write autohide", "write autohide-delay", "delete autohide-delay"] {
+                put("fail", Some(fail));
+                let first = toggle();
+                if fail.starts_with("read") {
+                    assert_eq!(first, (false, is(autohide, delay)), "nothing is changed");
+                }
+                toggle();
+                put("fail", None);
+                if toggle() == hidden {
+                    toggle();
+                }
+                assert_eq!((now(), saved()), (is(autohide, delay), None), "{fail}");
+            }
+            // Auto-hide turned off by hand (⌥⌘D) while it is hidden: the delay is still ours.
+            toggle();
+            put("autohide", Some("0"));
+            assert_eq!((toggle(), toggle()), (hidden.clone(), (true, is(autohide, delay))));
+        }
+        // A setting it does not know is left as it is.
+        set(Some("YES"), None);
+        assert_eq!((toggle(), saved()), ((false, is(Some("YES"), None)), None));
+        // Left hidden: the next start puts them back; not over what the user set since.
+        let theirs = Prefs { autohide: Some(false), delay: Some(0.5) };
+        for (found, left) in [(HIDDEN, theirs), (USERS, USERS)] {
+            set(Some("0"), Some("0.5"));
+            toggle();
+            let dock = dock(found);
+            assert_eq!(start_with(&dock, home.as_ref(), false, me(), alive), Ok(()));
+            assert_eq!((dock.0.get(), saved()), (left, None));
+        }
+        // `hide_dock` hid it, the user showed it and set it another way: hidden again, its quit puts that back.
+        let dock = dock(theirs);
+        start_with(&dock, home.as_ref(), true, me(), alive).unwrap();
+        set(Some("1"), Some("1000"));
+        assert_eq!(toggle(), (true, is(Some("0"), Some("0.5"))));
+        set(Some("1"), None);
+        assert_eq!(toggle(), hidden);
+        assert_eq!(quit_with(&dock, home.as_ref(), me()), Ok(()));
+        assert_eq!((dock.0.get(), saved()), (Prefs { autohide: Some(true), delay: None }, None));
+    }
+
+    #[test]
+    fn a_quit_leaves_a_dock_the_user_showed_and_set_since() {
+        let home = home("shown");
+        let dock = dock(USERS);
+        start_with(&dock, home.as_ref(), true, (1, 0), DEAD).expect("hidden");
+        let since = Prefs { autohide: Some(true), delay: Some(0.2) };
+        dock.0.set(since);
+        assert_eq!(quit_with(&dock, home.as_ref(), (1, 0)), Ok(()));
+        assert_eq!((dock.0.get(), recorded(home.as_ref())), (since, Ok(None)));
     }
 
     #[test]

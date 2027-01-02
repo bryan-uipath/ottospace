@@ -1,0 +1,13 @@
+# Developer ▸ Compare Speech Engines: ready, recording, then what each heard (made up).
+{"env":{"OTTOSPACE_SPEECH_FIXTURE":"{\"apple\":{\"text\":\"Open the quarterly report and list all the vials in it.\",\"ms\":420},\"whisper\":{\"text\":\"Open the quarterly report and list all the files in it.\",\"ms\":910},\"parakeet\":{\"text\":\"open the quarterly report and list all the files in it\",\"ms\":140}}"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"key","keys":"cmd-shift-p c o m p a r e space s p e e c h","as":"user"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"until":"speech_compare.on","is":false}
+{"shot":"ready"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"sleep_ms":1200}
+{"shot":"recording"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"until":"speech_compare.engines.parakeet","is":"heard"}
+{"shot":"heard"}

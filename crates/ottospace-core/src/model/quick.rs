@@ -78,7 +78,8 @@ impl Model {
             return;
         }
         // The box's choices are not the note's: it starts with its own.
-        (self.compose_picked, self.compose_picker) = (super::Picked::default(), None);
+        (self.compose_picked, self.compose_picker, self.compose_applet) = (super::Picked::default(), None, false);
+        self.compose_name.clear();
         let meeting = self.calendar.events.iter().find(|e| calendar::meeting(e) && e.start <= now && now < e.end);
         let meeting = meeting.map(|e| NoteMeeting { title: e.title.clone(), start: e.start, end: e.end });
         let heard = self.listen.on.as_ref().zip(transcript);
@@ -105,8 +106,7 @@ impl Model {
 
     /// The quick note's project, as its picker shows it: the line's `#project`, else its own.
     pub fn quick_project(&self) -> Option<String> {
-        let quick = self.quick.as_ref().filter(|_| self.compose.is_some())?;
-        self.compose_line().and_then(|line| self.draft(line).project).or_else(|| quick.project.clone())
+        self.box_read().quick_project()
     }
 
     /// × on a pill: it is left out.
@@ -138,7 +138,7 @@ impl Model {
         let starts = open && self.by_user;
         let choice = self.box_worktree().filter(|_| self.by_user);
         let shares = !self.compose_picked.no_repo;
-        let permission = self.chosen_permission();
+        let (permission, access) = (self.chosen_permission(), self.chosen_access());
         let (fresh, joins) = (self.box_makes(), self.compose_joined());
         let Some(id) = self.file_titled(&line, None, named, false) else { return };
         // Its project, unless the line names one: the line is filed as typed.
@@ -149,6 +149,7 @@ impl Model {
             self.tasks.tag(id, Some(project), repo);
         }
         self.tasks.set_permission(id, permission);
+        self.tasks.set_access(id, access);
         self.compose = None;
         self.compose_reset();
         let note = self.quick_note(&quick);

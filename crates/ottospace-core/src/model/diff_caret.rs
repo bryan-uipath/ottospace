@@ -16,7 +16,7 @@ fn rows_of(pane: PaneId) -> String {
     format!("diff:{pane}")
 }
 
-/// `command` only reads.
+/// `command` changes no text.
 fn reads(command: &Command) -> bool {
     match command {
         Command::Operate { op, .. } => *op == Op::Yank,
@@ -29,6 +29,10 @@ fn reads(command: &Command) -> bool {
         | Command::OtherEnd
         | Command::Reselect
         | Command::Mark(_)
+        | Command::Comment
+        | Command::Hover
+        | Command::Definition
+        | Command::References
         | Command::Jump { .. } => true,
         _ => false,
     }
@@ -57,7 +61,12 @@ impl Model {
         // A thread in focus is by its caret's place.
         view.thread = view.thread.map(|(id, _)| (id, head));
         (view.caret, view.file, view.on) = (Some(Caret::at(head)), Some(file.clone()), Some(row as u32));
-        self.buffers.insert(file, Doc::new(&text, None));
+        let was = self.buffers.insert(file, Doc::new(&text, None));
+        // A staged change reads the same, whatever its file says since.
+        self.after_stale(pane);
+        if was.is_some_and(|was| was.buffer.text() != text) {
+            self.hover_leaves(pane);
+        }
     }
 
     /// The lines of the characters picked in diff `id` (vim's Visual).
@@ -103,8 +112,10 @@ impl Model {
                 (true, "up" | "down") => vim.press_row(key),
                 _ => vim.press(key),
             };
-            // What takes text away or to the clipboard is the user's alone.
-            if reads(&command) && (self.by_user || !matches!(command, Command::Operate { .. })) {
+            // What takes text away or to the clipboard, a comment under their name, and a server asked, is the user's alone.
+            let asks = matches!(command, Command::Hover | Command::Definition | Command::References);
+            let users = asks || matches!(command, Command::Operate { .. } | Command::Comment);
+            if reads(&command) && (self.by_user || !users) {
                 self.diff_vim_run(id, command, effects);
             }
         }
@@ -284,6 +295,51 @@ mod tests {
         (line, head - buffer.line_start(line))
     }
 
+    /// `gm` as in a file typed into: the caret's line, or the lines picked.
+    #[test]
+    fn gm_comments_on_a_diffs_line_or_the_lines_picked() {
+        let (mut m, id) = opened();
+        let comment = |m: &mut Model, at: &str, words: &str| {
+            keys(m, at);
+            assert!(m.viewer_takes("m") && m.viewer_pending().as_deref() == Some("g"), "{at}");
+            keys(m, "m");
+            assert!(
+                matches!(m.inline_input, Some(crate::inline_input::InlineInput::Comment { .. })),
+                "{at}: its field"
+            );
+            m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert(words.into()) }.sent_by(Origin::User));
+            m.update(Action::InlineSubmit.sent_by(Origin::User));
+        };
+        // Under the user's name: no client's.
+        for typed in ["g", "3 g", "y g"] {
+            keys(&mut m, typed);
+            let by_client = Action::ViewerKey { key: "m".into() };
+            assert!(typed == "y g" || m.refusal(&by_client, Origin::Socket).is_some(), "{typed}");
+            m.update(by_client.sent_by(Origin::Socket));
+            assert!(m.inline_input.is_none(), "{typed}");
+            keys(&mut m, "escape");
+        }
+        // Its line alone, also at the change `]c` went to: `c` takes that whole.
+        comment(&mut m, "g g ] c g", "one");
+        comment(&mut m, "g g V j g", "two");
+        assert_eq!(m.viewer_mode(id), Some(Mode::Normal), "Visual ends as it takes its lines");
+        comment(&mut m, "9 G v j g", "three");
+        let said = |m: &Model| -> Vec<_> { m.viewer_comments(id).iter().map(|c| (c.rows, c.said.join(" "))).collect() };
+        let [one, two, three] = ["one", "two", "three"].map(String::from);
+        assert_eq!(said(&m), [([0, 1], two.clone()), ([3, 3], one.clone()), ([8, 9], three.clone())]);
+        // Picked upward, the caret stays at the end it went to.
+        keys(&mut m, "7 G V k k g m");
+        assert_eq!((at(&m, id).0, m.viewer(id).unwrap().selected()), (4, Some([4, 6])));
+        m.update(Action::InlineCancel.sent_by(Origin::User));
+        assert_eq!(at(&m, id).0, 4);
+        keys(&mut m, "escape");
+        // On one: gone to, then written again.
+        keys(&mut m, "g g escape g g g m");
+        assert!(m.inline_input.is_none() && m.thread_takes(id, "r"));
+        comment(&mut m, "g", "!");
+        assert_eq!(said(&m), [([0, 1], "two!".into()), ([3, 3], one), ([8, 9], three)]);
+    }
+
     #[test]
     fn a_diff_opens_with_its_caret_on_the_first_change_and_vims_motions_move_it() {
         let (mut m, id) = opened();
@@ -320,16 +376,33 @@ mod tests {
         assert_eq!(at(&m, id), (3, 4));
         // `f` waits for its character: no key of the diff's.
         keys(&mut m, "j 0 f c");
-        assert_eq!((at(&m, id), m.mark_input.is_some()), ((4, 0), false));
+        assert_eq!((at(&m, id), m.inline_input.is_some()), ((4, 0), false));
     }
 
     #[test]
     fn nothing_changes_a_diffs_rows() {
         let (mut m, id) = opened();
         assert_eq!(m.keyboard_editor(), None);
-        for key in
-            ["x", "p", "d d", "i", "a", "o", "r z", "J", "~", ".", "u", "> >", "backspace", "cmd-x", "ctrl-v", "D"]
-        {
+        for key in [
+            "x",
+            "p",
+            "d d",
+            "i",
+            "a",
+            "o",
+            "r z",
+            "J",
+            "~",
+            ".",
+            "u",
+            "> >",
+            "backspace",
+            "cmd-x",
+            "ctrl-v",
+            "D",
+            "ctrl-a",
+            "ctrl-x",
+        ] {
             keys(&mut m, key);
             assert_eq!(m.viewer_mode(id), Some(Mode::Normal), "{key}");
         }
@@ -347,8 +420,8 @@ mod tests {
         keys(&mut m, "o");
         assert_eq!(m.viewer(id).unwrap().select, Some([2, 0]));
         keys(&mut m, "c");
-        assert!(m.mark_input.is_some(), "a field for the comment");
-        m.mark_input = None;
+        assert!(m.inline_input.is_some(), "a field for the comment");
+        m.inline_input = None;
         m.viewers.get_mut(&id).unwrap().select = None;
         keys(&mut m, "escape");
         assert_eq!(m.viewer_mode(id), Some(Mode::Normal));

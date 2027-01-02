@@ -1001,6 +1001,13 @@ pub(crate) fn quoted(fence: &str, lines: &[String]) -> String {
     out + &last + "\n"
 }
 
+/// What `quoted` put in `text`: its lines, and ottospace's own words after them. None: nothing quoted.
+pub(crate) fn unquoted(text: &str) -> Option<(Vec<&str>, String)> {
+    let lines: Vec<&str> = text.lines().filter_map(|line| line.strip_prefix(QUOTE)).collect();
+    let after: Vec<&str> = text.lines().skip_while(|line| !line.starts_with("<<<end ")).skip(1).collect();
+    (!lines.is_empty()).then(|| (lines, after.join(" ")))
+}
+
 /// Where a capture is from, and its process if known: `pid: 501`.
 fn from_lines(taken: &Taken) -> Vec<String> {
     let pid = taken.pid.map(|pid| format!("pid: {pid}"));
@@ -1125,11 +1132,28 @@ pub fn markdown_in(brief: &Brief, dir: Option<&str>) -> String {
         out.push('\n');
     }
     let open = &brief.open_windows.content;
-    out.push_str("## Open in ottospace when the task was added\n\n");
+    out.push_str("## Open in Taloplex when the task was added\n\n");
     let mut lines = vec![format!("tabs: {}", open.tabs.join(", "))];
     lines.extend(open.panes.iter().map(|pane| format!("pane: {}", source_lines(pane).join("; "))));
     out.push_str(&quoted(&fence, &lines));
     out
+}
+
+/// `brief` for an agent on another machine: what the user captured, without what else was open here, its
+/// repository's path, or a terminal's folder but for its name.
+pub fn for_a_machine(brief: &Brief) -> Brief {
+    let mut brief = brief.clone();
+    brief.ask.repo = None;
+    brief.open_windows =
+        Captured::of(Open { tabs: vec!["(not sent: they stay on the user's Mac)".into()], panes: vec![] });
+    for kept in &mut brief.materials {
+        if let Source::Terminal { cwd, .. } = &mut kept.captured.content.source {
+            // A path cut short (`plain`) ends in a parent's name, not its own.
+            let whole = cwd.take().filter(|cwd| cwd.chars().count() <= MAX_FIELD);
+            *cwd = whole.map(|cwd| cwd.trim_end_matches('/').rsplit('/').next().unwrap_or_default().into());
+        }
+    }
+    brief
 }
 
 #[cfg(test)]

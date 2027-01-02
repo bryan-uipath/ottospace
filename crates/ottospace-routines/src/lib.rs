@@ -1,18 +1,20 @@
 //! Reads routine files: ottobot's skill format (`docs/ai/routines.md`), a Markdown file whose
 //! frontmatter has a `trigger:`. Gives the core's `routines::Routine`, with the cron fires either
-//! side of a time the caller passes and the file's hash. Read-only; never follows a link. Also reads skills (`skills`) and saved agents (`agents`).
+//! side of a time the caller passes and the file's hash. Read-only; never follows a link. Also reads skills (`skills`), saved agents (`agents`) and factories (`factories`).
 
 use std::path::Path;
 use std::time::Duration;
 
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
+use ottospace_core::model_pick::{By, Rule};
 use ottospace_core::projects::md_stem;
 use ottospace_core::routines::{Broken, IN_REPO, MAX_ROUTINES, Routine, Trigger, repo_folder};
 use serde::Deserialize;
 
 pub mod agents;
 pub mod applets;
+pub mod factories;
 pub mod skills;
 
 /// The largest routine file read; a larger one is broken.
@@ -31,6 +33,9 @@ const WATCH_EVERY: Duration = Duration::from_secs(3 * 3600);
 struct Front {
     name: Option<String>,
     model: Option<Model>,
+    model_pick: Option<String>,
+    model_low: Option<Model>,
+    model_cutoff: Option<i64>,
     agent: Option<String>,
     effort: Option<String>,
     permission_mode: Option<String>,
@@ -53,6 +58,18 @@ impl Model {
             Model::Many(many) => many.join(" | "),
         }
     }
+}
+
+/// `model_pick`, `model_low` and `model_cutoff`, a routine's or a saved agent's.
+pub(crate) fn rule(by: Option<&str>, low: Option<Model>, cutoff: Option<i64>) -> Result<Rule, String> {
+    let take = match by {
+        None => Default::default(),
+        Some(by) => By::named(by.trim()).ok_or_else(|| format!("model_pick {by:?}: not most_left, random or first"))?,
+    };
+    let percent = |cutoff: i64| u8::try_from(cutoff).ok().filter(|cutoff| *cutoff <= 100);
+    let wrong = |cutoff| format!("model_cutoff {cutoff}: not a percent left, 0 to 100, e.g. 20");
+    let cutoff = cutoff.map(|cutoff| percent(cutoff).ok_or_else(|| wrong(cutoff))).transpose()?;
+    Ok(Rule { take, low: low.map(Model::text), cutoff })
 }
 
 #[derive(Deserialize)]
@@ -160,6 +177,7 @@ fn routine(file: &str, front: &str, body: &str, now: u64) -> Result<Routine, Str
     let name = front.name.filter(|name| !name.trim().is_empty());
     let name = name.unwrap_or_else(|| md_stem(stem).unwrap_or(stem).to_string());
     let model = front.model.map(Model::text);
+    let pick = rule(front.model_pick.as_deref(), front.model_low, front.model_cutoff)?;
     let agent = front.agent.map(|agent| agent.trim().to_string()).filter(|agent| !agent.is_empty());
     let effort = front.effort.map(|effort| effort.trim().to_string()).filter(|effort| !effort.is_empty());
     if let Some(effort) = effort.as_deref().filter(|effort| !ottospace_core::agents::is_effort(effort)) {
@@ -176,6 +194,7 @@ fn routine(file: &str, front: &str, body: &str, now: u64) -> Result<Routine, Str
         last_due,
         next_fire,
         model,
+        pick,
         agent,
         effort,
         permission,
@@ -329,6 +348,19 @@ pub(crate) mod tests {
         let bob = parse("b.md", "---\nagent: bob\nmodel: codex\ntrigger:\n  watch: x\n---\n", 0).unwrap().unwrap();
         assert_eq!((bob.agent.as_deref(), bob.agent().as_deref()), (Some("bob"), Some("bob")));
         assert_eq!(ci.agent, None);
+        // Which of its models runs: by usage unless it says; what is wrong is said.
+        let pick = |keys: &str| {
+            let text = format!("---\nmodel: [claude, codex]\n{keys}trigger:\n  watch: x\n---\n");
+            parse("p.md", &text, 0).unwrap().map(|routine| routine.pick)
+        };
+        assert_eq!(pick(""), Ok(Rule::default()));
+        let low = Some("claude/claude-sonnet-5-6 | codex".to_string());
+        let all = "model_pick: random\nmodel_low: [claude/claude-sonnet-5-6, codex]\nmodel_cutoff: 20\n";
+        assert_eq!(pick(all), Ok(Rule { take: By::Random, low, cutoff: Some(20) }));
+        assert!(pick("model_pick: best\n").unwrap_err().contains("not most_left, random or first"));
+        for cutoff in ["101", "300", "-5"] {
+            assert!(pick(&format!("model_cutoff: {cutoff}\n")).unwrap_err().contains("e.g. 20"));
+        }
         // `effort:` its level, checked; the model's `@high` its effort too.
         let high = parse("h.md", "---\nagent: claude-opus-5-6\neffort: high\ntrigger:\n  watch: x\n---\n", 0);
         let high = high.unwrap().unwrap();

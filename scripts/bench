@@ -134,7 +134,7 @@ THRESHOLDS = [
 CEILINGS = [("typing_app_p99_ms", 8.3), ("typing_busy_app_p99_ms", 8.3), ("typing_full_app_p99_ms", 8.3)]
 LIVE_REPEATS = 12
 # The side panes timed, and what a frame with one open may take (p95) in a release build.
-PANES = ["closed", "tasks", "repos", "agents", "routines", "skills", "history", "changes", "marks", "projects", "calendar", "machines"]
+PANES = ["closed", "tasks", "repos", "agents", "routines", "skills", "history", "changes", "projects", "calendar", "machines"]
 PANE_LIMIT_MS = 10
 # The long GIF: its frames a second, and how long it is watched.
 GIF, GIF_FPS, GIF_S = os.path.join(SHOTS, "viewer-long-gif", "clip.gif"), 10, 10
@@ -644,6 +644,10 @@ def panes(inst, trace):
         now = inst.state()["state"]["sidebar"]
         # The request toggles: `closed` closes the one open.
         want = None if pane == "closed" else pane
+        # Skills is one of `config.builtins.ts`'s; a build from before is asked by its name.
+        if pane == "skills" and "skills_bar" not in inst.state():
+            inst.wait("Skills read", lambda: any(own["read"] for own in inst.state()["config_ts"]["sections"]))
+            want = {"own": 0}
         if now != want:
             inst.call({"cmd": "section", "section": want or now})
             if inst.state()["state"]["sidebar"] != want:
@@ -687,10 +691,10 @@ def panes_of(sides, scratch):
         for name, binary in sides.items():
             root = tempfile.mkdtemp(prefix="large-", dir=scratch)
             traces[name] = os.path.join(root, "stages.jsonl")
-            insts[name] = inst = launch(binary, {**make_large(root), "OTTOSPACE_CHAT_TRACE": traces[name]})
-            # A terminal in app, marked: its changes and its mark are the panes' rows.
+            insts[name] = inst = launch(binary, {**make_large(root), "OTTOSPACE_CHAT_TRACE": traces[name],
+                                                "OTTOSPACE_BUN": "{BUN}"})
+            # A terminal in app: its changes are the panes' rows.
             inst.ok({"cmd": "open_repo", "path": os.path.join(os.path.realpath(root), "repos/app")})
-            inst.ok({"cmd": "mark_add"})
             inst.ok({"cmd": "section", "section": "repos"})
         for inst in insts.values():
             inst.poll = 1

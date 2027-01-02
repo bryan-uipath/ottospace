@@ -4,6 +4,8 @@
 # A test run opens no overlay: `comment_input` stands for the pointer (window points) and click.
 {"cmd":"split"}
 {"cmd":"open_file","path":"{ROOT}/notes.md"}
+{"until":"viewers.2.body","is":"lines"}
+{"cmd":"key","keys":"ctrl-g","as":"user"}
 {"until":"viewers.2.body","is":"markdown"}
 {"settle":300}
 {"click":"top:comment"}

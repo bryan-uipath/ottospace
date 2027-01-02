@@ -12,6 +12,7 @@ use crate::atlas::Atlas;
 use crate::features::Feature;
 use crate::review::Status;
 use crate::scene::{self, Kind};
+use crate::space;
 use crate::talk::Subject;
 use crate::tasks::TaskId;
 
@@ -91,7 +92,7 @@ impl Model {
         let dir = self.remote_city_dir(task)?;
         let Some(plan) = plan else { return Some(CityView { task, ready: false, size: [0., 0.], boxes: Vec::new() }) };
         // Laid out unlit: a lit building is raised for the Mac's camera alone.
-        let layout = scene::layout(plan, &[], 1., scene::LOWER);
+        let layout = scene::layout(plan, &[], 1., space::LOWER);
         let blocks = &layout.blocks;
         let size = blocks.first().map_or([0., 0.], |ground| [ground.max[0], ground.max[2]]);
         let changes = self.changes.get(dir).map_or(&[][..], |change| change.files());
@@ -231,6 +232,7 @@ mod tests {
             commits: 0,
             seen: String::new(),
             binary: false,
+            kept: false,
         };
         let files = vec![file("src/main.rs", Status::Modified), file("README.md", Status::Added)];
         let read = Action::ReviewListed {

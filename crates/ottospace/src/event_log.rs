@@ -44,9 +44,15 @@ pub(crate) fn drain() -> bool {
     FILE.get().is_none_or(|writer| writer.drain(Duration::from_secs(1)))
 }
 
-fn prepare(event: &str, fields: Value) -> String {
+/// Seconds since 1970, and the zone's offset then.
+fn clock() -> (i64, i64) {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs() as i64);
-    let line = line(now, ottospace_mac::time::utc_offset(now), event, fields);
+    (now, ottospace_mac::time::utc_offset(now))
+}
+
+fn prepare(event: &str, fields: Value) -> String {
+    let (now, offset) = clock();
+    let line = line(now, offset, event, fields);
     // Unit tests write only their own folder.
     if !cfg!(test) && std::env::var_os("OTTOSPACE_E2E").is_none() {
         ottospace_mac::oslog::write(&line);
@@ -63,13 +69,19 @@ fn write(event: &str, fields: Value, home: Option<&Path>) {
 }
 
 /// The log's last `most` lines as written (`log.1`'s before `log`'s), for a bug report's brief,
-/// which keeps their names and numbers only. None kept (a test run with no folder): none.
+/// which keeps their names and numbers only: none of the user's apps', which would leave no room. None kept (a test run with no folder): none.
 pub(crate) fn last_lines(most: usize) -> Vec<String> {
     let Some(home) = config::get().home.clone() else { return Vec::new() };
     let read = |name: &str| crate::collect::read_plain(&home.join(name), LIMIT * 2).unwrap_or_default();
     let text = String::from_utf8_lossy(&[read(OLD), read(NAME)].concat()).into_owned();
-    let lines: Vec<&str> = text.lines().filter(|line| !line.is_empty()).collect();
+    let lines: Vec<&str> = text.lines().filter(|line| !line.is_empty() && !of_an_app(line)).collect();
     lines[lines.len().saturating_sub(most)..].iter().map(|line| line.to_string()).collect()
+}
+
+/// Whether `line` is of one of the user's apps (`applets::log`). Not `app_open_failed`, an app of the Mac's.
+fn of_an_app(line: &str) -> bool {
+    let events = ["error", "log", "fetch", "open", "permission", "store", "not_ready", "dropped"];
+    events.iter().any(|event| line.contains(&format!(r#""ev":"app_{event}""#)))
 }
 
 /// Every panic, where it happened (`crate/src/file.rs:line`) and on which thread; never its
@@ -127,7 +139,7 @@ fn gpui_fields(record: &log::Record) -> Option<Value> {
 
 /// Counts a record from `src`: `Some(n)` at its 1st, 2nd, 4th, 8th.. time, so one that comes every
 /// frame does not fill the log.
-fn nth(seen: &mut BTreeMap<String, u64>, src: &str) -> Option<u64> {
+pub(crate) fn nth(seen: &mut BTreeMap<String, u64>, src: &str) -> Option<u64> {
     let n = seen.entry(src.to_string()).or_default();
     *n += 1;
     n.is_power_of_two().then_some(*n)
@@ -197,11 +209,23 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         // A freeze's history saved in `<home>/freezes/` (`freeze`): why, and whether it looked frozen.
         "freeze_saved" => &["why", "frozen"],
         "redrawn" => &["kicks", "lasted_ms", "n"],
+        // The live items' process (`live.rs`): `file` is `ours` or `yours`, never an item's id or words.
+        "live_start" => &["files"],
+        "live_up" => &["ms"],
+        "live_woke" => &["slept_s"],
+        "live_end" => &["locked"],
+        "live_gone" => &[],
+        "live_froze" | "live_off" => &["file"],
+        // A service's runs (`service.rs`): never its id or words.
+        "service_start" => &[],
+        "service_end" => &["ms", "crashed"],
         // The main thread not answering the watchdog's ping (`watchdog`); `stall_sampled`: a
         // `stall-<secs>.txt`; `main_waits`: each hour, the pings' waits past 50, 100, 250, 750 ms.
         "main_stalled" | "main_resumed" => &["ms", "n"],
         "stall_sampled" => &["ok", "kept"],
         "main_waits" => &["pings", "over_50", "over_100", "over_250", "over_750", "max_ms"],
+        // Each five minutes: the app's footprint, and what Metal holds for it (`watchdog`).
+        "memory" => &["footprint_mb", "gpu_mb"],
         // What keeping the tasks cost the main thread (`task_times`): each hour, and a slow one.
         "tasks_stored" => &["calls", "tasks", "ms", "max_ms", "over_100", "saves", "save_ms", "save_max_ms"],
         "tasks_store_slow" => &["ms", "tasks"],
@@ -214,12 +238,21 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "remote_failed" => &["error"],
         // A steering race of #525 (`conversation::race_fields`): its number, whose.
         "steer_stop_carried" | "steer_queue_early" => &["race", "task", "runner", "session"],
+        // A line of an agent no rule reads (`conversation::log_unknown`): its kind, a name, never the
+        // line; `n`: that kind's count since the start, logged at the 1st, 2nd, 4th, 8th.. of them.
+        // One known and drawn as no row of its own (`ottospace_agents::is_quiet`), the same way.
+        "quiet_output" => &["kind", "n", "task", "runner", "session"],
+        "unknown_output" => &["level", "kind", "n", "task", "runner", "session"],
         // By id alone: never the names or the words.
         "session_send" => &["draft", "from", "to", "status"],
         "gpui" => &["level", "src", "said", "n"],
         "panic" => &["src", "thread"],
-        // An ask's dispatcher: how long, which router, whether it answered; never the words.
-        "ask_routed" => &["ms", "router", "ok"],
+        // An ask's dispatcher: how long, which router, whether it answered, how many look-ups, and
+        // what the search gave it; never the words.
+        "ask_routed" => &["ms", "router", "ok", "looks", "found"],
+        // A dispatcher job on Codex whose session it did not delete (or, `kept`, did not make one to go on with).
+        "dispatcher_job_not_closed" => &["kept"],
+        "say_pressed" => &["did", "unseen"],
         // The calendar's fetch: never its link, a title or curl's words.
         "calendar_fetch" => &["try"],
         "calendar_read" => &["bytes", "vevents", "held", "ms", "parse_ms"],
@@ -234,6 +267,16 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "video_converted" => &["ms", "from", "to"],
         // A page Chromium stopped painting, opened again (`Workspace::pages_lost`): which kind.
         "page_lost" => &["page"],
+        // An app of the user's (`applets::log`): `app` is a hash of its id, which may be their words. `host` is one it
+        // lists; `name` and `fields` its own word and numbers. Never an address, an error's text or what it keeps.
+        "app_error" => &["app", "draft", "repo", "kind", "class", "code", "line", "col", "n"],
+        "app_log" => &["app", "draft", "repo", "name", "fields"],
+        "app_fetch" => &["app", "draft", "repo", "host", "gh", "status", "code", "ms", "bytes", "n"],
+        "app_open" => &["app", "draft", "repo", "host", "code", "n"],
+        "app_permission" => &["app", "draft", "repo", "host", "access", "gh", "did"],
+        "app_store" => &["app", "draft", "repo", "op", "code", "n"],
+        "app_not_ready" => &["app", "draft", "repo", "ms", "n"],
+        "app_dropped" => &["app", "draft", "repo", "of", "dropped"],
         "listen_counts" => &["bundle", "buffers", "loud", "lines"],
         "listen_failed" => &["why", "up_min", "ports"],
         // Why the mic stopped (`MicLost`); `listen_mic_failed` has none (it may name a path).
@@ -364,6 +407,12 @@ impl Streak {
     }
 }
 
+/// Now, as a line's `at`.
+pub(crate) fn now() -> String {
+    let (now, offset) = clock();
+    local_time(now, offset)
+}
+
 /// `2026-11-16T17:51:03-08:00`.
 fn local_time(now: i64, offset: i64) -> String {
     rfc3339(u64::try_from(now).unwrap_or(0) * 1000, &Table::fixed(offset))
@@ -488,6 +537,43 @@ mod tests {
         }
     }
 
+    /// An app's lines, which no `event("name", ..)` writes: the core names them.
+    #[test]
+    fn an_apps_lines_are_on_the_list_with_their_fields() {
+        use ottospace_core::applets::log::{Did, Log, Said, Who};
+        use ottospace_core::applets::{Call, Refused, ask};
+        let page = |rest: &str| ask(&format!(r#"{{"token":"0123456789abcdef","id":1,{rest}}}"#)).unwrap().call;
+        let Ok(Call::Error(error)) = page(r#""op":"error","value":"{\"kind\":\"error\",\"times\":2}""#) else {
+            panic!()
+        };
+        let Ok(Call::Log(entry)) = page(r#""op":"log","key":"refresh","value":"{\"ms\":1}""#) else { panic!() };
+        let site = ottospace_core::applets::grants::uses(r#"{"uses":{"links":["a.example.com"]}}"#).unwrap().remove(0);
+        let said = [
+            Said::Error(error),
+            Said::fetch(Some("a.example.com".into()), true, Ok(404), 1, 1).unwrap(),
+            Said::refused("open", Refused::Unavailable).unwrap(),
+            Said::Permission { line: site, did: Did::TakenBack },
+            Said::Store { op: "set", code: Refused::TooBig },
+            Said::NotReady { ms: 1 },
+        ];
+        let entries = std::iter::repeat_n(Said::Entry(entry), 30);
+        let (mut log, mut told) = (Log::default(), Vec::new());
+        let who = Who { app: "1a2b3c4d".into(), draft: false, repo: false };
+        for said in said.into_iter().chain(entries) {
+            told.extend(log.hear(&who, &said, 0).0);
+        }
+        told.extend(log.over(0, true));
+        let events: std::collections::BTreeSet<_> = told.iter().map(|(event, _)| *event).collect();
+        assert_eq!(events.len(), 8, "{events:?}");
+        for (event, fields) in told {
+            for name in fields.as_object().unwrap().keys() {
+                assert!(fields_of(event).contains(&name.as_str()), "{event}: {name}");
+            }
+            assert!(of_an_app(&line(0, 0, event, fields)), "{event} is in no bug report");
+        }
+        assert!(!of_an_app(&line(0, 0, "app_open_failed", json!({ "by": "-a" }))));
+    }
+
     /// Every `event("name", ..)` in the shell's source names an event on the list, and each field
     /// it writes in a `json!({ .. })` there is on that event's list: a debug build panics on one
     /// that is not (a Curtain's ask once did).
@@ -565,6 +651,12 @@ mod tests {
             ("stall", json!({ "stalled_ms": 1500, "n": 1 })),
             ("freeze_saved", json!({ "why": "resized", "frozen": 1 })),
             ("redrawn", json!({ "kicks": 3, "lasted_ms": 2100, "n": 1 })),
+            ("live_start", json!({ "files": 2 })),
+            ("live_up", json!({ "ms": 310 })),
+            ("live_woke", json!({ "slept_s": 300 })),
+            ("live_end", json!({ "locked": 1 })),
+            ("live_froze", json!({ "file": "ours" })),
+            ("service_end", json!({ "ms": 310, "crashed": 1 })),
             ("host_failed", json!({ "window": 77 })),
             ("give_back_failed", json!({ "window": 77 })),
             ("window_move_failed", json!({ "window": 77, "why": "the app would not move it" })),
@@ -577,7 +669,9 @@ mod tests {
                 "key",
                 json!({ "keys": "cmd-;", "mode": "normal", "focus": {"pane": 1}, "by": "User", "taken": "ottospace::SneakMode" }),
             ),
-            ("ask_routed", json!({ "ms": 812, "router": "kept", "ok": true })),
+            ("ask_routed", json!({ "ms": 812, "router": "kept", "ok": true, "looks": 2, "found": 1 })),
+            ("dispatcher_job_not_closed", json!({ "kept": false })),
+            ("say_pressed", json!({ "did": "opened", "unseen": true })),
             ("dictate_mic", json!({ "step": "open", "rate": 16_000, "ms": 180 })),
             ("dictate_mic", json!({ "step": "failed", "why": "NoInput" })),
             ("listen_mic_again", json!({ "rate": 16_000, "ms": 640 })),

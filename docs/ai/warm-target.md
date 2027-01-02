@@ -1,8 +1,8 @@
 # Warm target
 
 With many agents at work, each worktree's Cargo `target/` is the disk's largest user, and much of it
-is the same dependencies built again. With `warm_target` on, a worktree ottospace makes starts with a
-clone of its checkout's `target/`.
+is the same dependencies built again. So a worktree ottospace makes starts with a clone of its
+checkout's `target/`, unless the setting `warm_target` is `false`.
 
 - **A clone, not a shared folder.** APFS `clonefile`: both share blocks until one is written, and
   then only that file takes space. Each worktree has its own `target/` and its own Cargo lock, so
@@ -16,6 +16,8 @@ clone of its checkout's `target/`.
   runs, then the clone is moved in. Cargo decides by time whether the workspace's own crates are
   fresh: every source is newer than the clone, so they are built again. No lock is held while git
   runs a hook, which may run Cargo. Dependencies are matched by version, features and flags.
+- **Built programs come too.** Until built again they are the other branch's: a script that runs
+  `target/release/tool` without building runs old code. `warm_target: false` is the way out.
 - **Left cold:** no `Cargo.toml` at the root, `target/` not ignored by git, a `target` there already,
   a hook that dates files back (`git restore-mtime`), or a `worktrees_dir` on another volume.
   Nothing is said: the build only takes longer.

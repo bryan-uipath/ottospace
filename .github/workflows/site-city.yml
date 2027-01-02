@@ -6,6 +6,7 @@ on:
   pull_request:
     paths: &sources
       - 'crates/ottospace-core/**'
+      - 'crates/ottospace/src/boxes_gpu.rs'
       - 'crates/ottospace/src/city_gpu.rs'
       - 'crates/ottospace/src/city_text.rs'
       - 'site-src/city-wasm/**'
@@ -26,7 +27,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
+  # Not `check`: that is ci.yml's, required on main, and a required check's name must be unique.
+  site-city:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

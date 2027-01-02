@@ -1,0 +1,20 @@
+# Run slower: a P2 task slowed by the user from its row's menu, the Mac busy (made up);
+# a P4 slowed with no pick.
+{"env":{"OTTOSPACE_FEATURES":"full_speed","OTTOSPACE_SYSTEM_USAGE":"{\"cpu\":96,\"gpu\":8,\"memory\":61}"}}
+{"cmd":"task_add","title":"Fix the retry loop","priority":1,"state":"running"}
+{"cmd":"task_add","title":"Cache the search page","priority":2,"state":"running"}
+{"cmd":"task_add","title":"Tidy the changelog","priority":4,"state":"running"}
+{"cmd":"task_open","id":3}
+{"cmd":"split"}
+{"cmd":"wait","pane":1,"pattern":"\\$"}
+{"cmd":"type","pane":1,"text":"clear; (exec -a claude /bin/bash -c 'perl -e \"fork; alarm 60; 1 while 1\" & wait')\r"}
+{"section":"tasks"}
+{"sleep_ms":6000}
+{"shot":"p4"}
+{"click":"task:2","button":"right"}
+{"until":"row_menu.items","exists":true}
+{"shot":"menu"}
+{"click":"row-menu:6"}
+{"section":"tasks"}
+{"hover":"pane:1"}
+{"shot":"slowed"}

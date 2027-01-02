@@ -1,0 +1,16 @@
+# After a restart: a message was queued, and the record its agent left names a pid that is another
+# user's process now (launchd's, root's, started later). Its conversation can be gone on with, not
+# "another terminal runs it"; ↵ on the empty box starts its agent, which gets the message.
+{"settle":4000}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"section":"tasks"}
+{"settle":4000}
+{"cmd":"key","keys":"escape","as":"user"}
+{"settle":1000}
+{"shot":"opened"}
+{"click":"talk:composer","at":[0.3,0.6]}
+{"settle":500}
+{"cmd":"key","keys":"enter","as":"user"}
+{"settle":4000}
+{"shot":"entered"}

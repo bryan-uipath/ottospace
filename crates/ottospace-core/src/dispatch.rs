@@ -7,7 +7,12 @@
 use serde::{Deserialize, Serialize};
 
 use crate::ax::truncate;
+use crate::model::remote_say::{Context, Decision};
+use crate::tasks::Task;
 use crate::transcript::clean;
+
+/// `Asked::why` of one made a task before its answer: ottospace's words.
+pub const UNANSWERED: &str = "You made it a task before it answered.";
 
 /// The most bytes kept of what the dispatcher was given, and of its answer.
 pub const GIVEN_MOST: usize = 24_000;
@@ -39,17 +44,132 @@ impl Exact {
     /// Hidden before it is cut: half a credential has no shape to know it by.
     pub fn new(text: &str, most: usize) -> Self {
         let (text, hid) = hidden(text);
+        Self { hid, ..Self::told(&text, most) }
+    }
+
+    /// What was hidden as it was made (`Model::look_up`): kept as it was told.
+    fn told(text: &str, most: usize) -> Self {
         let kept = &text[..text.floor_char_boundary(most)];
-        Self { text: kept.to_string(), cut: text.len() - kept.len(), hid }
+        Self { text: kept.to_string(), cut: text.len() - kept.len(), hid: 0 }
     }
 }
 
 /// What the router was sent for one ask, as the shell wrote it. `earlier`: the asks before it still
-/// in a kept router's context.
+/// in a kept router's context. `looks`: what it looked up besides.
+/// `ms`: how long it took by the clock its look-ups are timed by (0: not told; the model's own ticks once a second).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Given {
     pub text: String,
     pub earlier: u32,
+    pub looks: Looks,
+    pub ms: u64,
+}
+
+/// The most look-ups of one ask: each makes it slower.
+pub const LOOKS_MOST: usize = 8;
+/// The most bytes kept of one's answer: all it gives (`model::lookups::GIVES`, its head and fence).
+const LOOK_MOST: usize = 9_000;
+
+/// What the dispatcher may look up (`Model::look_up`): nothing else is asked or answered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Want {
+    Tasks,
+    Brief { task: crate::tasks::TaskId },
+}
+
+/// What it asked for, and what came of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "sought", rename_all = "snake_case")]
+pub enum Sought {
+    Tasks {
+        found: u32,
+        left: u32,
+    },
+    Brief {
+        task: crate::tasks::TaskId,
+        name: String,
+    },
+    /// Nobody asked for it: the tasks searched for the user's words first (`Model::ask_search`), and
+    /// this one's brief given with the ask.
+    Found {
+        task: crate::tasks::TaskId,
+        name: String,
+    },
+    /// As `Found`, but titles alone.
+    Matched {
+        found: u32,
+    },
+    /// Nothing given: why.
+    Refused {
+        why: String,
+    },
+}
+
+/// One look-up: when it was answered (ms after it was heard), and the exact answer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Look {
+    #[serde(flatten)]
+    pub sought: Sought,
+    pub at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<Exact>,
+    /// A part's own lines are set in (`lookup_brief`): its parts can be told apart. One kept by an older
+    /// version was not, so it is shown as it is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub set_in: bool,
+}
+
+impl Look {
+    pub(crate) fn new(sought: Sought, at: u64, said: &str) -> Self {
+        Look { sought, at, said: Some(Exact::told(said, LOOK_MOST)), set_in: true }
+    }
+}
+
+/// An ask's look-ups in order. `over`: how many more it asked for, refused (`LOOKS_MOST`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Looks {
+    /// What the search for the user's words gave before it was asked: none of its own look-ups.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub found: Vec<Look>,
+    pub list: Vec<Look>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub over: usize,
+}
+
+impl Looks {
+    fn is_empty(&self) -> bool {
+        self.found.is_empty() && self.list.is_empty() && self.over == 0
+    }
+
+    /// Why no more is looked up, once `LOOKS_MOST` were.
+    pub fn full(&mut self) -> Option<String> {
+        let full = self.list.len() >= LOOKS_MOST;
+        self.over += usize::from(full);
+        full.then(|| format!("no more look-ups for this request: {LOOKS_MOST} at most. Answer from what you have"))
+    }
+
+    /// It read a task's brief, or was given one.
+    pub fn read_brief(&self) -> bool {
+        let brief = |look: &Look| matches!(look.sought, Sought::Brief { .. } | Sought::Found { .. });
+        self.found.iter().chain(&self.list).any(brief)
+    }
+
+    pub fn add(&mut self, sought: Sought, at: u64, said: &str) {
+        self.list.push(Look::new(sought, at, said));
+    }
+
+    fn each(&mut self) -> impl Iterator<Item = &mut Look> {
+        self.found.iter_mut().chain(&mut self.list)
+    }
+
+    /// Every word in them another wrote but the exact answers.
+    fn texts(&mut self) -> impl Iterator<Item = &mut String> {
+        self.each().filter_map(|look| match &mut look.sought {
+            Sought::Tasks { .. } | Sought::Matched { .. } => None,
+            Sought::Brief { name, .. } | Sought::Found { name, .. } => Some(name),
+            Sought::Refused { why } => Some(why),
+        })
+    }
 }
 
 /// What an ask came to.
@@ -96,9 +216,16 @@ pub enum Did {
         #[serde(rename = "refused")]
         why: String,
     },
+    /// The user asked a question and it had no answer, only new work to start: none was.
+    NoAnswer,
 }
 
 impl Did {
+    /// Words for the user, or why there are none: nothing was done.
+    pub fn answers(&self) -> bool {
+        matches!(self, Did::Said { .. } | Did::Not { .. } | Did::NoAnswer)
+    }
+
     fn texts(&mut self) -> Vec<&mut String> {
         match self {
             Did::Held { text, todo } => vec![text, todo],
@@ -106,6 +233,7 @@ impl Did {
             Did::Filing { title } | Did::Filed { title } => vec![title],
             Did::Snoozed { said } | Did::Doing { said } | Did::Done { said } => vec![said],
             Did::Not { why } => vec![why],
+            Did::NoAnswer => Vec::new(),
         }
     }
 }
@@ -130,6 +258,11 @@ pub struct Asked {
     pub given: Option<Exact>,
     #[serde(default)]
     pub earlier: u32,
+    #[serde(default, skip_serializing_if = "Looks::is_empty")]
+    pub looks: Looks,
+    /// It replies to an answer that came after a brief (`Context::read`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub read: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<Exact>,
     /// When its answer came, and when it was carried out, dropped or refused.
@@ -142,6 +275,22 @@ pub struct Asked {
 }
 
 impl Asked {
+    /// A brief may be in its answer: it was read for this one, or for the one this replies to.
+    pub fn after_brief(&self) -> bool {
+        self.read || self.looks.read_brief()
+    }
+
+    /// Its credential-shaped parts; its exact texts were hidden as they were kept (`Exact::new`).
+    fn hide(&mut self) {
+        let hide = |text: &mut String| *text = hidden(text).0;
+        hide(&mut self.words);
+        self.on.iter_mut().for_each(|(_, name)| hide(name));
+        self.here.iter_mut().for_each(|(said, _)| hide(said));
+        self.why.iter_mut().for_each(hide);
+        self.did.texts().into_iter().for_each(hide);
+        self.looks.texts().for_each(hide);
+    }
+
     /// `Run::bare`: an ask always has words.
     pub fn bare(&self) -> bool {
         self.words.is_empty()
@@ -203,20 +352,74 @@ pub fn keep(runs: &mut Vec<Run>, mut run: Run) {
     runs.drain(..runs.len().saturating_sub(RUNS_MOST));
 }
 
-/// The runs' private file: whole, their credential-shaped parts hidden.
-pub fn written(runs: &[Run]) -> Vec<u8> {
-    let mut runs = runs.to_vec();
-    runs.iter_mut().for_each(Run::hide);
-    serde_json::to_vec(&runs).unwrap_or_default()
+/// A proposal that waits in its task for the user's Send (`ask_bar::Dispatch`), kept over a restart. Its
+/// words are whole, a credential's too: they are what Send sends.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Waits {
+    pub words: String,
+    pub context: Context,
+    pub since: u64,
+    pub answered: Option<u64>,
+    pub offered: bool,
+    pub proposal: Decision,
+    pub ask: Asked,
 }
 
-/// Puts back into a task's runs, read from its file, what the private file `bytes` has of them. A run
-/// is known by its number and its time: another task's of the same number is left alone.
-pub fn put_back(runs: &mut [Run], bytes: &[u8]) {
+/// `Waits` in the private file, an entry beside the runs: an older build reads past it. `filed`: its
+/// task's `created`, as another folder's task may have the same number.
+#[derive(Serialize, Deserialize)]
+struct Waiting {
+    filed: Option<u64>,
+    waits: Waits,
+}
+
+/// A task's private file: its runs whole, their credential-shaped parts hidden, then what waits in it, and in
+/// another folder's task of its number (`others`, of the file as it is).
+pub fn written(task: &Task, kept: Option<&[u8]>) -> Vec<u8> {
+    let mut runs = task.runs.clone();
+    runs.iter_mut().for_each(Run::hide);
+    let others = kept.map(|kept| others(task, kept)).unwrap_or_default();
+    let mut kept: Vec<serde_json::Value> = runs.iter().filter_map(|run| serde_json::to_value(run).ok()).collect();
+    if let Some(waits) = &task.waits {
+        let mut waits = Waits::clone(waits);
+        waits.ask.hide();
+        // What the dispatcher answered before: nothing Send sends.
+        waits.context.before.iter_mut().for_each(|(_, answer)| *answer = hidden(answer).0);
+        kept.extend(serde_json::to_value(Waiting { filed: task.created, waits }).ok());
+    }
+    kept.extend(others);
+    serde_json::to_vec(&kept).unwrap_or_default()
+}
+
+/// The entry is what waits in `task`; in another folder's of its number: `Some(false)`.
+fn waits_in(task: &Task, entry: &serde_json::Value) -> Option<bool> {
+    entry.get("waits")?;
+    Some(entry.get("filed").and_then(serde_json::Value::as_u64) == task.created)
+}
+
+/// What the private file `bytes` has waiting in another folder's task of `task`'s number.
+fn others(task: &Task, bytes: &[u8]) -> Vec<serde_json::Value> {
     let kept: Vec<serde_json::Value> = serde_json::from_slice(bytes).unwrap_or_default();
+    kept.into_iter().filter(|entry| waits_in(task, entry) == Some(false)).collect()
+}
+
+/// The private file `bytes` without what waited in `task`, answered since. None: nothing did.
+pub fn answered(task: &Task, bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut kept: Vec<serde_json::Value> = serde_json::from_slice(bytes).ok()?;
+    let had = kept.len();
+    kept.retain(|entry| waits_in(task, entry) != Some(true));
+    (kept.len() < had).then(|| serde_json::to_vec(&kept).unwrap_or_default())
+}
+
+/// Puts back into a task, read from its file, what the private file `bytes` has of its runs, and what
+/// waits in it. A run is known by its number and its time: another task's of the same number is left alone.
+pub fn put_back(task: &mut Task, bytes: &[u8]) {
+    let kept: Vec<serde_json::Value> = serde_json::from_slice(bytes).unwrap_or_default();
+    let mut own = kept.iter().filter(|entry| waits_in(task, entry) == Some(true));
+    task.waits = own.find_map(|entry| Waiting::deserialize(entry).ok()).map(|kept| Box::new(kept.waits));
     // Each by itself: one that does not read takes no other's words with it.
     let kept: Vec<Run> = kept.into_iter().filter_map(|run| serde_json::from_value(run).ok()).collect();
-    for run in runs {
+    for run in &mut task.runs {
         if let Some(whole) = kept.iter().find(|kept| (kept.n, kept.at) == (run.n, run.at)) {
             run.what = whole.what.clone();
         }
@@ -249,6 +452,8 @@ impl Run {
                     name.clear();
                 }
                 a.did.texts().into_iter().for_each(String::clear);
+                a.looks.texts().for_each(String::clear);
+                a.looks.each().for_each(|look| look.said = None);
             }
         }
         run
@@ -262,18 +467,10 @@ impl Run {
         }
     }
 
-    /// Its exact texts were hidden as they were kept (`Exact::new`).
     fn hide(&mut self) {
-        let hide = |text: &mut String| *text = hidden(text).0;
         match &mut self.what {
-            What::Handover(h) => hide(&mut h.summary),
-            What::Ask(a) => {
-                hide(&mut a.words);
-                a.on.iter_mut().for_each(|(_, name)| hide(name));
-                a.here.iter_mut().for_each(|(said, _)| hide(said));
-                a.why.iter_mut().for_each(hide);
-                a.did.texts().into_iter().for_each(hide);
-            }
+            What::Handover(h) => h.summary = hidden(&h.summary).0,
+            What::Ask(a) => a.hide(),
         }
     }
 
@@ -286,6 +483,8 @@ impl Run {
                 (a.given, a.answer) = (None, None);
                 old(&mut a.words);
                 a.did.texts().into_iter().for_each(old);
+                a.looks.texts().for_each(old);
+                a.looks.each().for_each(|look| look.said = None);
             }
         }
     }
@@ -309,6 +508,8 @@ mod tests {
                 why: Some("It is new work.".into()),
                 given: Some(Exact::new("all it was given", GIVEN_MOST)),
                 earlier: 0,
+                looks: Looks::default(),
+                read: false,
                 answer: Some(Exact::new("{}", ANSWER_MOST)),
                 took: 1_800,
                 done: 1_900,
@@ -351,9 +552,21 @@ mod tests {
             let What::Ask(a) = &mut run.what else { panic!() };
             a.given = Some(Exact::new(&"\n".repeat(100_000), GIVEN_MOST));
             a.answer = Some(Exact::new(&"\"".repeat(100_000), ANSWER_MOST));
+            for _ in 0..LOOKS_MOST {
+                a.looks.add(Sought::Tasks { found: 1, left: 0 }, 1, &"\"".repeat(100_000));
+            }
+            assert!(a.looks.full().is_some());
+            // The search's: 8,000 bytes of briefs and a few titles, in three at most.
+            for _ in 0..3 {
+                a.looks.found.push(Look::new(Sought::Matched { found: 1 }, 0, &"\"".repeat(4_500)));
+            }
             keep(&mut runs, run);
         }
-        assert!(written(&runs).len() < 700_000);
+        assert!(written(&holding(runs), None).len() < 1_500_000);
+    }
+
+    fn holding(runs: Vec<Run>) -> Task {
+        Task { runs, ..task(asked("")) }
     }
 
     fn task(run: Run) -> crate::tasks::Task {
@@ -368,6 +581,10 @@ mod tests {
         let mut run = asked("tell the auth one to go on");
         let What::Ask(a) = &mut run.what else { panic!() };
         (a.here, a.did) = (Some(("Opened Slack".into(), 3)), Did::Dropped { text: "as in the auth one".into() });
+        a.looks.add(Sought::Tasks { found: 6, left: 0 }, 200, "the auth crate");
+        a.looks.add(Sought::Brief { task: 3, name: "Bump the auth crate".into() }, 400, "Move auth to 3.1");
+        a.looks.add(Sought::Refused { why: "no auth".into() }, 500, "no auth");
+        a.looks.found.push(Look::new(Sought::Found { task: 3, name: "Bump the auth crate".into() }, 0, "Move auth"));
         let mut task = task(run);
         let handover = Handover {
             from: "claude".into(),
@@ -385,7 +602,7 @@ mod tests {
         let mut back: crate::tasks::Task = serde_json::from_str(&file).unwrap();
         assert!(back.runs.iter().all(|run| run.bare() && !run.open()));
         // Its private file puts all of it back, folded.
-        put_back(&mut back.runs, &written(&task.runs));
+        put_back(&mut back, &written(&task, None));
         let folded: Vec<Run> = task.runs.iter().map(|run| Run { fresh: false, ..run.clone() }).collect();
         assert_eq!(back.runs, folded);
     }
@@ -404,6 +621,7 @@ mod tests {
             Did::Said { text: text(), asks: true },
             Did::Dropped { text: text() },
             Did::Not { why: text() },
+            Did::NoAnswer,
         ];
         for why in [None, Some("It is new work.".to_string())] {
             for did in all.clone() {
@@ -414,9 +632,9 @@ mod tests {
                 let mut back: crate::tasks::Task = serde_json::from_value(task.file_json()).unwrap();
                 assert_eq!(back.runs.len(), 1, "{:?}", task.runs[0].what);
                 // One beside it that does not read takes nothing with it.
-                let mut kept: Vec<serde_json::Value> = serde_json::from_slice(&written(&task.runs)).unwrap();
+                let mut kept: Vec<serde_json::Value> = serde_json::from_slice(&written(&task, None)).unwrap();
                 kept.push(serde_json::json!({ "n": 2 }));
-                put_back(&mut back.runs, &serde_json::to_vec(&kept).unwrap());
+                put_back(&mut back, &serde_json::to_vec(&kept).unwrap());
                 assert_eq!(back.runs[0].what, task.runs[0].what);
             }
         }
@@ -441,12 +659,35 @@ mod tests {
     #[test]
     fn another_tasks_private_file_or_a_broken_one_puts_nothing_back() {
         let task = task(asked("go on"));
-        let bare = vec![task.runs[0].facts()];
-        for bytes in [written(&[Run { at: 6, ..task.runs[0].clone() }]), b"[{".to_vec(), Vec::new()] {
-            let mut runs = bare.clone();
-            put_back(&mut runs, &bytes);
-            assert_eq!(runs, bare);
+        let bare = holding(vec![task.runs[0].facts()]);
+        let mut other = Task { created: Some(7), ..holding(vec![Run { at: 6, ..task.runs[0].clone() }]) };
+        let What::Ask(ask) = task.runs[0].what.clone() else { panic!() };
+        let proposal = Decision::Todo { text: "water the plants".into() };
+        let (words, context) = ("the plants".into(), Context::default());
+        let waits = Waits { words, context, since: 5, answered: None, offered: false, proposal, ask };
+        other.waits = Some(Box::new(waits));
+        for bytes in [written(&other, None), b"[{".to_vec(), Vec::new()] {
+            let mut read = bare.clone();
+            put_back(&mut read, &bytes);
+            assert_eq!(read, bare);
         }
+        // Its own: there, then answered. Its file has no word of it.
+        let mut read = Task { waits: None, ..other.clone() };
+        put_back(&mut read, &written(&other, None));
+        assert_eq!(read.waits, other.waits);
+        assert!(!other.file_json().to_string().contains("plants"));
+        // Another folder's task of its number leaves it there, whatever it writes.
+        let theirs = holding(vec![task.runs[0].clone()]);
+        assert_eq!(answered(&theirs, &written(&other, None)), None);
+        let both = written(&theirs, Some(&written(&other, None)));
+        let mut read = Task { waits: None, ..other.clone() };
+        put_back(&mut read, &both);
+        assert_eq!(read.waits, other.waits);
+        let left = answered(&other, &written(&other, None)).unwrap();
+        assert_eq!(
+            (left.clone(), answered(&other, &left)),
+            (written(&Task { waits: None, ..other.clone() }, None), None)
+        );
     }
 
     #[test]
@@ -457,13 +698,13 @@ mod tests {
         let key = "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----";
         a.given = Some(Exact::new(&format!("before\n{key}\nTOKEN={token}"), GIVEN_MOST));
         (a.why, a.did) = (Some(token.clone()), Did::Sent { text: token.clone() });
-        let bytes = written(&[run]);
+        let bytes = written(&holding(vec![run]), None);
         let text = String::from_utf8(bytes.clone()).unwrap();
         assert!(!text.contains(&token) && !text.contains("abc") && text.contains("[hidden]"), "{text}");
         let back: Vec<Run> = serde_json::from_slice(&bytes).unwrap();
         let What::Ask(Asked { given: Some(given), .. }) = &back[0].what else { panic!() };
         assert_eq!((given.hid, given.text.starts_with("before\n")), (3, true));
         // Written again, still said.
-        assert_eq!(written(&back), bytes);
+        assert_eq!(written(&holding(back), None), bytes);
     }
 }

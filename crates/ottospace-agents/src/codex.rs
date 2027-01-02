@@ -10,13 +10,16 @@ use std::path::Path;
 use ottospace_core::paths::inside;
 
 use ottospace_core::activity::Station;
+use ottospace_core::agents::Permission;
 use ottospace_core::ask::{self, Choice, Chosen, Question};
 use ottospace_core::limits::Window;
 use ottospace_core::runner::RunnerId;
-use ottospace_core::transcript::{Outcome, Text};
+use ottospace_core::transcript::{By, Outcome, Text};
+use ottospace_core::workers::Access;
 use ottospace_sessions::station;
 use serde_json::{Value, json};
 
+use crate::attach;
 use crate::payload::Payload;
 use crate::{
     Answer, Argv, Event, Input, MAX_DETAIL, MAX_TEXT, Output, Refused, Start, Ticket, TicketKind, Untrusted, Wire,
@@ -40,9 +43,28 @@ pub(crate) fn models_ask() -> crate::ModelsAsk {
     crate::ModelsAsk { argv: argv(), lines: lines.map(|line| line.to_string()).to_vec(), read: models_of }
 }
 
+/// The windows: `initialize`, then `account/rateLimits/read`.
+pub(crate) fn usage_ask() -> crate::UsageAsk {
+    let lines = [
+        json!({"id": 1, "method": "initialize", "params": client_info()}),
+        json!({"method": "initialized"}),
+        json!({"id": USAGE, "method": "account/rateLimits/read", "params": null}),
+    ];
+    crate::UsageAsk { argv: argv(), lines: lines.map(|line| line.to_string()).to_vec(), read: usage_of }
+}
+
+/// The windows' request id.
+const USAGE: i64 = 3;
+
+/// The windows `account/rateLimits/read` answers. `None`: another line.
+fn usage_of(line: &str) -> Option<Vec<Window>> {
+    let message: Value = serde_json::from_str(line).ok()?;
+    (message["id"] == USAGE).then(|| windows(&message["result"]["rateLimits"]))
+}
+
 /// `initialize`'s params: who asks.
-fn client_info() -> Value {
-    json!({"clientInfo": {"name": "ottospace", "title": "ottospace", "version": env!("CARGO_PKG_VERSION")}})
+pub(crate) fn client_info() -> Value {
+    json!({"clientInfo": {"name": "ottospace", "title": "Taloplex", "version": env!("CARGO_PKG_VERSION")}})
 }
 
 /// The models' `model/list` request id.
@@ -136,6 +158,7 @@ enum Asked {
     Thread,
     Turn,
     Limits,
+    Config,
     Other,
 }
 
@@ -146,6 +169,8 @@ const MAX_FILES: usize = 256;
 pub struct Codex {
     /// `thread/start` or `thread/resume`, sent once `initialize` is answered.
     thread_request: (&'static str, Value),
+    /// What its thread must say it opened as (`pinned`), or no turn starts.
+    pins: Option<Pins>,
     next: i64,
     asked: BTreeMap<i64, Asked>,
     /// The thread's id, as the server wrote it. Our requests name it.
@@ -175,9 +200,189 @@ pub struct Codex {
     limits: BTreeMap<String, Option<u64>>,
     /// The usage was to be read before the thread was ready: asked once it is.
     limits_early: bool,
+    /// Those of `attach`'s it has.
+    tools: attach::Tools,
+    /// The permission mode the user picked: every turn is started in it. `None`: Codex's own settings.
+    mode: Option<Permission>,
+    /// The mode the turn that runs was started in.
+    turn_mode: Option<Permission>,
+    /// A mode picked that its conversation was not told of: told once no turn runs in another.
+    mode_unsaid: bool,
+    /// The model and effort its thread opened with: its plan mode is set with both.
+    runs_on: Option<(String, Value)>,
+    /// The user's own settings of the sandbox that writes (`writableRoots`, `networkAccess`), read as a mode is picked.
+    workspace: Option<Value>,
+}
+
+/// The mode a thread opened in by the user's own settings, by its picker's name. `None`: none of them.
+fn mode_named(opened: &Value) -> Option<String> {
+    let field = |key: &str| opened[key].as_str();
+    let sandbox = opened["sandbox"]["type"].as_str()?;
+    Some(
+        match (field("approvalPolicy")?, field("approvalsReviewer"), sandbox) {
+            ("on-request", Some("user"), "readOnly") => Permission::Manual.id(),
+            ("on-request", Some("user"), "workspaceWrite") => Permission::AcceptEdits.id(),
+            ("on-request", Some("auto_review"), "workspaceWrite") => Permission::Auto.id(),
+            ("never", _, "dangerFullAccess") => "bypassPermissions",
+            _ => return None,
+        }
+        .into(),
+    )
+}
+
+/// Marks a patch's path outside the working directory (`Codex::file_payload`).
+pub const ELSEWHERE: &str = " [outside the working directory]";
+
+/// `Codex::pinned`: its thread's approval policy and sandbox, and that sandbox's name in the answer.
+#[derive(Clone, Copy)]
+struct Pins {
+    approval: &'static str,
+    sandbox: &'static str,
+    opened: &'static str,
+}
+
+impl Pins {
+    /// Ask: every command, a read too, but a patch inside the folder's sandbox is asked as well. Auto: its
+    /// sandbox writes in the folder alone, with no network, and what needs more is asked.
+    fn new(access: Access, write: bool) -> Self {
+        let (sandbox, opened) = match (access, write) {
+            (Access::Full, _) => ("danger-full-access", "dangerFullAccess"),
+            (_, true) => ("workspace-write", "workspaceWrite"),
+            (_, false) => ("read-only", "readOnly"),
+        };
+        let approval = match access {
+            Access::Ask => "untrusted",
+            Access::Auto => "on-request",
+            Access::Full => "never",
+        };
+        Self { approval, sandbox, opened }
+    }
+
+    /// `thread/start`'s and `thread/resume`'s own fields. The folder named untrusted: its `.codex` config, rules,
+    /// hooks and MCP servers stay off, and `workspace-write` does not mark it trusted.
+    fn params(self, cwd: &str) -> Value {
+        json!({
+            "approvalPolicy": self.approval,
+            // A reviewer that is a model could allow what the policy asks about.
+            "approvalsReviewer": "user",
+            "sandbox": self.sandbox,
+            "config": {
+                "projects": { cwd: { "trust_level": "untrusted" } },
+                "sandbox_workspace_write": {
+                    "writable_roots": [],
+                    "network_access": false,
+                    "exclude_slash_tmp": true,
+                    "exclude_tmpdir_env_var": true,
+                },
+                "web_search": "disabled",
+                "features": {
+                    "apps": false, "plugins": false, "hooks": false, "multi_agent": false, "goals": false,
+                },
+            },
+        })
+    }
+
+    /// The thread is opened as asked: a later Codex that reads a field otherwise runs nothing.
+    fn hold(self, result: &Value, cwd: &str) -> bool {
+        let sandbox = &result["sandbox"];
+        let inside = self.opened != "workspaceWrite"
+            || (sandbox["writableRoots"].as_array().is_some_and(Vec::is_empty)
+                && sandbox["excludeTmpdirEnvVar"] == true
+                && sandbox["excludeSlashTmp"] == true
+                && result["runtimeWorkspaceRoots"] == json!([cwd]));
+        let shut = self.opened == "dangerFullAccess" || sandbox["networkAccess"] == false;
+        result["cwd"] == cwd
+            && result["approvalPolicy"] == self.approval
+            && result["approvalsReviewer"] == "user"
+            && sandbox["type"] == self.opened
+            && inside
+            && shut
+    }
+}
+
+/// The Codex that answered `initialize` (`ottospace/0.179.0-alpha.3 (…)`) is no older than the one whose
+/// `untrusted` was seen to ask of each command, a read too: an older one ran those it trusted.
+fn probed(agent: &Value) -> bool {
+    let version = agent.as_str().and_then(|agent| agent.split_once('/')).map_or("", |(_, version)| version);
+    let mut parts = version.split('.').map(|part| part.parse::<u32>().ok());
+    let (major, minor) = (parts.next().flatten(), parts.next().flatten());
+    major.zip(minor) >= Some((0, 179))
 }
 
 impl Codex {
+    /// `new`, held to `access` whatever the folder's or its own config says: a remote worker's
+    /// (`RunnerSpec::confined`). `write`: it may write in its folder. `tools`: those of `attach`'s it has.
+    pub fn pinned(
+        cwd: &Path,
+        model: Option<&str>,
+        start: &Start,
+        access: Access,
+        write: bool,
+        tools: attach::Tools,
+    ) -> Option<Self> {
+        let mut codex = Self::new(cwd, model, start)?;
+        let pins = Pins::new(access, write);
+        let mut more = pins.params(&codex.cwd);
+        // A thread resumed has the tools it started with: `thread/resume` takes none.
+        if tools.any() && matches!(start, Start::New { .. }) {
+            more["dynamicTools"] = attach::dynamic(tools);
+        }
+        codex.tools = tools;
+        codex.thread_request.1.as_object_mut()?.extend(more.as_object()?.clone());
+        codex.pins = Some(pins);
+        Some(codex)
+    }
+
+    /// Started, or gone on with, in the mode the user picked: each turn's (`mode_params`).
+    pub(crate) fn picked(self, mode: Option<Permission>) -> Self {
+        Codex { mode, ..self }
+    }
+
+    /// Asks for the user's own sandbox settings. Messages for a new turn wait for the answer.
+    fn read_config(&mut self) -> String {
+        self.request("config/read", json!({"cwd": self.cwd}), Asked::Config)
+    }
+
+    /// What waited for its thread or config goes; stopped meanwhile, its turn, which never began, ends.
+    fn send_queued(&mut self, out: &mut Output) {
+        if self.interrupt_pending && self.turn.is_none() && !self.starting() {
+            self.interrupt_pending = false;
+            out.events.push(Event::TurnFinished { outcome: Outcome::Interrupted });
+        }
+        for input in std::mem::take(&mut self.queued) {
+            out.replies.extend(self.write(input).unwrap_or_default());
+        }
+    }
+
+    /// The picked mode, as `turn/start` takes it (`Terminal::modes`): its turn's and the next ones'. Said on every turn: a thread gone
+    /// on with is in the plan mode it was left in.
+    fn mode_params(&self) -> Value {
+        let Some(mode) = self.mode else { return json!({}) };
+        let reviewer = if mode == Permission::Auto { "auto_review" } else { "user" };
+        let sandbox = match mode {
+            Permission::Manual | Permission::Plan => json!({"type": "readOnly"}),
+            _ => self.workspace.clone().unwrap_or_else(|| json!({"type": "workspaceWrite"})),
+        };
+        let mut params =
+            json!({"approvalPolicy": "on-request", "approvalsReviewer": reviewer, "sandboxPolicy": sandbox});
+        if let Some((model, effort)) = &self.runs_on {
+            let kind = if mode == Permission::Plan { "plan" } else { "default" };
+            let settings = json!({"model": model, "reasoning_effort": effort, "developer_instructions": null});
+            params["collaborationMode"] = json!({"mode": kind, "settings": settings});
+        }
+        params
+    }
+
+    /// Tells the conversation the mode picked, once no turn runs in another.
+    fn say_mode(&mut self, out: &mut Output) {
+        let runs = self.turn.is_some() || self.starting();
+        if self.mode_unsaid && (!runs || self.turn_mode == self.mode) {
+            self.mode_unsaid = false;
+            let mode = self.mode.map(|mode| mode.id().to_string());
+            out.events.push(Event::Started { session: None, model: None, mode });
+        }
+    }
+
     /// `None`: `cwd` is not a plain absolute path, the model not a name, or a resumed id not a UUID.
     pub fn new(cwd: &Path, model: Option<&str>, start: &Start) -> Option<Self> {
         // Windows: `C:\work` or `\\server\share`; never `\work` or `C:work`, which hang on the current drive.
@@ -188,13 +393,15 @@ impl Codex {
         let thread_request = match start {
             Start::New { .. } => ("thread/start", json!({"cwd": cwd, "model": model})),
             Start::Resume { id } if ottospace_core::agents::is_uuid(id) => {
-                ("thread/resume", json!({"threadId": id, "cwd": cwd, "model": model}))
+                // Its past turns are not read: with their images they may be past a line's cap, and it never starts.
+                ("thread/resume", json!({"threadId": id, "cwd": cwd, "model": model, "excludeTurns": true}))
             }
             Start::Resume { .. } => return None,
         };
         let (thread, turn) = (None, None);
         Some(Self {
             thread_request,
+            pins: None,
             next: 0,
             asked: BTreeMap::new(),
             thread,
@@ -210,6 +417,12 @@ impl Codex {
             ask: None,
             limits: BTreeMap::new(),
             limits_early: false,
+            tools: attach::Tools::default(),
+            mode: None,
+            turn_mode: None,
+            mode_unsaid: false,
+            runs_on: None,
+            workspace: None,
         })
     }
 
@@ -223,14 +436,22 @@ impl Codex {
     /// A message: a new turn; while one runs, into it (`turn/steer`, for the turn it names).
     fn turn_start(&mut self, thread: &str, text: String, images: Vec<crate::Image>) -> String {
         let text = (!text.is_empty()).then(|| json!({"type": "text", "text": text, "text_elements": []}));
-        let images = images.into_iter().map(|image| json!({"type": "localImage", "path": image.path}));
+        let images = images.into_iter().map(|image| {
+            let url = format!("data:{};base64,{}", image.media.mime(), crate::claude::base64(&image.bytes));
+            json!({"type": "image", "url": url})
+        });
         let input: Vec<Value> = text.into_iter().chain(images).collect();
         match self.turn.clone() {
             Some(turn) => {
                 let params = json!({"threadId": thread, "input": input, "expectedTurnId": turn});
                 self.request("turn/steer", params, Asked::Other)
             }
-            None => self.request("turn/start", json!({"threadId": thread, "input": input}), Asked::Turn),
+            None => {
+                let mut params = self.mode_params();
+                (params["threadId"], params["input"]) = (json!(thread), json!(input));
+                self.turn_mode = self.mode;
+                self.request("turn/start", params, Asked::Turn)
+            }
         }
     }
 
@@ -257,33 +478,69 @@ impl Codex {
             }
             return;
         }
+        // Asked as a mode is picked.
+        if asked == Some(Asked::Config) {
+            let own = &message["result"]["config"]["sandbox_workspace_write"];
+            // Not read: as last read, or none of the user's folders and no network.
+            let read = message.get("error").is_none();
+            self.workspace = self.workspace.take().filter(|_| !read).or_else(|| {
+                own.is_object().then(|| {
+                    json!({
+                        "type": "workspaceWrite",
+                        "writableRoots": own["writable_roots"].as_array().cloned().unwrap_or_default(),
+                        "networkAccess": own["network_access"] == true,
+                        "excludeSlashTmp": own["exclude_slash_tmp"] == true,
+                        "excludeTmpdirEnvVar": own["exclude_tmpdir_env_var"] == true,
+                    })
+                })
+            });
+            self.say_mode(out);
+            return self.send_queued(out);
+        }
         if message.get("error").is_some() {
             out.events.push(Event::Error { kind: "request_failed".into(), retrying: false });
             // No thread or no turn: the messages waiting for one end here, as a failed turn.
             self.startup_failed |= matches!(asked, Some(Asked::Initialize | Asked::Thread));
-            let lost = !std::mem::take(&mut self.queued).is_empty();
+            let lost = !std::mem::take(&mut self.queued).is_empty() || self.interrupt_pending;
             if asked == Some(Asked::Turn) || (lost && matches!(asked, Some(Asked::Initialize | Asked::Thread))) {
                 self.interrupt_pending = false;
+                self.say_mode(out);
                 out.events.push(Event::TurnFinished { outcome: Outcome::Failed { kind: "request_failed".into() } });
             }
             return;
         }
         let result = &message["result"];
         match asked {
+            Some(Asked::Initialize) if self.pins.is_some() && !probed(&result["userAgent"]) => {
+                self.unheld("codex_too_old", out)
+            }
             Some(Asked::Initialize) => {
                 out.replies.push(json!({"method": "initialized"}).to_string());
-                let (method, params) = self.thread_request.clone();
+                let (method, mut params) = self.thread_request.clone();
+                // Opened to write, Codex would trust the folder for good, in the user's config: its turns write.
+                if self.mode.is_some() {
+                    params["sandbox"] = json!("read-only");
+                }
                 out.replies.push(self.request(method, params, Asked::Thread));
+            }
+            Some(Asked::Thread) if self.pins.is_some_and(|pins| !pins.hold(result, &self.cwd)) => {
+                self.unheld("not_confined", out)
             }
             Some(Asked::Thread) => {
                 let thread = &result["thread"]["id"];
                 let (session, model) = (session_of(thread), model_of(&result["model"]));
-                out.events.push(Event::Started { session, model, mode: None });
+                self.runs_on =
+                    result["model"].as_str().map(|model| (model.to_string(), result["reasoningEffort"].clone()));
+                // One gone on with may be in plan mode, which its answer does not say; a worker's policy is no mode.
+                let own = self.pins.is_none() && self.thread_request.0 == "thread/start";
+                let mode = self.mode.map(|mode| mode.id().into()).or_else(|| mode_named(result).filter(|_| own));
+                out.events.push(Event::Started { session, model, mode });
                 let Some(thread) = thread.as_str().filter(|id| !id.is_empty()) else { return };
                 self.thread = Some(thread.to_string());
-                for input in std::mem::take(&mut self.queued) {
-                    out.replies.extend(self.write(input).unwrap_or_default());
+                if self.mode.is_some() {
+                    out.replies.push(self.read_config());
                 }
+                self.send_queued(out);
                 if std::mem::take(&mut self.limits_early) {
                     out.replies.extend(self.write(Input::ReadLimits).unwrap_or_default());
                 }
@@ -295,8 +552,16 @@ impl Codex {
                     self.interrupt_if_pending(out);
                 }
             }
-            Some(Asked::Limits | Asked::Other) | None => {}
+            Some(Asked::Limits | Asked::Config | Asked::Other) | None => {}
         }
+    }
+
+    /// Its thread cannot be held as asked: it runs nothing.
+    fn unheld(&mut self, kind: &str, out: &mut Output) {
+        self.startup_failed = true;
+        self.queued.clear();
+        out.events.push(Event::Error { kind: kind.into(), retrying: false });
+        out.events.push(Event::TurnFinished { outcome: Outcome::Failed { kind: kind.into() } });
     }
 
     /// Steers the messages that waited for this turn's id into it.
@@ -339,6 +604,7 @@ impl Codex {
                 if let Some(ticket) = self.ask.take() {
                     out.events.push(Event::PermissionClosed { ticket });
                 }
+                self.say_mode(out);
                 out.events.push(Event::TurnFinished { outcome });
                 // Messages that waited for its id, now for a turn of their own.
                 self.steer_if_pending(out);
@@ -354,6 +620,19 @@ impl Codex {
                 item_completed(&params["item"], ours, emit);
                 if ours {
                     self.async_ask(&params["item"], emit);
+                }
+            }
+            // What its own reviewer refused, in auto.
+            "item/autoApprovalReview/completed" if ours => {
+                if matches!(params["review"]["status"].as_str(), Some("denied" | "timedOut" | "aborted")) {
+                    let tool = match params["action"]["type"].as_str() {
+                        Some("command" | "execve" | "writeStdin") => "exec",
+                        Some("applyPatch") => "apply_patch",
+                        Some("networkAccess") => "network",
+                        Some("mcpToolCall") => "mcp",
+                        _ => "permissions",
+                    };
+                    emit.push(Event::DeniedBy { tool: tool.into(), by: By::AutoMode });
                 }
             }
             "thread/tokenUsage/updated" if ours => {
@@ -401,11 +680,14 @@ impl Codex {
                     emit.push(Event::PermissionClosed { ticket: Ticket::new(id, TicketKind::Closed) });
                 }
             }
-            // Ours, already read, or another thread's.
+            // Ours, already read, or another thread's. `terminalInteraction`: a running command's
+            // input, too long a name for `QUIET`.
             "thread/started"
+            | "item/commandExecution/terminalInteraction"
             | "turn/started"
             | "turn/completed"
             | "item/agentMessage/delta"
+            | "item/autoApprovalReview/completed"
             | "thread/tokenUsage/updated"
             | "thread/compacted"
             | "error" => {}
@@ -496,7 +778,7 @@ impl Codex {
     fn file_payload(&self, payload: &mut Payload, changes: &Value, params: &Value) -> bool {
         let changes = changes.as_array().map(Vec::as_slice).unwrap_or_default();
         let flagged = |path: &str| {
-            let flag = if inside(&self.cwd, path) { "" } else { " [outside the working directory]" };
+            let flag = if inside(&self.cwd, path) { "" } else { ELSEWHERE };
             format!("{path}{flag}")
         };
         for change in changes {
@@ -514,8 +796,11 @@ impl Codex {
         if let Some(root) = params["grantRoot"].as_str() {
             payload.field("grant root", &format!("{root} (any write under it, for the rest of the session)"));
         }
-        let known = other_fields(payload, params, &["grantRoot"], FILE_FIELDS);
+        let mut known = other_fields(payload, params, &["grantRoot"], FILE_FIELDS);
         for change in changes {
+            // A name that reads as two, or as flagged, is not provably the file shown.
+            let mut named = [&change["path"], &change["kind"]["move_path"]].into_iter().filter_map(Value::as_str);
+            known &= !named.any(|path| path.contains("->") || path.ends_with(ELSEWHERE));
             // Past the cap the request is denied anyway: stop building.
             if payload.len() > crate::MAX_APPROVABLE {
                 break;
@@ -530,6 +815,19 @@ impl Codex {
     fn server_request(&mut self, id: Value, method: &str, params: &Value, out: &mut Output) {
         let claim = params["reason"].as_str().unwrap_or("");
         let ask = match method {
+            // Only in its thread, held to its pins; a name of another namespace is another's tool.
+            "item/tool/call"
+                if self.tools.any()
+                    && self.thread.as_deref().is_some_and(|thread| params["threadId"] == thread)
+                    && params["namespace"].is_null() =>
+            {
+                match attach::heard_dynamic(id, params, self.tools) {
+                    attach::Heard::Reply(line) => out.replies.push(line),
+                    attach::Heard::Attach(call, file) => out.events.push(Event::Attach { call, file }),
+                    attach::Heard::Query(call, query) => out.events.push(Event::Query { call, query }),
+                }
+                return;
+            }
             "item/commandExecution/requestApproval" => {
                 let command = params["command"].as_str().unwrap_or("");
                 let label = station::command_label(command);
@@ -598,7 +896,7 @@ impl Codex {
 }
 
 /// A tool item's tool, station, label and detail. `None` for items that are not calls.
-fn describe(item: &Value) -> Option<(String, Station, String, Untrusted)> {
+pub(crate) fn describe(item: &Value) -> Option<(String, Station, String, Untrusted)> {
     let text = |key: &str| item[key].as_str().unwrap_or("");
     let detail = |text: &str| Untrusted::new(text, MAX_DETAIL);
     Some(match item["type"].as_str()? {
@@ -615,7 +913,9 @@ fn describe(item: &Value) -> Option<(String, Station, String, Untrusted)> {
             (label.clone(), station::classify(&tool, None), label, Untrusted::json(&item["arguments"], MAX_DETAIL))
         }
         "dynamicToolCall" => {
-            let label = station::tool_label(text("tool"));
+            // Ours is named as Claude's is (`evidence::TOOL`).
+            let ours = attach::ours(item).then(|| format!("mcp__{}__{}", attach::SERVER, text("tool")));
+            let label = station::tool_label(ours.as_deref().unwrap_or(text("tool")));
             (label.clone(), Station::Other, label, Untrusted::json(&item["arguments"], MAX_DETAIL))
         }
         "webSearch" => ("web_search".into(), Station::Network, "web_search".into(), detail(text("query"))),
@@ -627,21 +927,21 @@ fn describe(item: &Value) -> Option<(String, Station, String, Untrusted)> {
 
 fn item_completed(item: &Value, ours: bool, emit: &mut Vec<Event>) {
     match item["type"].as_str() {
-        Some("agentMessage") if ours => {
+        // `plan`: plan mode's answer, markdown.
+        Some("agentMessage" | "plan") if ours => {
             emit.push(Event::Text { text: Untrusted::new(item["text"].as_str().unwrap_or(""), MAX_TEXT) })
         }
         Some("contextCompaction") if ours => emit.push(Event::Compaction),
         _ if describe(item).is_some() => {
             let Some(id) = opaque(&item["id"]) else { return };
             let failed = matches!(item["status"].as_str(), Some("failed" | "declined")) || item["success"] == false;
-            // An MCP call's result: what a `task_evidence` reply says it kept (`evidence::reply_n`).
-            let output = match item["type"].as_str() {
-                Some("mcpToolCall") => {
-                    let output = ottospace_core::gist::output(&item["result"]["content"]);
-                    Untrusted::new(output.text(), ottospace_core::gist::MAX_OUTPUT)
-                }
-                _ => Untrusted::default(),
+            // A tool's result: what a `task_evidence` reply says it kept (`evidence::reply_n`), a `task_new` one filed.
+            let content = match item["type"].as_str() {
+                Some("mcpToolCall") => &item["result"]["content"],
+                Some("dynamicToolCall") => &item["contentItems"],
+                _ => &Value::Null,
             };
+            let output = Untrusted::new(ottospace_core::gist::output(content).text(), ottospace_core::gist::MAX_OUTPUT);
             emit.push(Event::ToolEnd { id, failed, output });
         }
         _ => {}
@@ -740,7 +1040,7 @@ impl std::fmt::Debug for Codex {
 }
 
 /// The requests the server sends and waits on, from the schema's `ServerRequest`.
-const SERVER_REQUESTS: &[&str] = &[
+pub(crate) const SERVER_REQUESTS: &[&str] = &[
     "item/commandExecution/requestApproval",
     "item/fileChange/requestApproval",
     "item/tool/requestUserInput",
@@ -759,7 +1059,12 @@ impl Wire for Codex {
     }
 
     fn opening(&mut self) -> Vec<String> {
-        vec![self.request("initialize", client_info(), Asked::Initialize)]
+        let mut params = client_info();
+        // `dynamicTools`, and a turn's `collaborationMode`, are refused without it.
+        if self.tools.any() || self.pins.is_none() {
+            params["capabilities"] = json!({ "experimentalApi": true });
+        }
+        vec![self.request("initialize", params, Asked::Initialize)]
     }
 
     fn read(&mut self, line: &str) -> Output {
@@ -804,6 +1109,11 @@ impl Wire for Codex {
                     self.steering.push(Input::Send { text, images });
                     return Ok(Vec::new());
                 }
+                // The mode's sandbox is being read.
+                if self.turn.is_none() && self.asked.values().any(|asked| *asked == Asked::Config) {
+                    self.queued.push(Input::Send { text, images });
+                    return Ok(Vec::new());
+                }
                 let steer = self.turn.is_some().then(|| Input::Send { text: text.clone(), images: images.clone() });
                 let line = self.turn_start(&thread, text, images);
                 if let Some(input) = steer {
@@ -844,14 +1154,16 @@ impl Wire for Codex {
                 Ok(vec![json!({"id": ticket.id, "result": {"decision": decision}}).to_string()])
             }
             Input::Interrupt => {
-                self.queued.clear();
+                let held = !std::mem::take(&mut self.queued).is_empty();
                 let (Some(thread), Some(turn)) = (self.thread.clone(), self.turn.clone()) else {
-                    // A turn asked for and not named yet: interrupted as soon as its id comes.
-                    self.interrupt_pending = self.asked.values().any(|asked| *asked == Asked::Turn);
+                    // A turn asked for and not named yet: interrupted as soon as its id comes; one held ends then
+                    // (`send_queued`).
+                    self.interrupt_pending |= held || self.asked.values().any(|asked| *asked == Asked::Turn);
                     return Ok(Vec::new());
                 };
                 Ok(vec![self.request("turn/interrupt", json!({"threadId": thread, "turnId": turn}), Asked::Other)])
             }
+            Input::Attached { call, said } => Ok(vec![attach::told(&call, &said)]),
             // `RunnerSpec::structured.side_question` is false: none is offered.
             Input::SideQuestion { .. } => Err(Refused("Codex takes no side questions yet")),
             Input::ReadLimits if self.thread.is_none() => {
@@ -860,7 +1172,17 @@ impl Wire for Codex {
             }
             Input::ReadLimits => Ok(vec![self.request("account/rateLimits/read", Value::Null, Asked::Limits)]),
             Input::SetModel { .. } => Err(Refused("Codex takes no model change yet")),
-            Input::SetPermission { .. } => Err(Refused("Codex takes no permission mode")),
+            Input::SetPermission { .. } if self.pins.is_some() => {
+                Err(Refused("its worker's policy says what it may do"))
+            }
+            // From its next turn. What its sandbox may write is the user's config's.
+            Input::SetPermission { mode } => {
+                (self.mode, self.mode_unsaid) = (Some(mode), self.thread.is_some());
+                if self.thread.is_none() {
+                    return Ok(Vec::new());
+                }
+                Ok(vec![self.read_config()])
+            }
         }
     }
 }
@@ -874,6 +1196,16 @@ mod tests {
     const WORK: &str = if cfg!(windows) { r"C:\work\app" } else { "/work/app" };
     /// The label of a fixture's `/work/app/…`: outside `WORK` on Windows, it has no drive.
     const UNIX_ONLY: &str = if cfg!(windows) { " [outside the working directory]" } else { "" };
+
+    #[test]
+    fn the_usage_is_the_rate_limits_windows() {
+        let week = json!({"id": USAGE, "result": {"rateLimits": {"primary": {"windowDurationMins": 10_080, "usedPercent": 28}}}});
+        let read =
+            |line: Value| Some(usage_of(&line.to_string())?.iter().map(|w| (w.mins, w.used)).collect::<Vec<_>>());
+        assert_eq!(read(week), Some(vec![(10_080, 28)]));
+        assert_eq!(read(json!({"id": USAGE, "error": {"code": 1, "message": "made up"}})), Some(Vec::new()));
+        assert_eq!(read(json!({"id": 1, "result": {}})), None);
+    }
 
     #[test]
     fn the_models_are_model_lists_shown_ones() {
@@ -897,6 +1229,216 @@ mod tests {
 
     fn codex() -> Codex {
         Codex::new(Path::new(WORK), Some("gpt-6-astra"), &Start::New { id: String::new() }).unwrap()
+    }
+
+    /// A thread opened in `mode` by `start`, its answer as 0.179 gave it, cut down.
+    fn opened(start: &Start, mode: Option<Permission>) -> (Codex, Value, Output) {
+        let mut codex = Codex::new(Path::new(WORK), None, start).unwrap().picked(mode);
+        assert_eq!(sent(&codex.opening()[0])["params"]["capabilities"], json!({"experimentalApi": true}));
+        let out = codex.read(r#"{"id":0,"result":{"userAgent":"x/0.179.0"}}"#);
+        let asked = sent(&out.replies[1])["params"].clone();
+        let result = json!({"thread": {"id": UUID}, "model": "gpt-6-luna", "reasoningEffort": "low",
+            "sandbox": {"type": "readOnly"}, "approvalPolicy": "on-request", "approvalsReviewer": "user"});
+        let out = codex.read(&json!({"id": 1, "result": result}).to_string());
+        if mode.is_some() {
+            configured(&mut codex, &out.replies[0]);
+        }
+        (codex, asked, out)
+    }
+
+    /// `line`, a `config/read`, answered with the user's own folder and network.
+    fn configured(codex: &mut Codex, line: &str) -> Output {
+        let asked = sent(line);
+        assert_eq!(asked["method"], "config/read");
+        let own = json!({"writable_roots": ["/mine"], "network_access": true});
+        codex.read(&json!({"id": asked["id"], "result": {"config": {"sandbox_workspace_write": own}}}).to_string())
+    }
+
+    fn turn(codex: &mut Codex) -> Value {
+        let lines = codex.write(Input::Send { text: "go".into(), images: Vec::new() }).unwrap();
+        assert_eq!(sent(&lines[0])["method"], "turn/start");
+        sent(&lines[0])["params"].clone()
+    }
+
+    fn modes_said(out: &Output) -> Vec<&str> {
+        let said = out.events.iter().filter_map(|event| match event {
+            Event::Started { mode, .. } => mode.as_deref(),
+            _ => None,
+        });
+        said.collect()
+    }
+
+    /// New or gone on with, every turn starts in the picked mode, as Terminal's argv says it (`Terminal::modes`): a
+    /// thread left in plan mode is out of it. Its thread never opens to write: Codex would trust the folder for good.
+    #[test]
+    fn a_picked_mode_is_every_turns_and_its_thread_opens_read_only() {
+        for start in [Start::New { id: String::new() }, Start::Resume { id: UUID.into() }] {
+            for mode in Permission::ALL {
+                let (mut codex, asked, out) = opened(&start, Some(mode));
+                assert_eq!(asked["sandbox"], "read-only");
+                let cwd = Path::new(WORK);
+                let (argv, _) = crate::structured(RunnerId::Codex, cwd, None, &start, Some(mode), Vec::new()).unwrap();
+                assert_eq!(argv.args, super::argv().args, "nor by its argv");
+                assert_eq!(modes_said(&out), [mode.id()]);
+                let turn = turn(&mut codex);
+                let args = ottospace_core::agents::permission_args(RunnerId::Codex, Some(mode)).join(" ");
+                for (key, param) in [("approval_policy", "approvalPolicy"), ("approvals_reviewer", "approvalsReviewer")]
+                {
+                    assert!(args.contains(&format!("{key}={}", turn[param])), "{args}: {turn}");
+                }
+                let kind = if mode == Permission::Plan { "plan" } else { "default" };
+                let settings =
+                    json!({"model": "gpt-6-luna", "reasoning_effort": "low", "developer_instructions": null});
+                assert_eq!(turn["collaborationMode"], json!({"mode": kind, "settings": settings}));
+                let own = json!({"type": "workspaceWrite", "writableRoots": ["/mine"], "networkAccess": true,
+                    "excludeSlashTmp": false, "excludeTmpdirEnvVar": false});
+                let sandbox = if args.contains("read-only") { json!({"type": "readOnly"}) } else { own };
+                assert_eq!(turn["sandboxPolicy"], sandbox, "the user's own folders and network");
+            }
+        }
+    }
+
+    /// None picked: nothing of it is sent, and a new thread says the mode the user's own settings are.
+    #[test]
+    fn with_no_mode_picked_codexs_own_settings_stand() {
+        let (mut codex, asked, out) = opened(&Start::New { id: String::new() }, None);
+        assert!(asked.get("approvalPolicy").is_none() && asked.get("sandbox").is_none(), "{asked}");
+        assert_eq!(modes_said(&out), ["manual"]);
+        // In no order: a build of the whole workspace keeps them as written (serde_json's `preserve_order`).
+        let turn = turn(&mut codex);
+        let keys: std::collections::BTreeSet<_> = turn.as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(keys, ["input", "threadId"].into());
+        let (_, _, out) = opened(&Start::Resume { id: UUID.into() }, None);
+        assert!(modes_said(&out).is_empty(), "it may be in plan mode: its answer does not say");
+        let free = json!({"approvalPolicy": "never", "sandbox": {"type": "dangerFullAccess"}});
+        assert_eq!(mode_named(&free).as_deref(), Some("bypassPermissions"));
+        let other =
+            json!({"approvalPolicy": "untrusted", "approvalsReviewer": "user", "sandbox": {"type": "readOnly"}});
+        assert_eq!(mode_named(&other), None);
+    }
+
+    /// Picked mid-turn, it is said only once that turn is over, and is the next one's; idle, at once.
+    #[test]
+    fn a_mode_picked_mid_turn_is_the_next_turns() {
+        let (mut codex, ..) = opened(&Start::New { id: String::new() }, Some(Permission::Manual));
+        let pick = |codex: &mut Codex, mode| {
+            let lines = codex.write(Input::SetPermission { mode }).unwrap();
+            configured(codex, &lines[0])
+        };
+        let lines = codex.write(Input::Send { text: "go".into(), images: Vec::new() }).unwrap();
+        codex.read(&json!({"id": sent(&lines[0])["id"], "result": {"turn": {"id": "t"}}}).to_string());
+        assert!(modes_said(&pick(&mut codex, Permission::AcceptEdits)).is_empty());
+        assert_eq!(modes_said(&pick(&mut codex, Permission::Manual)), ["manual"], "taken back: the turn's own");
+        assert!(modes_said(&pick(&mut codex, Permission::AcceptEdits)).is_empty());
+        let done = json!({"method": "turn/completed", "params": {"threadId": UUID, "turn": {"id": "t", "status": "completed"}}});
+        let out = codex.read(&done.to_string());
+        assert_eq!(modes_said(&out), ["acceptEdits"]);
+        assert!(matches!(out.events.last(), Some(Event::TurnFinished { .. })));
+        let next = turn(&mut codex);
+        assert_eq!(next["sandboxPolicy"]["writableRoots"], json!(["/mine"]), "read from the user's config");
+        assert_eq!(next["sandboxPolicy"]["networkAccess"], true);
+        let (mut idle, ..) = opened(&Start::New { id: String::new() }, None);
+        assert_eq!(modes_said(&pick(&mut idle, Permission::Plan)), ["plan"]);
+        // Sent before its sandbox is read: it waits for it, and a read that failed is no failure.
+        let lines = idle.write(Input::SetPermission { mode: Permission::AcceptEdits }).unwrap();
+        assert!(idle.write(Input::Send { text: "go".into(), images: Vec::new() }).unwrap().is_empty());
+        let out = idle.read(&json!({"id": sent(&lines[0])["id"], "error": {"message": "no"}}).to_string());
+        assert_eq!(modes_said(&out), ["acceptEdits"]);
+        assert_eq!(out.events.len(), 1, "{out:?}");
+        assert_eq!(sent(&out.replies[0])["params"]["sandboxPolicy"]["writableRoots"], json!(["/mine"]), "as last read");
+        // Stopped while it waits: its turn ends, and the next message goes.
+        let (mut codex, ..) = opened(&Start::New { id: String::new() }, None);
+        let lines = codex.write(Input::SetPermission { mode: Permission::Manual }).unwrap();
+        let go = || Input::Send { text: "go".into(), images: Vec::new() };
+        assert!(codex.write(go()).unwrap().is_empty());
+        for _ in 0..2 {
+            assert!(codex.write(Input::Interrupt).unwrap().is_empty());
+        }
+        let out = configured(&mut codex, &lines[0]);
+        assert_eq!(out.events.last(), Some(&Event::TurnFinished { outcome: Outcome::Interrupted }));
+        assert!(out.replies.is_empty());
+        turn(&mut codex);
+        // Picked before its thread is asked for: that opens read-only too.
+        let mut early = Codex::new(Path::new(WORK), None, &Start::New { id: String::new() }).unwrap();
+        early.opening();
+        assert!(early.write(Input::SetPermission { mode: Permission::Plan }).unwrap().is_empty());
+        let out = early.read(r#"{"id":0,"result":{"userAgent":"x/0.179.0"}}"#);
+        assert_eq!(sent(&out.replies[1])["params"]["sandbox"], "read-only");
+        // A worker's is its policy's.
+        let new = Start::New { id: String::new() };
+        let mut pinned = Codex::pinned(Path::new(WORK), None, &new, Access::Ask, true, Default::default()).unwrap();
+        assert!(pinned.write(Input::SetPermission { mode: Permission::Auto }).is_err());
+    }
+
+    /// Plan mode's answer is an item of its own; what auto's reviewer refused is said, what it allowed is not.
+    #[test]
+    fn a_plan_is_a_reply_and_a_refusal_of_autos_reviewer_a_row() {
+        let (mut codex, ..) = opened(&Start::New { id: String::new() }, Some(Permission::Plan));
+        let plan = json!({"method": "item/completed", "params": {"threadId": UUID, "item": {"type": "plan", "id": "p", "text": "# Create `c.txt`"}}});
+        assert!(
+            matches!(&codex.read(&plan.to_string()).events[..], [Event::Text { text }] if text.text() == "# Create `c.txt`")
+        );
+        let mut review = |status: &str| {
+            let params = json!({"threadId": UUID, "review": {"status": status}, "action": {"type": "command"}});
+            codex.read(&json!({"method": "item/autoApprovalReview/completed", "params": params}).to_string()).events
+        };
+        assert!(review("approved").is_empty());
+        assert_eq!(review("denied"), [Event::DeniedBy { tool: "exec".into(), by: By::AutoMode }]);
+    }
+
+    /// Whatever a level asks for is sent, and a thread opened as anything else runs no turn.
+    #[test]
+    fn a_pinned_thread_that_opened_otherwise_runs_nothing() {
+        let dirs = json!({"type": "workspaceWrite", "writableRoots": [], "networkAccess": false,
+            "excludeTmpdirEnvVar": true, "excludeSlashTmp": true});
+        let read = json!({"type": "readOnly", "networkAccess": false});
+        let full = json!({"type": "dangerFullAccess"});
+        for (access, write, approval, asked, opened) in [
+            (Access::Ask, true, "untrusted", "workspace-write", &dirs),
+            (Access::Ask, false, "untrusted", "read-only", &read),
+            (Access::Auto, true, "on-request", "workspace-write", &dirs),
+            (Access::Full, true, "never", "danger-full-access", &full),
+        ] {
+            let ran = |result: Value| {
+                let start = Start::New { id: String::new() };
+                let mut codex =
+                    Codex::pinned(Path::new(WORK), None, &start, access, write, Default::default()).unwrap();
+                codex.opening();
+                codex.write(Input::Send { text: "hi".into(), images: vec![] }).unwrap();
+                let ready = codex.read(r#"{"id":0,"result":{"userAgent":"ottospace/0.179.0-alpha.3 (Mac OS)"}}"#);
+                let thread = sent(&ready.replies[1])["params"].clone();
+                assert_eq!((&thread["approvalPolicy"], &thread["sandbox"]), (&json!(approval), &json!(asked)));
+                assert_eq!(thread["config"]["projects"][WORK]["trust_level"], "untrusted");
+                let out = codex.read(&json!({"id": 1, "result": result}).to_string());
+                let failed = out.events.iter().any(|e| matches!(e, Event::TurnFinished { .. }));
+                assert_ne!(failed, !out.replies.is_empty(), "a turn, or its failure");
+                !failed
+            };
+            let good = json!({"thread": {"id": UUID}, "approvalPolicy": approval, "approvalsReviewer": "user",
+                "sandbox": opened, "cwd": WORK, "runtimeWorkspaceRoots": [WORK]});
+            assert!(ran(good.clone()), "{access:?}");
+            let but = |key: &str, value: Value| {
+                let mut other = good.clone();
+                other[key] = value;
+                other
+            };
+            assert!(!ran(but("approvalPolicy", "on-failure".into())));
+            assert!(!ran(but("approvalsReviewer", "auto_review".into())));
+            assert!(!ran(but("sandbox", json!({"type": "externalSandbox"}))));
+            assert!(!ran(but("cwd", "/".into())));
+            assert_eq!(ran(but("runtimeWorkspaceRoots", json!([WORK, "/"]))), asked != "workspace-write");
+            let mut wider = good.clone();
+            wider["sandbox"]["writableRoots"] = json!(["/"]);
+            assert_eq!(ran(wider), asked != "workspace-write");
+        }
+        for (agent, held) in [("x/0.179.0", true), ("x/1.0.0", true), ("x/0.166.0 (a)", false), ("x", false)] {
+            let start = Start::New { id: String::new() };
+            let mut codex =
+                Codex::pinned(Path::new(WORK), None, &start, Access::Ask, true, Default::default()).unwrap();
+            codex.opening();
+            let out = codex.read(&json!({"id": 0, "result": {"userAgent": agent}}).to_string());
+            assert_eq!(!out.replies.is_empty(), held, "{agent}");
+        }
     }
 
     fn sent(line: &str) -> Value {
@@ -1279,6 +1821,81 @@ mod tests {
             inside("/work/app", "/work/app") && inside("/work/app", "./x") && !inside("/work/app", "/work/app-2/x")
         );
         assert!(!inside("/work/app", "src/../../etc") && !inside("/work/app", "/work/app/../x"));
+    }
+
+    #[test]
+    fn an_image_goes_as_its_bytes() {
+        let image = crate::Image { media: crate::Media::Png, bytes: b"foo".to_vec() };
+        let line = codex().turn_start(UUID, String::new(), vec![image]);
+        let input = json!([{"type": "image", "url": "data:image/png;base64,Zm9v"}]);
+        assert_eq!(sent(&line)["params"]["input"], input);
+    }
+
+    /// `attach`'s tools, given to a new thread and answered by request; one it has not is refused.
+    #[test]
+    fn a_pinned_codex_attaches_a_file() {
+        let pinned = |start: &Start, evidence| {
+            let tools = attach::Tools { evidence, ..Default::default() };
+            Codex::pinned(Path::new(WORK), None, start, Access::Ask, true, tools).unwrap()
+        };
+        let new = Start::New { id: String::new() };
+        let mut codex = pinned(&new, true);
+        assert_eq!(sent(&codex.opening()[0])["params"]["capabilities"], json!({"experimentalApi": true}));
+        let given = |codex: &Codex| codex.thread_request.1["dynamicTools"].clone();
+        assert_eq!(given(&codex)[0]["name"], attach::TOOL);
+        assert_eq!(
+            (given(&pinned(&new, false)), given(&pinned(&Start::Resume { id: UUID.into() }, true))),
+            Default::default()
+        );
+        let ask = |arguments: Value| {
+            let params =
+                json!({"threadId": UUID, "turnId": "t", "callId": "c", "tool": attach::TOOL, "arguments": arguments});
+            json!({"id": 0, "method": "item/tool/call", "params": params}).to_string()
+        };
+        let good = ask(json!({"path": "a.png", "kind": "screenshot", "summary": "s"}));
+        let refused = |out: Output| {
+            let asked = |event: &Event| matches!(event, Event::Attach { .. } | Event::Query { .. });
+            !out.events.iter().any(asked) && sent(&out.replies[0])["error"].is_object()
+        };
+        assert!(refused(codex.read(&good)), "its thread is not held yet");
+        codex.thread = Some(UUID.into());
+        let Event::Attach { call, file } = codex.read(&good).events.remove(0) else { panic!() };
+        assert_eq!(file.path, "a.png");
+        let told = codex.write(Input::Attached { call, said: Err("not a file".into()) }).unwrap();
+        let result = json!({"contentItems": [{"type": "inputText", "text": "not a file"}], "success": false});
+        assert_eq!(sent(&told[0]), json!({"id": 0, "result": result}));
+        let out = codex.read(&ask(json!({"path": "a.png"})));
+        assert!(out.events.is_empty() && sent(&out.replies[0])["result"]["success"] == false, "{out:?}");
+        let mut other = sent(&good);
+        other["params"]["namespace"] = json!("another");
+        assert!(refused(codex.read(&other.to_string())));
+        let mut other = sent(&good);
+        other["params"]["threadId"] = json!("another");
+        assert!(refused(codex.read(&other.to_string())), "another thread's");
+        let label = |item: Value| describe(&item).unwrap().0;
+        assert_eq!(label(json!({"type": "dynamicToolCall", "tool": attach::TOOL})), ottospace_core::evidence::TOOL);
+        let elsewhere = json!({"type": "dynamicToolCall", "tool": attach::TOOL, "namespace": "another"});
+        assert_ne!(label(elsewhere), ottospace_core::evidence::TOOL);
+        let mut none = pinned(&new, false);
+        none.thread = Some(UUID.into());
+        assert!(refused(none.read(&good)));
+        let machines = json!({"id": 1, "method": "item/tool/call", "params": {"threadId": UUID, "tool": "machines", "arguments": {}}});
+        let out = codex.read(&machines.to_string());
+        assert!(out.events.is_empty() && sent(&out.replies[0])["result"]["success"] == false, "{out:?}");
+        let tools = attach::Tools { queries: true, ..Default::default() };
+        let mut codex = Codex::pinned(Path::new(WORK), None, &new, Access::Ask, true, tools).unwrap();
+        codex.thread = Some(UUID.into());
+        assert_eq!(given(&codex).as_array().map(Vec::len), Some(2));
+        let heard = codex.read(&machines.to_string()).events.remove(0);
+        assert!(matches!(heard, Event::Query { query: attach::Query::Machines, .. }), "{heard:?}");
+        let item = json!({"type": "dynamicToolCall", "id": "c", "tool": "task_new", "arguments": {}, "status": "completed",
+            "success": true, "contentItems": [{"type": "inputText", "text": "{\"ok\":true}"}]});
+        let ended = json!({"method": "item/completed", "params": {"threadId": UUID, "turnId": "t", "item": item}});
+        let ended = codex.read(&ended.to_string()).events;
+        assert!(
+            matches!(&ended[..], [Event::ToolEnd { failed: false, output, .. }] if output.text() == "{\"ok\":true}"),
+            "{ended:?}"
+        );
     }
 
     /// What an exec approval approves is the whole request: the command, where, then every other

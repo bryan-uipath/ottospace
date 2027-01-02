@@ -12,6 +12,8 @@ const uses = (app, pane, ...steps) => ({ kind: 'uses', id: ids++, app, steps, pa
 const permit = (what, command, claim, why) => ({ ticket: ids++, icon: 'shell', what, tool: 'Bash', more: 0, lines: [['command', command]], diff: null, cut: null, expanded: false, claim, why, allowable: true, can_note: true, note: null });
 const question = (title, rows, context = []) => ({ ticket: ids++, tab: 0, tabs: [], review: false, context, asked: [P(title)], title, of: 'Question 1 of 1', more: 0, multi: false, proof: null, cursor: 0, hint: '1–9 pick · ↵ send · esc decline', decline: 'Decline', submit: 'Submit',
   rows: rows.map(([label, description, rec]) => ({ label, description, rec: !!rec, picked: false, other: null, missing: false })) });
+// A command as the header says it: `git push`.
+const short = cmd => cmd.split(' ').slice(0, 2).filter(w => !w.startsWith('-')).join(' ');
 const STATIONS = ['you', 'model', 'memory', 'files', 'shell', 'network', 'mcp', 'agents', 'skills'];
 
 class Chat {
@@ -33,17 +35,23 @@ class Chat {
   }
   state() { return this.card || this.ask ? 'need' : this.working || this.busy ? 'run' : this.over ? 'done' : 'idle'; }
   head() {
-    const st = this.state(), need = st === 'need', on = this.line.icon;
-    return { badge: this.badge, state: st, title: this.title, prompt: null, tip: this.title, place: { repo: this.repo, path: null, pr: this.pr ?? null, pr_merged: false, branch: this.branch ?? null, full: '~/code/' + this.repo }, drawer: false, pulled: false, view: !this.working, strip: true, collapsed: !!this.lanes, faces: this.faces ?? null, lanes: this.lanes ?? [], spent: null,
-      controls: [{ id: 'talk-snooze', label: 'Snooze ▾', kbd: null, tip: 'Snooze', look: 'plain' }, ...(this.working || this.busy ? [{ id: 'talk-stop', label: 'Stop', kbd: 'esc', tip: 'Stop', look: 'stop' }] : []), { id: 'talk-done', label: '✓ Done', kbd: '⌘↵', tip: 'Done', look: 'done' }],
-      status: need ? { key: 'need', tone: 'wait', icon: this.card ? 'shell' : 'you', act: this.ask ? 'ask' : null, text: this.card ? 'Waits for you' : 'Asks you', time: null } : { key: st + on + this.line.text, tone: st === 'run' ? 'run' : 'idle', icon: on, act: null, text: st === 'run' ? this.line.text : 'Your turn', time: st === 'run' ? this.line.time : null },
-      dots: STATIONS.map(s => ({ station: s, tip: s, lit: need && s === (this.card ? 'shell' : 'you') ? 'wait' : st === 'run' && s === on ? 'on' : this.used.includes(s) ? 'used' : 'none' })),
+    const st = this.state(), need = st === 'need', done = st === 'done', rest = need || st === 'run' ? null : this.last(), on = rest?.icon ?? this.line.icon;
+    return { badge: this.badge, number: this.number ?? null, state: st, title: this.title, prompt: null, tip: this.title, place: { repo: this.repo, path: null, pr: this.pr ?? null, pr_merged: false, branch: this.branch ?? null, full: '~/code/' + this.repo }, drawer: false, pulled: false, view: !this.working, strip: true, collapsed: !!this.lanes, faces: this.faces ?? null, lanes: this.lanes ?? [], spent: null,
+      controls: [...(need || done || this.parked ? [] : [{ id: 'talk-snooze', label: 'Snooze ▾', kbd: null, tip: 'Snooze', look: 'plain' }]), ...(need || st === 'run' ? [{ id: 'chat-stop', label: 'Stop', kbd: 'esc', tip: 'Stop', look: 'stop' }] : []), ...(done ? [] : [{ id: 'talk-done', label: '✓ Done', kbd: '⌘↵', tip: 'Done', look: 'done' }]), { id: 'talk-more', label: '⋯', kbd: null, tip: 'More', look: 'plain' }],
+      status: need ? { key: 'need', tone: 'wait', icon: 'you', act: null, text: 'Needs you · ' + (this.card ? short(this.card.lines[0][1]) : 'AskUserQuestion'), time: null } : { key: st + on + this.line.text, tone: st === 'run' ? 'run' : 'idle', icon: on, act: null, text: st === 'run' ? this.line.text : rest.text, time: st === 'run' ? this.line.time : null },
+      dots: STATIONS.map(s => ({ station: s, tip: s, lit: need && s === 'you' ? 'wait' : st === 'run' && s === on ? 'on' : this.used.includes(s) ? 'used' : 'none' })),
       context: { used: this.context, level: 'calm', tip: 'Context' } };
+  }
+  // At rest the header says the last call or message, and when; over, how many calls it took.
+  last() {
+    const all = this.rows.flatMap(r => r.calls ?? [r]), c = all.findLast(r => ['call', 'answer', 'you'].includes(r.kind)), icon = { read: 'files', edit: 'files', search: 'files', shell: 'shell', web: 'network' }[c?.icon] ?? 'you';
+    const n = all.filter(r => r.kind === 'call').length, what = c?.icon === 'ask' ? 'AskUserQuestion' : icon === 'shell' ? short(c.code ?? c.what ?? c.words) : c?.file ? c.words.split('/').slice(-2).join('/') : c?.words;
+    return { icon, text: this.over ? `Done · ${n} call${n === 1 ? '' : 's'}` : [icon[0].toUpperCase() + icon.slice(1), what, 'just now'].filter(Boolean).join(' · ') };
   }
   foot() {
     const run = !!this.working;
     return { draft: this.focused && !this.card && !this.ask ? { text: this.draft?.text ?? '', caret: this.draft?.caret ?? 0, sel: [this.draft?.caret ?? 0, this.draft?.caret ?? 0], marked: null, keys: true } : null, placeholder: this.placeholder, ghost: false, editing: null, chips: [], images: [], comments: [], picks: [], start: null, offer: null, unread: null, unread_open: false, task: null, mention: null, brief: this.brief ?? null, handoff: null, to: this.to ?? null,
-      queue: this.queue.length ? { when: null, now: 'Send now', rows: this.queue } : null, model: this.model, switch: true, effort: this.model && 'effort', mode: null, mode_switch: false, bypass: false, mic: false, comment: true, hint: run ? '↵ queues · ⌘↵ sends now · esc stops' : '↵ sends' };
+      queue: this.queue.length ? { when: null, now: 'Send now', rows: this.queue } : null, model: this.model, switch: true, effort: this.model && 'effort', mode: this.model?.includes('opus') ? 'manual' : null, mode_switch: true, bypass: false, mic: false, comment: true, hint: run ? '↵ queues · ⌘↵ sends now · esc stops' : '↵ sends' };
   }
   // Only what changed goes over, as the app does.
   push() {
@@ -59,7 +67,7 @@ class Chat {
     this.push(); return this;
   }
   add(...rows) { this.rows.push(...rows); this.push(); return rows[0]; }
-  fresh(o) { this.sent.clear(); this.rows = []; this.card = this.ask = this.working = null; this.over = false; this.queue = []; this.set(o); }
+  fresh(o) { this.sent.clear(); this.rows = []; this.card = this.ask = this.working = null; this.over = this.parked = false; this.queue = []; this.set(o); }
   answer(verdict, words, message) {
     const c = this.card ?? this.ask; if (!c) return;
     const icon = this.card ? 'shell' : 'ask', what = this.card ? c.lines[0][1] : c.title;
@@ -112,7 +120,9 @@ const ic = (n, cls = '') => `<svg class="ic ${cls}" aria-hidden="true"><use href
 const ID = Object.fromEntries(['Red','Indigo','Orange','Pink','Lime','Purple','Tan','Teal'].map(n => [n.toLowerCase(), `var(--t-Identity${n})`]));
 const DOT = { need: 'var(--warn)', run: 'var(--run)', done: 'var(--ok)', later: 'var(--t-ScrollThumbHeld)' };
 const badge = (colour, state, icon = 'folder') => `<span class="tb" style="color:${ID[colour] ?? colour}">${ic(icon)}${state ? `<i style="background:${DOT[state]}"></i>` : ''}</span>`;
-const RAIL = ['repos', 'tasks', 'agents', 'routines'], LOW = ['marks', 'changes', 'machines'];
+const RAIL = ['repos', 'projects', 'tasks', 'agents', 'routines'], LOW = ['changes'];
+// The shown conversation's usage limits: how much is used, a tick at the time gone.
+const LIMITS = [['5h', 38, 75], ['wk', 22, 40]].map(([n, used, gone]) => `<span class="lim">${n}<i style="--u:${used}%;--g:${gone}%"></i>${used}%</span>`).join('');
 const pane = (id, title, body, o = {}) => `<section class="pane ${o.cls ?? ''}" data-pane="${id}" data-tab="${esc(o.tab ?? title)}" aria-label="${esc(o.tab ?? title)}">${o.head ?? `<header class="ph"><b>${title}</b>${o.right ?? ''}<span class="x">×</span></header>`}<div class="pb">${body}</div></section>`;
 const frame = `<iframe class="chat" loading="eager"></iframe>`;
 
@@ -122,7 +132,7 @@ function windowOf(el, o) {
     <div class="tabs" role="tablist"></div>
     <div class="body"><nav class="rail" aria-hidden="true">${RAIL.map(n => `<span class="${n === o.section ? 'on' : ''}" data-r="${n}">${ic(n)}</span>`).join('')}<hr>${LOW.map(n => `<span data-r="${n}">${ic(n)}</span>`).join('')}</nav>
     <div class="panes ${o.cls}">${o.panes}</div></div>
-    <footer class="sbar"><span class="mode">NORMAL</span><span class="path">${o.path ? ic('folder') + '~/code/' + o.path : ''}</span>${o.branch ? `<span class="path">${ic('repos')}${o.branch}</span>` : ''}<span class="say"></span><span class="counts" aria-live="polite"></span>${ic('bell')}${ic('coffee', 'hot')}${ic('robot')}</footer></div>`;
+    <footer class="sbar"><span class="mode">NORMAL</span><span class="path">${o.path ? ic('folder') + '~/code/' + o.path : ''}</span>${o.branch ? `<span class="path">${ic('repos')}${o.branch}</span>` : ''}${o.limits === false ? '' : LIMITS}<span class="say"></span><span class="counts" aria-live="polite"></span>${ic('bell')}${ic('coffee', 'hot')}${ic('robot')}</footer></div>`;
   const app = $('.app', el), tabs = $('.tabs', app);
   const win = {
     app, picked: false,
@@ -164,11 +174,11 @@ DEMOS.bug = el => {
     <div class="erow"><label>Tempo <span class="tempo"><button aria-label="Slower">−</button><output>96</output><button aria-label="Faster">+</button></span> bpm</label><label>Bars <b>4</b></label><button class="save">Save loop</button></div>
     <p class="said" role="status">Not saved yet</p>
     <ul><li><b>Kitchen drums</b><span>112 bpm</span></li><li><b>Rain, slower</b><span>74 bpm</span></li><li><b>Two chords</b><span>88 bpm</span></li></ul></div>
-    <div class="ghost"><svg viewBox="0 0 20 24" width="20" height="24"><path d="M2 1.5 17 13l-7 .8L6.2 21z" fill="#ffb900" stroke="#3b2600" stroke-width="1.2" stroke-linejoin="round"/></svg><span>SR<i></i></span></div></div>`;
+    <div class="ghost"><p>${ic('runner-claude')}<b>T7</b> Saving a loop<small></small></p><svg viewBox="0 0 17 17" width="17" height="17"><path d="M1.5 1.5 15 6 6 15z" stroke-width="3" stroke-linejoin="round"/></svg></div></div>`;
   const win = windowOf(el, { cls: 'two', space: 'echo', path: 'echo', branch: 'fix/save-tempo', first: 'chat',
     panes: pane('chat', 'Saving resets the tempo', frame, { tab: 'Conversation' }) + pane('web', '', web, { cls: 'webpane', tab: 'Web page', head: `<header class="ph wh"><span>‹</span><span>›</span><span>↻</span><b class="prof">default</b><b>localhost:5173/loops</b><span class="act">↗</span><span class="acts">${ic('robot')}Act ▾</span><span class="dim">⋯</span><span class="x">×</span></header>` }) + pane('term', 'npm test · echo', '<pre class="term"></pre>', { tab: 'Terminal' }) });
   win.where(badge('red', null), 'Saving resets the tempo');
-  const chat = new Chat($('iframe', win.app), { badge: 'SR', title: 'Saving resets the tempo', repo: 'echo', branch: 'fix/save-tempo', onfocus: () => win.focus('chat') });
+  const chat = new Chat($('iframe', win.app), { badge: 'SR', number: 'T7', title: 'Saving resets the tempo', repo: 'echo', branch: 'fix/save-tempo', onfocus: () => win.focus('chat') });
   const term = $('.term', win.app), out = $('output', win.app), said = $('.said', win.app), ghost = $('.ghost', win.app), webEl = $('.web', win.app), run = new Run();
   let tempo = 96, fixed = false;
   const g = t => `<i class="g">${t}</i>`, r = t => `<i class="r">${t}</i>`, d = t => `<i class="d">${t}</i>`;
@@ -183,18 +193,18 @@ DEMOS.bug = el => {
   };
   $$('.tempo button', win.app).forEach((b, i) => b.addEventListener('click', () => { tempo = Math.min(200, Math.max(40, tempo + (i ? 1 : -1) * 4)); tell(); said.className = 'said'; said.textContent = 'Not saved yet'; }));
   $('.save', win.app).addEventListener('click', save);
-  const aim = q => { const t = $(q, webEl).getBoundingClientRect(), w = webEl.getBoundingClientRect(); ghost.style.transform = `translate(${t.left - w.left + t.width * .55}px,${t.top - w.top + t.height * .5}px)`; };
-  const mark = q => { const t = $(q, webEl); t.classList.add('held'); setTimeout(() => t.classList.remove('held'), RM.matches ? 0 : 900); };
+  const aim = q => { const t = $(q, webEl).getBoundingClientRect(), w = webEl.getBoundingClientRect(); const x = t.left - w.left + t.width * .55, tag = $('p', ghost), wide = tag.offsetWidth; ghost.style.transform = `translate(${x}px,${t.top - w.top + t.height * .5}px)`; tag.style.left = Math.max(4, Math.min(x + 7.5 - wide / 2, w.width - 4 - wide)) - x + 'px'; };
+  const mark = (q, did) => { const t = $(q, webEl); $('small', ghost).textContent = did; t.classList.add('held'); setTimeout(() => t.classList.remove('held'), RM.matches ? 0 : 900); };
   const start = () => {
     fixed = false; tempo = 96; tell(); said.className = 'said'; said.textContent = 'Not saved yet'; win.picked = false; win.show('chat'); win.focus('chat');
     print(prompt('npm run dev') + `\n  ${g('➜')}  Local:   <i class="c">http://localhost:5173/</i>\n\n${d('12:04:18')} [vite] page reload src/loops.ts\n`, true);
     chat.fresh({ line: { icon: 'network', text: 'Web page', time: '0:03' }, used: ['you', 'model', 'files'], working: { label: 'Working · web page', elapsed_ms: 9000, tokens: '' },
       rows: [you('saving a loop puts the tempo back to 120. can you see it?'), say('I’ll open the page beside us and save a loop myself, then look at the code.'), group('Read how a loop is saved', [call('read', 'Read', 'src/loops.ts', { file: true, time: '0s' }), call('search', 'Grep', 'tempo in src/', { time: '0s' }), call('read', 'Read', 'src/loops.test.ts', { file: true, time: '0s' })], { time: '2s' }), uses('Web page', 2, ['Read', false], ['Typed 96', true])] });
-    win.counts({ run: 1 }); aim('.tempo');
+    win.counts({ run: 1 }); $('small', ghost).textContent = 'typed “96”'; aim('.tempo');
   };
   const play = () => run.start(async wait => {
     start(); await chat.ready; await wait(1200);
-    win.show('web'); aim('.save'); await wait(950); mark('.save'); save();
+    win.show('web'); aim('.save'); await wait(950); mark('.save', 'clicked'); save();
     chat.rows.at(-1).steps.push(['Clicked', true]); chat.push(); await wait(1500);
     chat.add(say(P('Reproduced: I set ', C('96'), ', saved, and it came back as ', C('120'), '.')));
     chat.set({ line: { icon: 'shell', text: 'Shell · npm test', time: '0:02' }, used: ['you', 'model', 'files', 'network'] }); await wait(900);
@@ -205,15 +215,15 @@ DEMOS.bug = el => {
     fixed = true; await wait(2100);
     win.show('term'); print('\n' + prompt('npm test') + `\n ${g('✓')} src/loops.test.ts ${d('(7)')}\n ${g('✓')} src/player.test.ts ${d('(12)')}\n\n ${d('Tests')}  ${g('19 passed')}\n`);
     chat.add(call('shell', 'terminal_type', 'npm test', { time: '3s', output: '19 passed' })); await wait(1400);
-    win.show('web'); aim('.tempo'); await wait(700); tempo = 96; tell(); said.className = 'said'; said.textContent = 'Not saved yet'; await wait(500);
-    aim('.save'); await wait(800); mark('.save'); save(); chat.add(uses('Web page', 2, ['Typed 96', true], ['Clicked', true], ['Read', false])); await wait(1500);
+    win.show('web'); aim('.tempo'); await wait(700); mark('.tempo', 'typed “96”'); tempo = 96; tell(); said.className = 'said'; said.textContent = 'Not saved yet'; await wait(500);
+    aim('.save'); await wait(800); mark('.save', 'clicked'); save(); chat.add(uses('Web page', 2, ['Typed 96', true], ['Clicked', true], ['Read', false])); await wait(1500);
     win.show('chat'); chat.add(say('Fixed: 96 stays 96. The change and its test are committed on this branch.'));
     chat.set({ working: null, card: permit('Push the branch', 'git push origin fix/save-tempo', 'Puts the fix where a pull request can start.', 'It leaves this Mac') });
     win.counts({ need: 1 }); win.where(badge('var(--warn)', null), 'Saving resets the tempo');
   });
   chat.onanswer = v => {
     win.where(badge('red', null), 'Saving resets the tempo');
-    chat.add(say(v === 'allowed' ? 'Pushed. Your page still runs the fix: try another tempo.' : 'Not pushed. The branch stays on this Mac.')); chat.set({ over: true, card: null });
+    chat.add(say(v === 'allowed' ? 'Pushed. Your page still runs the fix: try another tempo.' : 'Not pushed. The branch stays on this Mac.')); chat.set({ card: null });
     win.counts({ clear: true });
   };
   start();
@@ -235,8 +245,8 @@ DEMOS.fleet = el => {
     { id: 'IS', c: 'orange', t: 'Index samples', st: 'run', repo: 'echo', branch: 'sample-index', rows: () => [you('search should find samples by how they sound'), say('Building the index now. 2,140 of 3,000 samples read.'), call('shell', 'Bash', 'Read each sample once', { code: 'npm run index -- --resume', state: 'running', time: '1:12' })], line: { icon: 'shell', text: 'Shell · npm run index', time: '1:12' } },
     { id: 'RP', c: 'teal', t: 'Render peaks', st: 'run', repo: 'echo', branch: 'peaks', rows: () => [you('draw the waveform from peaks, not samples'), say('Peaks are written beside each loop now. I’m drawing from them.'), call('edit', 'Edit', 'src/wave.ts', { file: true, added: 34, removed: 58, time: '2s' })], line: { icon: 'files', text: 'Edit · wave.ts', time: '0:18' } },
     { id: 'ID', c: 'pink', t: 'Icons for dark mode', st: 'later', at: '9:00', repo: 'app', rows: () => [you('redraw the icons that vanish in dark mode')] },
-    { id: 'RN', c: 'lime', t: 'Release notes', st: 'done', at: '10:12', repo: 'app', rows: () => [you('write the notes for 2.8'), say('Written, from the 14 pull requests since 2.7.')] },
-    { id: 'FT', c: 'tan', t: 'Flaky player test', st: 'done', at: '9:41', repo: 'echo', rows: () => [you('the player test fails one run in ten'), say('It read the clock twice. It reads it once now, and passed 200 runs in a row.')] },
+    { id: 'RN', c: 'lime', t: 'Release notes', st: 'done', at: '10:12', repo: 'app', rows: () => [you('write the notes for 2.8'), call('shell', 'Bash', 'The pull requests since 2.7', { code: 'gh pr list --state merged' }), say('Written, from the 14 pull requests since 2.7.')] },
+    { id: 'FT', c: 'tan', t: 'Flaky player test', st: 'done', at: '9:41', repo: 'echo', rows: () => [you('the player test fails one run in ten'), group('Found it, and fixed it', [call('read', 'Read', 'src/player.test.ts', { file: true }), call('edit', 'Edit', 'src/player.test.ts', { file: true, added: 2, removed: 2 }), call('shell', 'Bash', 'The test, 200 times', { code: 'npm test -- player', time: '48s' })], { time: '1m' }), say('It read the clock twice. It reads it once now, and passed 200 runs in a row.')] },
   ];
   const GROUPS = [['need', 'Needs you'], ['run', 'Running'], ['later', 'Later'], ['done', 'Done today']];
   const win = windowOf(el, { cls: 'side', section: 'tasks', space: 'app', path: 'app', first: 'list',
@@ -252,8 +262,10 @@ DEMOS.fleet = el => {
   };
   const open = (t, by) => {
     now = t; const run = t.st === 'run';
-    chat.fresh({ badge: t.id, title: t.t, repo: t.repo, branch: t.branch ?? null, rows: t.kept ?? (t.kept = t.rows()), line: t.line ?? { icon: 'model', text: 'Model', time: null }, working: run ? { label: 'Working', elapsed_ms: 72000, tokens: '' } : null, over: t.st === 'done',
+    chat.fresh({ badge: t.id, number: 'T' + (21 + T.indexOf(t)), title: t.t, repo: t.repo, branch: t.branch ?? null, rows: t.kept ?? (t.kept = t.rows()), line: t.line ?? { icon: 'model', text: 'Model', time: null }, working: run ? { label: 'Working', elapsed_ms: 72000, tokens: '' } : null, over: t.st === 'done', parked: t.st === 'later',
       card: t.st === 'need' && t.card ? t.q ??= t.card() : null, ask: t.st === 'need' && t.ask ? t.q ??= t.ask() : null, count: [answered + 1, total], level: Math.min(answered + 1, 3) });
+    // The app shows limits only for an agent that lives.
+    win.app.classList.toggle('nolim', t.st === 'done' || t.st === 'later');
     $('[data-pane=chat] .ph b', win.app).textContent = t.t; win.where(badge(t.st === 'need' ? 'var(--warn)' : t.c), t.t); draw();
     if (by) { win.show('chat', true); win.focus('chat'); }
   };
@@ -286,7 +298,7 @@ DEMOS.routines = el => {
       { s: 'done', age: '30m', h: '3 PRs wait for you', doc: `<h1>Good morning <span class="chip info">3 to read</span></h1><p class="muted">Since you left last night.</p><h2>Waits for you</h2>${card('warn', 'Keep the return path after login', 'small', '<ul><li>+30 −3 in two files. Tests pass.</li></ul>')}${card('', 'Draw the waveform from peaks', 'read slowly', '<ul><li>+212 −340. Touches the player.</li></ul>')}<h2>Landed overnight</h2><ul><li>Release notes for 2.8</li><li>The flaky player test</li></ul>` }] },
   ];
   const first = R.map(r => r.runs), fresh = { s: 'done', age: 'now', h: 'Export works again', doc: `<h1>Nightly · just now <span class="chip ok">green</span></h1><p class="muted">Ran again because you asked. Looked at 3 runs on main.</p>${card('ok', '1. Export passes on Windows', 'fixed', '<ul><li>The line was reverted in <code>9c20e1a</code>. All three runs since then pass.</li></ul>')}` };
-  const win = windowOf(el, { cls: 'side', section: 'routines', first: 'list', path: 'routines',
+  const win = windowOf(el, { cls: 'side', section: 'routines', first: 'list', path: 'routines', limits: false,
     panes: `<aside class="pane list" data-pane="list" data-tab="Routines" aria-label="Routines"><header class="lh">ROUTINES<span class="ends"><i>Pause</i>${ic('plus')}${ic('pin')}</span></header><div class="lb rt"></div></aside>` + pane('report', '', '<iframe class="report" title="The run’s report"></iframe>', { tab: 'Report' }) });
   let open = new Set([0]), cur, running = null, timer; const frame = $('iframe.report', win.app);
   const icon = r => r.s === 'critical' ? ic('run-critical', 'warn') : r.s === 'run' ? '<span class="spin"></span>' : ic('run-done', 'ok');
@@ -317,22 +329,23 @@ DEMOS.routines = el => {
 // ---- 4. Personas ----
 DEMOS.personas = el => {
   const A = {
-    ada: { c: 'purple', run: 'codex gpt-6-astra', model: '@ada · gpt-6-astra', badge: 'WL', task: 'Where saved loops live', st: 'idle', md: ['runner: codex', 'model: gpt-6-astra', 'effort: high'], body: ['You design how data is kept.', '', 'Ask what happens when it breaks before', 'you ask how fast it is. Name what you', 'would not build. End with one choice,', 'and what would change your mind.'],
+    ada: { c: 'purple', run: 'codex gpt-6-astra · high', model: '@ada · gpt-6-astra', badge: 'WL', no: 'T31', task: 'Where saved loops live', st: 'idle', md: ['runner: codex', 'model: gpt-6-astra', 'effort: high'], body: ['You design how data is kept.', '', 'Ask what happens when it breaks before', 'you ask how fast it is. Name what you', 'would not build. End with one choice,', 'and what would change your mind.'],
       rows: () => [you('where should saved loops live? one file each, or one database  @ada'), group('Read how loops are kept today', [call('read', 'Read', 'src/store.ts', { file: true }), call('search', 'Grep', 'every caller of store.put'), call('shell', 'Bash', 'How big a real library gets', { code: 'du -sh fixtures/library', time: '1s' })], { time: '14s' }), say(P(B('One file each.'), ' A loop is something people copy, back up and send to each other. A file already does all three.'), UL([B('When it breaks'), ': one bad file loses one loop, not the library.'], [B('What it costs'), ': listing 5,000 loops needs a small index. It can be rebuilt from the files.'], [B('What I would not build'), ': a sync layer. A folder has one.']), P('A search across every loop’s notes would change my mind.'))] },
-    max: { c: 'tan', run: 'claude opus-5.5', model: '@max · opus-5.5', badge: 'BE', task: 'Break the new export', st: 'run', md: ['runner: claude', 'model: claude-opus-5-5', 'effort: medium'], body: ['You try to break things.', '', 'Start from what a tired person would do.', 'One finding at a time, each with the', 'least steps that still show it. Never', 'fix it: say what you saw.'],
+    max: { c: 'tan', run: 'claude opus-5.5 · medium', model: '@max · opus-5.5', badge: 'BE', no: 'T32', task: 'Break the new export', st: 'run', md: ['runner: claude', 'model: claude-opus-5-5', 'effort: medium'], body: ['You try to break things.', '', 'Start from what a tired person would do.', 'One finding at a time, each with the', 'least steps that still show it. Never', 'fix it: say what you saw.'],
       rows: () => [you('try to break the new export  @max'), say('Three tries in. One finding so far.'), call('shell', 'Bash', 'Pull the plug halfway through', { code: 'npm run export & sleep 1; kill %1', state: 'failed', time: '2s', output: 'out/night-bus.zip: 0 bytes' }), say(P(B('An export stopped halfway leaves an empty file that looks finished.'), ' Two steps: start an export, quit the app. The folder shows ', C('night-bus.zip'), ' as if it worked.'))] },
-    worker: { c: 'red', run: 'claude', model: 'worker · opus-5.5', badge: 'IS', task: 'Index samples', st: 'run', builtin: true, md: ['runner: claude'], body: ['Built in. It works every task that names', 'nobody else.'], rows: () => [you('search should find samples by how they sound'), say('Building the index now. 2,140 of 3,000 samples read.')] },
+    worker: { c: 'red', run: 'claude', model: 'worker · opus-5.5', badge: 'IS', no: 'T24', task: 'Index samples', st: 'run', builtin: true, md: ['runner: claude'], body: ['Built in. It works every task that names', 'nobody else.'], rows: () => [you('search should find samples by how they sound'), say('Building the index now. 2,140 of 3,000 samples read.')] },
   };
   const win = windowOf(el, { cls: 'side three', section: 'agents', space: 'echo', path: 'echo', first: 'chat',
-    panes: `<aside class="pane list" data-pane="list" data-tab="Agents" aria-label="Agents"><header class="lh">AGENTS<span class="ends">${ic('plus')}${ic('pin')}</span></header><div class="lb"></div></aside>` + pane('chat', '', frame, { tab: 'Conversation' }) + pane('file', '', '<div class="src"></div>', { tab: 'Its file', right: '<span class="r">Edit</span>' }) });
+    panes: `<aside class="pane list" data-pane="list" data-tab="Agents" aria-label="Agents"><header class="lh">AGENTS<span class="ends">${ic('plus')}${ic('pin')}</span></header><div class="lb"></div></aside>` + pane('chat', '', frame, { tab: 'Conversation' }) + pane('file', '', '<div class="picks"></div><div class="src"></div>', { tab: 'Its file' }) });
   let cur = 'ada';
   const chat = new Chat($('iframe', win.app), { badge: 'WL', title: '', repo: 'echo', onfocus: () => win.focus('chat') });
   const row = (n, tag, k) => `<button class="ar${cur === k ? ' on' : ''}" data-a="${k ?? ''}"${k ? '' : ' disabled'}>${k ? '<span>▾</span>' : ''}<i style="background:${ID[tag[0]]}"></i>${n}${k ? ' <b>1</b>' : ''}<small>${tag[1]}</small></button>` + (k ? `<div class="at"><i class="${A[k].st}"></i>${A[k].task}</div>` : '');
   const pick = (k, by) => {
     cur = k; const a = A[k];
-    $('.lb', win.app).innerHTML = `<div class="gr"><div class="gh">Built-in <em>· 3</em></div>${row('worker', ['red', 'claude'], 'worker')}${row('dispatcher', ['indigo', 'claude sonnet'])}${row('briefer', ['orange', 'claude sonnet'])}<div class="gh">Yours <em>· 2</em></div>${row('ada', ['purple', A.ada.run], 'ada')}${row('max', ['tan', A.max.run], 'max')}</div>`;
-    chat.fresh({ badge: a.badge, title: a.task, model: a.model, rows: a.kept ??= a.rows(), working: a.st === 'run' ? { label: 'Working', elapsed_ms: 74000, tokens: '' } : null, line: { icon: 'model', text: 'Model', time: '0:12' } });
+    $('.lb', win.app).innerHTML = `<div class="gr"><div class="gh">Built-in <em>· 3</em></div>${row('worker', ['red', 'claude'], 'worker')}${row('dispatcher', ['indigo', 'claude haiku'])}${row('briefer', ['orange', 'claude haiku'])}<div class="gh">Yours <em>· 2</em></div>${row('ada', ['purple', A.ada.run], 'ada')}${row('max', ['tan', A.max.run], 'max')}</div>`;
+    chat.fresh({ badge: a.badge, number: a.no, title: a.task, model: a.model, rows: a.kept ??= a.rows(), working: a.st === 'run' ? { label: 'Working', elapsed_ms: 74000, tokens: '' } : null, line: { icon: 'model', text: 'Model', time: '0:12' } });
     $('[data-pane=chat] .ph b', win.app).textContent = a.task; $('[data-pane=file] .ph b', win.app).textContent = k + '.md';
+    $('.picks', win.app).innerHTML = ['runner', 'model', 'effort'].map(n => `<span>${a.md.find(l => l.startsWith(n))?.split(': ')[1].replace('claude-opus-5-5', 'opus-5.5') ?? 'default'} ▾</span>`).join('');
     const lines = ['---', ...a.md, '---', '', ...a.body];
     $('.src', win.app).innerHTML = lines.map((l, i) => `<div><b>${i + 1}</b><span>${l === '---' ? `<i class="co">---</i>` : i <= a.md.length ? l.replace(/^(\w+:)(.*)/, '<i class="ke">$1</i><i class="st">$2</i>') : esc(l) || ' '}</span></div>`).join('');
     win.where(badge(a.c), a.task); win.counts({ run: 2 }); if (by) win.show('chat', true);
@@ -354,10 +367,10 @@ DEMOS.call = el => {
   const answer = [say('Both hold. I took ada’s files and max’s swap.'), call('edit', 'Edit', 'src/store.ts', { file: true, added: 21, removed: 9 }), say(P(B('One file per loop'), ', written beside the old one, then swapped. A save killed halfway now keeps the old loop.'))];
   // Steps: both work; ada is through; both are, the worker works; it has answered.
   let step = 0, tab = 1, kept = {};
-  const chat = new Chat($('iframe', el), { badge: 'WL', title, repo: 'echo' });
+  const chat = new Chat($('iframe', el), { badge: 'WL', number: 'T31', title, repo: 'echo' });
   const draw = () => {
     const given = step > 1, over = step > 2, through = i => step > i, me = M[tab - 2], mine = me && through(tab - 2), now = ['0:31', '0:48'][step];
-    const board = { kind: 'board', id, open: !over, what: [['Call with ', null], ['ada', M[0].c], [' and ', null], ['max', M[1].c]], meta: given ? '2 posts' : `${step} of 2 answered`, time: now ?? '1:12',
+    const board = { kind: 'board', id, open: !over, lines: [], what: [['Call with ', null], ['ada', M[0].c], [' and ', null], ['max', M[1].c]], meta: given ? '2 posts' : `${step} of 2 answered`, time: now ?? '1:12',
       steps: [{ name: 'Apart', state: given ? 'done' : 'on' }, { name: 'worker answers', state: over ? 'done' : given ? 'on' : 'todo' }],
       posts: M.map((m, i) => ({ n: through(i) ? i + 1 : null, who: m.n, to: null, colour: m.c, status: !through(i) ? 'no answer yet' : given ? 'for worker' : 'hidden from ' + m.other, blocks: [P(through(i) ? m.said : m.doing)], long: false })),
       note: given ? null : 'None sees another’s answer. worker reads them once both are in.' };
@@ -365,7 +378,7 @@ DEMOS.call = el => {
     const lanes = [lane(1, 'worker', ID.red, over ? 'done' : given ? 'run' : 'idle', over ? 'answered' : given ? 'working 0:04' : 'waiting', 'The task: the call’s posts, then the answer'),
       ...M.map((m, i) => lane(i + 2, m.n, m.c, through(i) ? 'done' : 'run', through(i) ? 'answered ' + m.time : 'working ' + now, m.n + '’s own conversation'))];
     const works = me ? !mine : given && !over;
-    chat.fresh({ lanes, to: me ? 'to ' + me.n : given ? null : 'to everyone', over: over || !!me, working: works ? { label: 'Working', elapsed_ms: me ? [31000, 48000][step] : 4000, tokens: '' } : null,
+    chat.fresh({ lanes, to: me ? 'to ' + me.n : given ? null : 'to everyone', working: works ? { label: 'Working', elapsed_ms: me ? [31000, 48000][step] : 4000, tokens: '' } : null,
       // While the worker waits, its header says what a member does.
       busy: !me && !given, line: me ? { icon: me.icon, text: me.doing, time: now } : given ? { icon: 'model', text: 'Model', time: '0:04' } : { icon: M[step].icon, text: `${M[step].n}: ${M[step].doing}`, time: now },
       draft: null, queue: [], ...kept[tab],
@@ -381,32 +394,32 @@ DEMOS.call = el => {
 
 // ---- 5. Review ----
 DEMOS.review = el => {
-  const core = 'crates/ottospace-core/src/';
+  const core = 'crates/taloplex-core/src/';
   const F = [
-    { path: core + 'model.rs', dir: core, n: 'model.rs', a: 5, r: 1, stop: { at: 5, title: 'A snoozed question is no longer next', text: '⌘J took the first question in the list, snoozed or not. It now skips the ones you put off until later.' },
+    { path: core + 'model.rs', dir: core, n: 'model.rs', a: 4, r: 1, stop: { at: 5, title: 'A snoozed question is no longer next', text: '⌘J took the first question in the list, snoozed or not. It now skips the ones you put off until later.' },
       lines: [[' ', 410, '    /// The question ⌘J opens next.'], [' ', 411, '    pub fn next_needs(&self) -> Option<TaskId> {'], ['−', 412, '        self.asks.first().map(|ask| ask.task)'], ['+', 412, '        let now = self.now;'], ['+', 413, '        self.asks.iter()'], ['+', 414, '            .find(|ask| !ask.snoozed(now))'], ['+', 415, '            .map(|ask| ask.task)'], [' ', 416, '    }'], [' ', 417, ''], [' ', 418, '    pub fn needs_count(&self) -> usize {'], [' ', 419, '        self.asks.len()'], [' ', 420, '    }']] },
     { path: core + 'model/tests/prop.rs', dir: core + 'model/tests/', n: 'prop.rs', a: 4, r: 0, stop: { at: 5, title: 'Checked after every random step', text: 'The random test now holds this rule at each of its steps. Without the fix it fails within a few hundred.' },
       lines: [[' ', 88, 'fn check(m: &Model) {'], [' ', 89, '    check_focus(m);'], ['+', 90, '    // What ⌘J opens is never put off.'], ['+', 91, '    if let Some(id) = m.next_needs() {'], ['+', 92, '        let ask = m.ask_of(id);'], ['+', 93, '        assert!(!ask.snoozed(m.now));'], [' ', 94, '    }'], [' ', 95, '    check_members(m);'], [' ', 96, '}']] },
     { path: 'docs/reference.md', dir: 'docs/', n: 'reference.md', a: 1, r: 1, md: true, stop: { at: 3, title: 'The page people read says so', text: 'One line. The status bar still counts a snoozed question, so the words say which is which.' },
       lines: [[' ', 57, '| Key | What it does |'], [' ', 58, '|---|---|'], ['−', 59, '| ⌘J | Go to the next question |'], ['+', 59, '| ⌘J | Go to the next question, past snoozed ones |'], [' ', 60, '| ⌘P | Go to a place or a file |']] }];
-  const win = windowOf(el, { cls: 'review', space: 'ottospace', path: 'ottospace', branch: 'skip-snoozed', first: 'diff',
-    panes: pane('chat', 'Skip snoozed questions', frame, { tab: 'Conversation' }) + pane('files', 'Review · ottospace', '<div class="rv"></div>', { tab: 'Files' }) + pane('diff', '', '<div class="df" tabindex="0"></div>', { tab: 'Diff', right: '<span class="r at"></span><span class="r">Only changes</span><span class="r">Edit</span>' }) + pane('city', 'City · ottospace', '<div class="cp" tabindex="0" role="group" aria-label="The code city. Drag it, or use the arrow keys, to turn it."><div class="over"></div><span class="ctl"></span></div>', { tab: 'City' }) });
+  const win = windowOf(el, { cls: 'review', space: 'taloplex', path: 'taloplex', branch: 'skip-snoozed', first: 'diff',
+    panes: pane('chat', 'Skip snoozed questions', frame, { tab: 'Conversation' }) + pane('files', 'Review · taloplex', '<div class="rv"></div>', { tab: 'Files' }) + pane('diff', '', '<div class="df" tabindex="0"></div>', { tab: 'Diff', right: '<span class="r at"></span><span class="r">Only changes</span><span class="r">Edit</span>' }) + pane('city', 'City · taloplex', '<div class="cp" tabindex="0" role="group" aria-label="The code city. Drag it, or use the arrow keys, to turn it."><div class="over"></div><span class="ctl"></span></div>', { tab: 'City' }) });
   win.where(badge('teal', null), 'Skip snoozed questions'); win.counts({ run: 1 });
   $('.ctl', win.app).innerHTML = ic('stack') + `<button aria-label="Back to the tour’s stop">${ic('city-follow')}</button>`;
-  const chat = new Chat($('iframe', win.app), { badge: 'SS', title: 'Skip snoozed questions', repo: 'ottospace', branch: 'skip-snoozed', onfocus: () => win.focus('chat') });
-  chat.set({ rows: [you('⌘J should skip a question I snoozed'), say(P('Done, in one place: ', C('next_needs'), ' now passes over a snoozed question. The status bar still counts it.')), group('Changed it, and tested it', [call('edit', 'Edit', 'model.rs', { file: true, added: 5, removed: 1 }), call('edit', 'Edit', 'model/tests/prop.rs', { file: true, added: 4 }), call('edit', 'Edit', 'reference.md', { file: true, added: 1, removed: 1 }), call('shell', 'Bash', 'The core’s tests', { code: 'cargo test -p ottospace-core', time: '19s' })], { time: '38s', open: true }), say('The tour is ready: three places worth your eyes.')], used: ['you', 'model', 'files', 'shell'] });
+  const chat = new Chat($('iframe', win.app), { badge: 'SS', number: 'T40', title: 'Skip snoozed questions', repo: 'taloplex', branch: 'skip-snoozed', onfocus: () => win.focus('chat') });
+  chat.set({ rows: [you('⌘J should skip a question I snoozed'), say(P('Done, in one place: ', C('next_needs'), ' now passes over a snoozed question. The status bar still counts it.')), group('Changed it, and tested it', [call('edit', 'Edit', 'model.rs', { file: true, added: 4, removed: 1 }), call('edit', 'Edit', 'model/tests/prop.rs', { file: true, added: 4 }), call('edit', 'Edit', 'reference.md', { file: true, added: 1, removed: 1 }), call('shell', 'Bash', 'The core’s tests', { code: 'cargo test -p taloplex-core', time: '19s' })], { time: '38s', open: true }), say('The tour is ready: three places worth your eyes.')], used: ['you', 'model', 'files', 'shell'] });
   let n = 0, seen = new Set(), here = false, ended = false, notes = {};
   const over = $('.over', win.app);
   const beam = () => {
     if (!here) return;
-    over.innerHTML = F.map((f, i) => { const p = city.project(f.path); return p.visible ? `<span class="pin${i === n && !ended ? ' on' : ''}" style="transform:translate(${p.x}px,${p.y}px)"><i></i><b>${f.n}</b></span>` : ''; }).join('');
+    over.innerHTML = F.map((f, i) => { const p = city.project(f.path); return p.visible ? `<span class="pin${i === n && !ended ? ' on' : ''}" style="transform:translate(${p.x}px,${p.y}px)"><i></i><b>${f.n}</b>${i === n && !ended ? `<u>${n + 1}</u>` : ''}</span>` : ''; }).join('');
   };
   const draw = move => {
     const f = F[n], mine = win.app.contains(document.activeElement);
-    $('.rv', win.app).innerHTML = `<div class="rh"><span>ottospace · from main · 3 files · +10 −2</span><button class="tour">${ended ? 'Tour · 3' : `Tour ${n + 1} of 3 ›`}</button></div><div class="prog">${F.map((_, i) => `<i class="${!ended && i === n ? 'on' : i < n || ended ? 'was' : ''}"></i>`).join('')}</div>` + F.map((f, i) => (i === 0 || F[i - 1].dir !== f.dir ? `<div class="dir">${f.dir}</div>` : '') + `<div class="fr${i === n ? ' on' : ''}"><button class="ck" role="checkbox" aria-checked="${seen.has(i)}" aria-label="Seen ${f.n}" data-ck="${i}">${seen.has(i) ? '✓' : ''}</button><button class="fn" data-f="${i}"><b>M</b>${f.n}<span><i>+${f.a}</i> <u>−${f.r}</u></span></button></div>`).join('');
-    $('[data-pane=diff] .ph b', win.app).textContent = f.n + ' · diff'; $('.at', win.app).textContent = `${n + 1}/3`;
+    $('.rv', win.app).innerHTML = `<div class="rh"><span>taloplex · from main · 3 files · +9 −2</span><button class="tour">${ended ? 'Tour · 3' : `Tour ${n + 1} of 3 ›`}</button></div><div class="prog">${F.map((_, i) => `<i class="${!ended && i === n ? 'on' : i < n || ended ? 'was' : ''}"></i>`).join('')}</div>` + F.map((f, i) => (i === 0 || F[i - 1].dir !== f.dir ? `<div class="dir">${f.dir}</div>` : '') + `<div class="fr${i === n ? ' on' : ''}"><button class="ck" role="checkbox" aria-checked="${seen.has(i)}" aria-label="Seen ${f.n}" data-ck="${i}">${seen.has(i) ? '✓' : ''}</button><button class="fn" data-f="${i}"><b>M</b>${f.n}<span><i>+${f.a}</i> <u>−${f.r}</u></span></button></div>`).join('');
+    $('[data-pane=diff] .ph b', win.app).textContent = f.n + ' · diff'; $('.at', win.app).textContent = (seen.has(n) ? '☑' : '☐') + ' 1/1';
     $('.df', win.app).innerHTML = f.lines.map(([s, num, t], i) => `<div class="l ${s === '+' ? 'add' : s === '−' ? 'del' : ''}${!ended && i === f.stop.at ? ' stop' : ''}"><b>${num}</b><s>${s === ' ' ? '' : s}</s><span>${f.md ? esc(t) || ' ' : code(t) || ' '}</span></div>` + (!ended && i === f.stop.at ? `<div class="note"><em>Agent</em><div><button class="of">Tour ${n + 1} of 3</button><strong>${f.stop.title}</strong><p>${f.stop.text}</p>${(notes[n] ?? []).map(t => `<p class="mine"><b>You</b> ${esc(t)}</p>`).join('')}<form><input aria-label="Reply" placeholder="Reply" maxlength="160"><kbd>r</kbd></form><small>Collapse&ensp;Close</small></div></div>` : '')).join('');
-    win.say(ended ? 'tour over · gt again' : `tour ${n + 1} of 3 · ]t next · r asks · esc ends`);
+    win.say(ended ? 'tour over · gt again' : `tour ${n + 1} of 3 · ]t ${n < 2 ? 'next' : 'ends it'} · r asks · esc ends`);
     // What had the keyboard was drawn anew: the diff takes it, so the tour's keys go on.
     if (mine && !win.app.contains(document.activeElement)) $('.df', win.app).focus({ preventScroll: true });
     if (here) { light(); if (move) fly(); else beam(); }

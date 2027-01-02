@@ -1,0 +1,17 @@
+# The Tasks section with a task on a made-up paired machine (`workers` flag), one on this Mac, and one whose machine
+# was removed: each row says where it runs, then the first one's hover card. Then Machines:
+# atlas closed, its tasks counted, and open, listing them.
+{"env": {"OTTOSPACE_INTERFACES": "[{\"name\":\"en0\",\"ip\":\"192.0.2.10\",\"kind\":\"Wi-Fi\"}]"}}
+{"cmd": "split", "kind": "empty"}
+{"cmd": "section", "section": "tasks"}
+{"settle": 300}
+{"shot": "list"}
+{"hover": "task:1", "at": [0.3, 0.5]}
+{"sleep_ms": 1200}
+{"shot": "card"}
+{"section": "machines"}
+{"settle": 300}
+{"shot": "machine-closed"}
+{"click": "machine:0"}
+{"settle": 300}
+{"shot": "machine-open"}

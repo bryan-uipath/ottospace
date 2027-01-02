@@ -1,0 +1,22 @@
+# A look-up on Ask's card while the dispatcher still answers (`asking`), opened (`plain`), and its exact text
+# (`raw`); a list's tasks once it answered (`list`). The web bundle.
+{"env": {"OTTOSPACE_E2E_WEB": "1", "OTTOSPACE_SAY": "/usr/bin/false", "OTTOSPACE_SAY_WARM": "{ROOT}/kept.sh"}}
+{"write": "home/settings.json", "first": true, "text": "{\"theme\": \"ottospace\", \"restore_layout\": false}"}
+{"write": "home/tasks/1.json", "first": true, "text": "{\"id\": 1, \"title\": \"Bump the made-up auth crate\", \"state\": \"captured\", \"priority\": 3, \"body\": \"Move the made-up auth crate to 3.1.\\nKeep the return path in the session.\", \"handoff\": {\"at\": 1797695292918, \"runner\": \"claude\", \"replaced\": 0, \"summary\": \"The crate builds at 3.1; its tests are not run.\", \"decisions\": [], \"open\": [\"A test for a user with no session\"], \"verify\": [\"cargo test -p app login\"], \"files\": [\"src/login.rs\"]}}"}
+{"write": "home/tasks/2.json", "first": true, "text": "{\"id\": 2, \"title\": \"Dark mode for the made-up site\", \"state\": \"done\", \"priority\": 3}"}
+{"cmd": "split", "kind": "empty"}
+{"cmd": "ask_bar", "text": "what is left on the auth work"}
+{"sleep_ms": 2600}
+{"settle": 300}
+{"shot": "asking"}
+{"click": {"rect": "ask_rects.slip.line:1"}}
+{"settle": 500}
+{"shot": "plain"}
+{"click": {"rect": "ask_rects.slip.line:1:raw"}}
+{"settle": 500}
+{"shot": "raw"}
+{"write": "go", "text": ""}
+{"until": "ask_rects.slip.step", "is": "answer"}
+{"click": {"rect": "ask_rects.slip.line:1"}}
+{"settle": 600}
+{"shot": "list"}

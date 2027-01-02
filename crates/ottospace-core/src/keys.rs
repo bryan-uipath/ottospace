@@ -370,7 +370,7 @@ mod tests {
         assert_eq!(kitty("backspace", None, NONE), Some(vec![0x7f]));
         assert_eq!(kitty("up", None, NONE), Some(b"\x1b[A".to_vec()));
         assert_eq!(kitty("up", None, Mods { ctrl: true, ..NONE }), Some(b"\x1b[1;5A".to_vec()));
-        assert_eq!(kitty("d", None, Mods { cmd: true, ..NONE }), None, "⌘ is ottospace's");
+        assert_eq!(kitty("d", None, Mods { cmd: true, ..NONE }), None, "⌘ is Taloplex's");
         // Without the protocol, ⇧↵ is ↵, as in any terminal that was not asked.
         assert_eq!(enc("enter", Some("\r"), shift), Some(b"\r".to_vec()));
     }

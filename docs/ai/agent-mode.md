@@ -34,7 +34,7 @@ Decided, and built:
   still required (no pass, a made-up or dead one: refused), one read and one look a second, a
   password field still has no value. Terminals are unchanged: a task's agent reads only its own
   workspace's (`pane_access`).
-- **The user's pick is kept** over a restart (`layout.json`) and in a tab mark, Off included, and
+- **The user's pick is kept** over a restart (`layout.json`), Off included, and
   read back it is the pane's again once a window of the same app fills it, whoever fills it. No
   offer, no click to accept. An older record's `task` is ignored. A slot's pick waits the same way
   while its window is away. Any free window of an app may fill any empty pane waiting for it (a title is
@@ -181,9 +181,8 @@ A small script printed the variable and tried to connect.
   a new app pane only where the user's own act put its window there (their pick, drag or click:
   `AgentMode.by_user`, recorded from the origin of the step that first made it an app pane,
   whatever the flag). One a client opened (`open_app`) or filled, the system adopted, or a record
-  rebuilt (a restore, a tab mark: `AgentMode.from_record`, a same-user file) starts at Off (a restore or a tab mark may only offer the user's own pick, above; a rebuilt pane with
-  a kept level starts at Off even when the user's pick fills it). A tab mark keeps the level the user picked when it was made
-  (`Model::keep_levels`, as `layout.json` does), kept in step as the user changes it (`mark_level`), and going to it offers it back the same way (`wait_for_kept`): an agent that opens Mail in its own workspace cannot read it. A security
+  rebuilt (a restore: `AgentMode.from_record`, a same-user file) starts at Off (a restore may only offer the user's own pick, above; a rebuilt pane with
+  a kept level starts at Off even when the user's pick fills it). So an agent that opens Mail in its own workspace cannot read it. A security
   review (HIGH) found the first build gave the default to every pane.
 - **Only the user sets a level.** `AgentLevel`, `AgentMenu`, `AgentMenuMove`, `AgentMenuChoose` and
   `AgentMenuClose` are refused from `Socket` and `System` (`agent_mode::USERS_ALONE`); `AppUsed` is
@@ -205,7 +204,10 @@ A small script printed the variable and tried to connect.
   (`agent:<pane>`, `agent-item:<n>`). See and act's item says what it adds: "A task may also press its
   controls and set its text fields" (stage (c)). Every use and refusal is a row in the task's conversation (`Notice::AppUsed`) and a
   use of the dial's twelfth station, Apps. A look's row shows its picture small (`Action::AppPictured`; a click shows it
-  big): a copy for the user in `~/.ottospace/images`, never in the state. Not yet: the pulse while a read runs, the tip's "read 4 s
+  big): a copy for the user in `~/.ottospace/images`, never in the state. So do a read's, a press's and a fill's of an app, in
+  a pane (`Workspace::picture_use`) or not (the audit's own picture, `show_use`): what it left there, 0.4 s after an act, for the user alone (the agent is told of
+  none); the same as the last, none; the last 20 a conversation are kept. And a read's, a click's, typing's and a key's of a
+  web page (`picture_page`); a `web_steps` list's, one, after its last. Not yet: the pulse while a read runs, the tip's "read 4 s
   ago", a row for a terminal-view conversation (it has no transcript).
 - **Flag.** `agent_mode` (Experimental, off): off, no robot, no key, and every read of an app pane by
   a client is refused, `ax_tree` too. The grants are kept, and kept true, while it is off: a
@@ -300,7 +302,7 @@ default ("keep default the permissions to see + act like we added to agent mode"
   sign-in link's token): to the asking task, never in the state. Another profile (other logins) sets
   the pane Off. `app_look` is DevTools' `Page.captureScreenshot`, scaled to 1600 px, kept as an app's look;
   a page not on show is made live first ("Live behind", below). A restored page, from
-  `layout.json`, a tab mark or a workbook, is at the default. Unanswered DevTools
+  `layout.json` or a workbook, is at the default. Unanswered DevTools
   asks go with their page.
 - **Act** (web panes only; an app pane's acts still come later). `app_read`'s web nodes carry a
   `ref` (DevTools' `backendDOMNodeId`). `web_click` (`DOM.scrollIntoViewIfNeeded`,

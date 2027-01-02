@@ -61,8 +61,8 @@ acts (`agent-mode.md`, "Web panes: See").
 ### `web_steps`
 
 Single calls miss short-lived UI: a fresh `app_read` for each click's `ref`, at one read a second.
-A list is declared, never script (`web_eval`'s limits stand): `click`, `type`, `key`, `wait`,
-`read`, `snapshot`, `requests` (`ottospace_core::web_steps`).
+A list is declared, never script (`web_eval`'s limits stand): `click`, `hover`, `type`, `select`, `key`,
+`wait`, `read`, `snapshot`, `requests` (`ottospace_core::web_steps`).
 
 - **Grant**: each step is its single tool's use (`Model::app_may`), all asked before the first runs, each
   again as it runs and all again before the reply: gone meanwhile, nothing read is given. Each is
@@ -78,6 +78,13 @@ A list is declared, never script (`web_eval`'s limits stand): `click`, `type`, `
   node. A page that leaves it to the browser's (`run_context_menu`) gets it cancelled, never AppKit's menu, which
   takes the keyboard and waits for a hand; the result's `note` says so. Whose menu it is: the right
   press's at its place (`web_steps::RightPresses`), so the user's own right-click keeps theirs.
+- **Hover** (`hover`): the click's move alone, left there; a disabled node too (its tooltip). The user's pointer wins:
+  any event of theirs on the page (`Frame::hover`) ends it, and the hover, or a later step of the list that
+  fails, says so. Theirs is never held back: a list may run a minute.
+- **Select** (`select`): a native `<select>`'s option by label (`web_steps::choose`), set in the page with `input` and
+  `change` (`isTrusted` false), as Playwright does. Not by clicks: its options are in the
+  accessibility tree, the list closed too, but the list is a popup of its own (`on_popup_show`): none has a node a
+  click finds. The choice counts as the task's act: a navigation it makes is checked.
 - **Requests**: never a body: one is forgotten on a navigation or a change of Develop, and a list may run on
   after either.
 - **Caps**: 20 steps, 5 pictures, 500 nodes read, 5 s a step unless named, 30 s in all (60 at most).
@@ -122,8 +129,12 @@ sends requests as the signed-in user. So it is never implied by act.
   marks as its gesture (not in a page a task ran script in, below), after the task's last act, and its redirects; a frame's step never is. A
   metadata address is stopped even then, but where the user typed it. A name not checked in the
   last minute is held, looked up (one at a time, at most 8 held; a newer navigation drops them), and
-  loaded again, the page or that frame, once it passes (a GET); a form sent to one is stopped. Of
-  `file:`, only the file the pane shows reloads.
+  loaded again once it passes (a GET); a form sent to one is stopped. Of
+  `file:`, only the file the pane shows reloads, and its frames may show local files (`frame_hop`: no task
+  reads such a page). A frame's step is never loaded again: its request, a
+  form or a redirect too, is held on Chromium's IO thread until its name is looked up (`Framed`; at most
+  32 at once), then sent or refused. Left: one a service
+  worker answers is not looked up, and what that worker fetches is not checked.
 - A task's script (`web_eval`) is its act too, as it is sent and as it answers: a navigation after it is
   checked, even just after the user's ↻. From then on a click in that pane is no longer
   the user's word (the script may have changed what it does, there or in a page Back brings

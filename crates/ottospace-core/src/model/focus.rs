@@ -4,6 +4,7 @@
 
 use serde::Serialize;
 
+use super::own_tags::Tagged;
 use super::{Action, Effect, Model};
 use crate::focus::{Area, MAX_AREAS, SetBy, project_name};
 use crate::tasks::TaskId;
@@ -11,14 +12,31 @@ use crate::tasks::TaskId;
 /// Why a client's step on the focus editor is refused: the week's focus is the user's.
 pub const USERS_ALONE: &str = "only the user sets the week's focus";
 /// Why a client may not say what week it is.
-pub const SHELLS_ALONE: &str = "only ottospace says what week it is";
+pub const SHELLS_ALONE: &str = "only Taloplex says what week it is";
 
 /// A row of the editor: a Projects entry (its path), or an area that is no entry's (a name an
 /// earlier build's proposal brought), kept as it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Row {
     Project(String),
+    /// A project `config.ts` gives, by its name.
+    Tag(String),
     Kept(Area),
+}
+
+impl Row {
+    /// An entry's name, by which an area links it.
+    fn name(&self) -> Option<&str> {
+        match self {
+            Self::Project(path) => Some(project_name(path)),
+            Self::Tag(name) => Some(name),
+            Self::Kept(_) => None,
+        }
+    }
+}
+
+fn links(area: &Area, name: &str) -> bool {
+    area.projects.iter().any(|linked| linked.eq_ignore_ascii_case(name))
 }
 
 /// The editor while it is open. In the state: how many rows, which are ticked, the cursor;
@@ -115,6 +133,7 @@ impl Model {
         let tasks = &self.tasks;
         self.setting_asks.pending.retain(|p| tasks.open(p.task));
         self.settle_move_asks();
+        self.settle_todo_asks();
         // The palette or the picker over it takes the keys: the editor closes, setting nothing.
         if self.picker.is_some() || self.palette.is_some() {
             self.focus_edit = None;
@@ -130,14 +149,14 @@ impl Model {
         let at = |row: &Row| {
             let same = fresh.rows.iter().position(|r| r == row);
             same.or_else(|| match row {
-                Row::Kept(area) => fresh.rows.iter().position(|r| match r {
-                    Row::Project(path) => area.projects.iter().any(|q| q.eq_ignore_ascii_case(project_name(path))),
-                    Row::Kept(_) => false,
-                }),
-                // An entry gone from the folder: the area kept as is that it stood for.
-                Row::Project(path) => fresh.rows.iter().position(|r| match r {
-                    Row::Kept(area) => area.projects.iter().any(|q| q.eq_ignore_ascii_case(project_name(path))),
-                    Row::Project(_) => false,
+                Row::Kept(area) => fresh.rows.iter().position(|r| r.name().is_some_and(|name| links(area, name))),
+                // An entry gone from the folder: the area kept as is that it stood for; or the same name from elsewhere.
+                Row::Project(_) | Row::Tag(_) => fresh.rows.iter().position(|r| {
+                    let (was, now) = (row.name().unwrap_or_default(), r.name());
+                    now.map_or_else(
+                        || matches!(r, Row::Kept(area) if links(area, was)),
+                        |now| now.eq_ignore_ascii_case(was),
+                    )
                 }),
             })
         };
@@ -151,10 +170,11 @@ impl Model {
     /// The editor's rows: the week's areas (`areas`) that no entry stands for, then the Projects entries in
     /// their order; ticked, those areas.
     fn focus_editor(&self, areas: &[Area]) -> Edit {
-        let ordered = self.projects.ordered();
-        let entry = |area: &Area| {
-            ordered.iter().position(|p| area.projects.iter().any(|q| q.eq_ignore_ascii_case(project_name(&p.path))))
-        };
+        let entries = self.projects.ordered().into_iter().map(|p| Row::Project(p.path.clone()));
+        // An area is no week's project.
+        let given = self.tags_added().filter(|tag| !tag.area()).map(|tag| Row::Tag(tag.name.clone()));
+        let entries: Vec<Row> = entries.chain(given).collect();
+        let entry = |area: &Area| entries.iter().position(|row| row.name().is_some_and(|name| links(area, name)));
         // An entry stands for the first area linking it; a second one is kept as is (its own row).
         let mut claimed: Vec<usize> = Vec::new();
         let mut kept: Vec<Row> = Vec::new();
@@ -171,7 +191,7 @@ impl Model {
                 ticked.push(at);
             }
         }
-        let rows: Vec<Row> = kept.into_iter().chain(ordered.iter().map(|p| Row::Project(p.path.clone()))).collect();
+        let rows: Vec<Row> = kept.into_iter().chain(entries).collect();
         Edit { count: rows.len(), rows, ticked, cursor: 0 }
     }
 
@@ -180,15 +200,12 @@ impl Model {
     fn edit_area(&self, row: &Row, seed: &[Area]) -> Option<Area> {
         match row {
             Row::Kept(area) => Some(area.clone()),
-            Row::Project(path) => {
-                let name = project_name(path);
-                let own = seed.iter().find(|a| a.projects.iter().any(|q| q.eq_ignore_ascii_case(name)));
-                if let Some(own) = own {
+            Row::Project(_) | Row::Tag(_) => {
+                let name = row.name()?;
+                if let Some(own) = seed.iter().find(|area| links(area, name)) {
                     return Some(own.clone());
                 }
-                let project = self.projects.listed.iter().find(|p| &p.path == path)?;
-                let name = project_name(&project.path).to_string();
-                Some(Area { name: project.title.clone(), projects: vec![name], repos: Vec::new() })
+                Some(Area { name: self.focus_title(row)?, projects: vec![name.to_string()], repos: Vec::new() })
             }
         }
     }
@@ -209,12 +226,16 @@ impl Model {
 
     /// The words of the editor's row `at` and whether it is an entry, for its view: drawn only.
     pub fn focus_row(&self, at: usize) -> Option<(String, bool)> {
-        match self.focus_edit.as_ref()?.rows.get(at)? {
-            Row::Kept(area) => Some((area.name.clone(), false)),
-            Row::Project(path) => {
-                let project = self.projects.listed.iter().find(|p| &p.path == path)?;
-                Some((project.title.clone(), true))
-            }
+        let row = self.focus_edit.as_ref()?.rows.get(at)?;
+        Some((self.focus_title(row)?, !matches!(row, Row::Kept(_))))
+    }
+
+    /// An entry's title, as it is now.
+    fn focus_title(&self, row: &Row) -> Option<String> {
+        match row {
+            Row::Kept(area) => Some(area.name.clone()),
+            Row::Project(path) => self.projects.listed.iter().find(|p| &p.path == path).map(|p| p.title.clone()),
+            Row::Tag(name) => self.tag_given(name).map(|tag| Tagged::from(tag).title.to_string()),
         }
     }
 }
@@ -236,7 +257,10 @@ mod tests {
                 modified: 0,
             })
             .collect();
-        m.update(Action::SetProjects { on: true, listed, areas: Vec::new(), ideas: None }.sent_by(Origin::System));
+        m.update(
+            Action::SetProjects { unread: false, on: true, listed, areas: Vec::new(), ideas: None }
+                .sent_by(Origin::System),
+        );
     }
 
     #[test]
@@ -285,7 +309,7 @@ mod tests {
         m.update(Action::FocusEditSave { at: 1 });
         // Opened again before the folder is read: the area kept as is, ticked; read, it is its entry.
         m.update(
-            Action::SetProjects { on: true, listed: Vec::new(), areas: Vec::new(), ideas: None }
+            Action::SetProjects { unread: false, on: true, listed: Vec::new(), areas: Vec::new(), ideas: None }
                 .sent_by(Origin::System),
         );
         m.update(Action::FocusEditOpen);

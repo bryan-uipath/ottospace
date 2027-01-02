@@ -8,7 +8,8 @@
 //! this puts it: a wall's depth tested, a billboard on top, dimmed where its box is hidden.
 
 use crate::city_labels::{self, Candidate, Tier};
-use crate::scene::{Block, Camera, Kind, Scene, cross, dot, sub, unit};
+use crate::scene::{Block, Kind, Scene};
+use crate::space::{Camera, cross, dot, sub, unit};
 use crate::theme;
 
 /// Folders of this tier and outer are named on their wall (2: a folder of the root and those on it).
@@ -291,7 +292,8 @@ pub fn hidden(scene: &Scene, sign: &Sign) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scene::{Block, Fit, View};
+    use crate::scene::Block;
+    use crate::space::{Fit, View};
 
     const VIEW: [f32; 2] = [1600., 1000.];
 

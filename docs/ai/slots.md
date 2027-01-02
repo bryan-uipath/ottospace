@@ -374,7 +374,7 @@ the same as codes (`slot_miss`: `rules`, `no_id`, `other_id`, `other_title`, `ot
   `HostWindow` for each at once, and `pick_window` falls back to the app's main window: Zoom's
   meeting window. So a slot's record is not put in `Unfilled` (its pane is a slot, `Kind::Slot`,
   §6), and a plain restored app pane of an app that a slot on the same tab names waits for that
-  app's first look; the core then marks the windows slots select (`marks::Window` gains `slot: bool`,
+  app's first look; the core then marks the windows slots select (`records::Window` gains `slot: bool`,
   set by the core) and `pick_window` passes over them.
 - **"Running with no window on this Space"** (#187): an app runs but AX lists no window of it here
   (minimised, another Space, closed). A slot shows Empty, "Waiting for …": true, since a window on

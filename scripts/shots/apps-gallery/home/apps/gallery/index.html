@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Gallery</title>
+<style>
+  main { display: grid; grid-template-columns: 1fr 1fr; gap: var(--taloplex-space-4) calc(var(--taloplex-space-4) * 2); padding: var(--taloplex-space-4); }
+  main > section { min-width: 0; }
+  .line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--taloplex-space-2); margin-bottom: var(--taloplex-space-2); }
+  .line > .name { width: 72px; font-size: var(--taloplex-text-xs); color: var(--taloplex-muted); }
+  .scroll { height: 60px; overflow: auto; }
+</style>
+<div class="taloplex-toolbar">
+  <div class="taloplex-tabs"><button aria-pressed="true">To review</button><button>Mine</button><button class="is-hover">Hover</button><button class="is-focus">Focus</button></div>
+  <input placeholder="Filter"><button class="taloplex-ghost">Refresh</button><button class="taloplex-primary">Review</button>
+</div>
+<main>
+  <section id="buttons"><h2>Buttons</h2></section>
+  <section>
+    <h2>Fields</h2>
+    <div class="line"><span class="name">Rest</span><input value="made-up words"><select><option>Seven days</select></div>
+    <div class="line"><span class="name">Focus</span><input class="is-focus" value="made-up words"><select class="is-focus"><option>Seven days</select></div>
+    <div class="line"><span class="name">Disabled</span><input disabled value="made-up words"><select disabled><option>Seven days</select></div>
+    <div class="line"><span class="name">Area</span><textarea placeholder="One name a line"></textarea><input type="file"></div>
+    <div class="line"><span class="name">Choice</span><input type="checkbox" checked><input type="checkbox"><input type="radio" checked><input type="radio"><input type="checkbox" class="is-focus"><input type="range"><progress value=".6"></progress></div>
+  </section>
+  <section>
+    <h2>Rows</h2>
+    <details open><summary class="taloplex-section">canvas <small>3</small></summary>
+      <button class="taloplex-row">Retry on 401 <small>2 d</small></button>
+      <button class="taloplex-row is-hover">Hover <small>3 d</small></button>
+      <button class="taloplex-row" aria-current="true">Chosen <small>4 d</small></button>
+      <button class="taloplex-row is-focus">Focus <small>5 d</small></button>
+      <div class="taloplex-row">Does nothing <small>6 d</small></div>
+    </details>
+    <details><summary class="taloplex-section">wheel <small>8</small></summary></details>
+    <details><summary class="taloplex-section is-hover">Hover <small>8</small></summary></details>
+    <details><summary class="taloplex-section is-focus">Focus <small>8</small></summary></details>
+  </section>
+  <section>
+    <h2>Table</h2>
+    <table><tr><th>Name<th>Reviews<th>Lines<tr><td>Ana<td>12<td>840<tr><td><a href="https://example.com/bo">Bo</a><td>9<td>1,204</table>
+    <h1>Heading 1</h1><h2>Heading 2</h2><h3>Heading 3</h3>
+    <div class="scroll"><p>A made-up line.<p>A made-up line.<p>A made-up line.</div>
+  </section>
+  <section>
+    <h2>Chips and notices</h2>
+    <div class="line"><span class="taloplex-chip">draft</span><span class="taloplex-chip" style="color: var(--taloplex-ok)">passed</span><span class="taloplex-chip" style="color: var(--taloplex-needs-you)">needs you</span><span class="taloplex-chip" style="color: var(--taloplex-running)">running</span><span class="taloplex-chip" style="color: var(--taloplex-sleeping)">sleeping</span></div>
+    <p class="taloplex-notice">Updated 4 min ago <button>Refresh</button></p>
+    <p class="taloplex-notice" style="border-left-color: var(--taloplex-error)">The host did not answer</p>
+  </section>
+  <section>
+    <h2>Numbers, and nothing</h2>
+    <div class="line"><div class="taloplex-stat"><b>12</b><small>+3</small><span>reviews this week</span></div><div class="taloplex-stat"><b>4</b><span>to review</span></div></div>
+    <svg class="taloplex-spark" viewBox="0 0 7 10" preserveAspectRatio="none"><polyline points="0,8 1,6 2,7 3,3 4,5 5,2 6,4 7,1"/></svg>
+    <div class="taloplex-empty">Nothing to review <button>Show drafts</button></div>
+  </section>
+</main>
+<script type="module">
+  // Each kind of button in each state; `is-hover` and the like draw a state still, by the sheet said again, its states a class too.
+  const states = { Rest: "", Hover: "is-hover", Pressed: "is-hover is-active", Focus: "is-focus", Disabled: "" };
+  for (const [name, state] of Object.entries(states)) {
+    const line = document.createElement("div");
+    line.className = "line";
+    line.innerHTML = `<span class="name">${name}</span>` + ["primary", "secondary", "ghost", "danger"].map(kind =>
+      `<button class="taloplex-${kind} ${state}" ${name === "Disabled" ? "disabled" : ""}>${kind}</button>`).join("");
+    document.querySelector("#buttons").append(line);
+  }
+  const layer = [...document.styleSheets].flatMap(sheet => [...sheet.cssRules]).find(rule => rule instanceof CSSLayerBlockRule);
+  const style = document.createElement("style");
+  style.textContent = (layer?.cssText ?? "").replace(/:(hover|active)/g, ":is(:$1, .is-$1)").replace(/:focus-visible/g, ":is(:focus-visible, .is-focus)");
+  document.head.append(style);
+  taloplex.ready();
+</script>
+</html>

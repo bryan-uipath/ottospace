@@ -1,14 +1,14 @@
 //! The layout file, `layout.json`: the top row's spaces (hidden ones too), the tabs in row order
 //! (each with its space, and its task, if any), their splits and panes, the tab on show, the
 //! section and the drawer, kept between runs. Session restore's layer 1 (`docs/ai/session-restore.md`). A pane is kept as a workbook
-//! keeps one (`marks::PaneRecord`, `workbook::History`), by the same rules. The shell reads and
+//! keeps one (`records::PaneRecord`, `workbook::History`), by the same rules. The shell reads and
 //! writes the file; read, it is untrusted input and is checked here.
 
 use serde::{Deserialize, Serialize};
 
-use crate::marks::{self, Extra, PaneRecord, RecordKind, TabRecord, Target};
 use crate::model::kept_comments::{SavedComment, SavedReply, number};
 use crate::model::{Effect, HOME_TAB, Kind, Model, Owner, PaneId, Section, Space};
+use crate::records::{self, Extra, PaneRecord, RecordKind, TabRecord};
 use crate::sidebar;
 use crate::talk::{self, Talk};
 use crate::tasks::TaskId;
@@ -22,8 +22,6 @@ pub const MAX_FILE_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_TABS: usize = 256;
 /// The most spaces kept, Home's too: written and read.
 pub const MAX_SPACES: usize = MAX_TABS + 1;
-/// The most marks one tab names.
-const MAX_LINKS: usize = 64;
 /// The most folded repositories kept.
 const MAX_FOLDED: usize = 256;
 
@@ -31,7 +29,7 @@ const MAX_FOLDED: usize = 256;
 pub const USERS_ALONE: &str = "only the user starts fresh or opens a restored pane's app";
 
 /// Why no one else says the file is written.
-pub const SHELLS_ALONE: &str = "only ottospace writes the layout";
+pub const SHELLS_ALONE: &str = "only Taloplex writes the layout";
 
 /// `layout.json`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -68,6 +66,12 @@ pub struct Layout {
     /// The Agents section's agents folded under their heading, by name in lowercase.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub agents_folded: Vec<String>,
+    /// The Machines section's workers whose rows show their tasks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub machines_open: Vec<crate::workers::WorkerId>,
+    /// The repositories open in their Repos. An older build's null, its Repos open, is dropped: they always are.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub machine_repos_open: Vec<(crate::workers::WorkerId, Option<String>)>,
     /// The window filled its display (`Action::FillDisplay`): it does again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fill: bool,
@@ -81,7 +85,7 @@ pub struct Layout {
     pub extra: Extra,
 }
 
-/// A code city's camera as the user left it: its checkout and its view (`scene::View`).
+/// A code city's camera as the user left it: its checkout and its view (`space::View`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SavedCamera {
     pub folder: String,
@@ -212,9 +216,6 @@ impl Default for Drawer {
 pub struct SavedTab {
     #[serde(flatten)]
     pub tab: TabRecord,
-    /// The marks that stood for it, or for one of its panes.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub marks: Vec<MarkLink>,
     /// The pane, by its id in the record, that Open Settings opened: ⌘, brings it forward again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings: Option<u32>,
@@ -227,53 +228,6 @@ pub struct SavedTab {
     /// Named by the user: its title is their name, and this the automatic one under it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto: Option<String>,
-}
-
-/// A mark by its id for good (`Mark::uid`); `pane`: a pane mark's pane, by its id in the tab's record.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct MarkLink {
-    pub id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pane: Option<u32>,
-    /// A tab mark's `Mark::panes`: each its record's pane id and the tab's record's. A file
-    /// without: none, its levels kept only once the mark is opened again.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub panes: Vec<(u32, u32)>,
-}
-
-/// A restored tab mark's `Mark::panes`: by its link's `panes` (a file without: by place, the
-/// apps matching). `live`: the panes rebuilt from `saved`, in `held` order. The file keeps no
-/// window titles, so two windows of one app are not told apart: neither is mapped (#592).
-fn restored_panes(mark: &TabRecord, saved: &TabRecord, link: &[(u32, u32)], live: &[PaneId]) -> Vec<(u32, PaneId)> {
-    let (held, kept) = (saved.held(), mark.held());
-    let pane_of = |id: u32| held.iter().position(|pane| pane.id == id).and_then(|at| live.get(at).copied());
-    let app = |pane: &PaneRecord| match &pane.kind {
-        RecordKind::App { bundle, name, .. } => Some((bundle.clone(), name.clone())),
-        _ => None,
-    };
-    let same = |a: &PaneRecord, b: &PaneRecord| match (app(a), app(b)) {
-        (Some(a), Some(b)) => marks::same_app((a.0.as_deref(), &a.1), (b.0.as_deref(), &b.1)),
-        _ => false,
-    };
-    let pairs: Vec<(u32, PaneId)> = match link.is_empty() {
-        false => link.iter().filter_map(|(id, pane)| Some((*id, pane_of(*pane)?))).collect(),
-        true if held.len() == kept.len() => (kept.iter().zip(&held).zip(live))
-            .filter(|((a, b), _)| same(a, b))
-            .map(|((a, _), pane)| (a.id, *pane))
-            .collect(),
-        true => Vec::new(),
-    };
-    let recorded = |id: u32| mark.panes.iter().find(|pane| pane.id == id);
-    let alone = |pane: &PaneRecord| mark.panes.iter().filter(|other| same(pane, other)).count() == 1;
-    let once = |pairs: &[(u32, PaneId)], (id, pane): (u32, PaneId)| {
-        pairs.iter().filter(|(other, now)| *other == id || *now == pane).count() == 1
-    };
-    // A terminal is its own again, by its link: nothing else fills its pane.
-    let shell = |pane: &PaneRecord| !link.is_empty() && pane.kind == RecordKind::Terminal;
-    (pairs.iter().copied())
-        .filter(|(id, _)| recorded(*id).is_some_and(|pane| shell(pane) || alone(pane)))
-        .filter(|pair| once(&pairs, *pair))
-        .collect()
 }
 
 /// Why a file is not read.
@@ -323,7 +277,7 @@ pub fn parse(text: &str) -> Result<Layout, Unread> {
 }
 
 /// A pane of a kind this build does not know (a newer build's) is an empty pane, not an unread
-/// file. Here only: `marks.json` and workbooks leave such a file alone, so nothing of it is lost.
+/// file. Here only: workbooks leave such a file alone, so nothing of it is lost.
 fn empty_unknown_kinds(value: &mut serde_json::Value) {
     let tabs = value.get_mut("tabs").and_then(serde_json::Value::as_array_mut);
     let panes = tabs.into_iter().flatten().filter_map(|tab| tab.get_mut("panes")?.as_array_mut()).flatten();
@@ -339,7 +293,7 @@ fn empty_unknown_kinds(value: &mut serde_json::Value) {
 /// The open section: `workbook` (the Workspaces section, since removed) is none; anything else unknown fails.
 fn known_section<'de, D: serde::Deserializer<'de>>(read: D) -> Result<Option<Section>, D::Error> {
     match serde_json::Value::deserialize(read)? {
-        serde_json::Value::String(name) if name == "workbook" => Ok(None),
+        serde_json::Value::String(name) if ["workbook", "marks"].contains(&name.as_str()) => Ok(None),
         value => serde_json::from_value(value).map_err(serde::de::Error::custom),
     }
 }
@@ -349,7 +303,6 @@ pub fn write(layout: &Layout) -> String {
     crate::pretty_json(layout)
 }
 
-/// A mark's id for good as the file may name it: short and one line.
 /// A folded repository's path as kept: absolute, one line, not huge.
 /// An agent as a fold keeps it (`Persona::key`): `worker`, `@bob`, as long as a file name may be.
 fn folded_name(name: &str) -> bool {
@@ -358,10 +311,6 @@ fn folded_name(name: &str) -> bool {
 
 fn folded_path(path: &str) -> bool {
     path.starts_with('/') && path.len() <= 4096 && !path.chars().any(char::is_control)
-}
-
-fn plain_uid(uid: &str) -> bool {
-    !uid.is_empty() && marks::plain(uid, 64)
 }
 
 impl Layout {
@@ -382,18 +331,20 @@ impl Layout {
         if self.agents_folded.len() > MAX_FOLDED || !self.agents_folded.iter().all(|name| folded_name(name)) {
             return Some("it folds too many agents, or one by what is not a name");
         }
+        if self.machines_open.len() > MAX_FOLDED {
+            return Some("it opens too many machines");
+        }
+        let named = |repo: &Option<String>| repo.as_deref().is_none_or(folded_name);
+        if self.machine_repos_open.len() > MAX_FOLDED || !self.machine_repos_open.iter().all(|(_, repo)| named(repo)) {
+            return Some("it opens too many machines' repositories, or one by what is not a name");
+        }
         if self.cameras.len() > MAX_CAMERAS || !self.cameras.iter().all(|camera| folded_path(&camera.folder)) {
             return Some("it keeps too many cameras, or one of what is not a path");
         }
         if self.spaces.iter().any(|space| space.workbook.as_ref().is_some_and(|uid| !workbook::valid_uid(uid))) {
             return Some("a space names a workbook by what is not an id");
         }
-        self.tabs.iter().find_map(|saved| {
-            match saved.marks.len() > MAX_LINKS || !saved.marks.iter().all(|link| plain_uid(&link.id)) {
-                true => Some("a tab names too many marks, or one that is not an id"),
-                false => saved.tab.unsound(),
-            }
-        })
+        self.tabs.iter().find_map(|saved| saved.tab.unsound())
     }
 
     /// The directories its terminals start in, each once: the shell looks for them.
@@ -419,12 +370,12 @@ impl Model {
             most => histories.iter().map(|(pane, history)| (*pane, history.kept(most))).collect(),
         };
         let known = |task: Option<TaskId>| task.filter(|id| self.tasks.get(*id).is_some());
-        // A mark is named by its id for good, if no other mark has it.
-        let unique = |uid: &str| plain_uid(uid) && self.marks.list.iter().filter(|mark| mark.uid == uid).count() == 1;
         // A machine's sign-in keeps neither its text (a link, a code) nor its pane: a shell here is not it.
+        // A terminal there keeps an empty pane (`record`), never its text.
         let signing = self.hosts.signing.as_ref().map(|s| s.pane);
+        let there = |pane: PaneId| Some(pane) == signing;
         let histories: Vec<(PaneId, History)> =
-            histories.into_iter().filter(|(pane, _)| Some(*pane) != signing).collect();
+            histories.into_iter().filter(|(pane, _)| !there(*pane) && self.shell_host(*pane).is_none()).collect();
         // The row as kept. A session's space is not: its tabs name none. Nor a
         // workspace the user closed: its tabs are not kept either.
         let closing = |of: &Owner| matches!(of, Owner::Workbook { id } if self.workbooks.closing(*id));
@@ -487,10 +438,10 @@ impl Model {
         // Each tab's record, if the file would read it back.
         let tabs: Vec<(&crate::model::Tab, TabRecord)> = (tabs.filter_map(|(index, tab)| {
             let mut record = self.tab_record(index, cwds, &histories)?;
-            if record.panes.iter().all(|pane| Some(pane.id) == signing) && !record.panes.is_empty() {
+            if record.panes.iter().all(|pane| there(pane.id)) && !record.panes.is_empty() {
                 return None;
             }
-            for pane in record.panes.iter_mut().filter(|pane| Some(pane.id) == signing) {
+            for pane in record.panes.iter_mut().filter(|pane| there(pane.id)) {
                 (pane.kind, pane.cwd) = (RecordKind::Empty, None);
             }
             // A pane the file would not read back is kept as what it can be: no directory, or empty.
@@ -530,7 +481,7 @@ impl Model {
             // Panes by their place in reading order, from 1: the file says nothing of this run's ids.
             let ids: Vec<(u32, PaneId)> = record.panes.iter().zip(1..).map(|(pane, new)| (pane.id, new)).collect();
             let new_id = |old: u32| ids.iter().find(|(from, _)| *from == old).map(|(_, to)| *to);
-            record.layout = record.layout.as_ref().and_then(|tree| marks::renumber(tree, &ids));
+            record.layout = record.layout.as_ref().and_then(|tree| records::renumber(tree, &ids));
             record.focused = record.focused.and_then(new_id);
             record.stacks =
                 (record.stacks.iter()).filter_map(|tabs| tabs.iter().map(|id| new_id(*id)).collect()).collect();
@@ -538,33 +489,19 @@ impl Model {
             if tab.id == shown {
                 selected = Some(records.len());
             }
-            let mut marked: Vec<MarkLink> = Vec::new();
-            for mark in self.marks.list.iter().filter(|mark| unique(&mark.uid)) {
-                let pane = match (&mark.target, mark.live) {
-                    (Target::Tab(_), Some(live)) if live == tab.id => None,
-                    (Target::Pane(_), Some(live)) => match new_id(live) {
-                        Some(pane) => Some(pane),
-                        None => continue,
-                    },
-                    _ => continue,
-                };
-                let panes = (mark.panes.iter()).filter_map(|(id, now)| Some((*id, new_id(*now)?))).collect();
-                marked.push(MarkLink { id: mark.uid.clone(), pane, panes });
-            }
-            marked.truncate(MAX_LINKS);
             let settings = self.settings_pane.and_then(new_id);
             let last = space.and_then(|at| spaces.get_mut(at)).filter(|(_, last, _)| *last == Some(tab.id));
             if let Some((_, last, saved)) = last {
                 (saved.tab, *last) = (Some(records.len()), None);
             }
             records.push(record);
-            let auto = tab.auto.as_deref().map(|title| marks::kept_title(title, 256));
-            links.push((marked, settings, space, self.placed.get(&tab.id).copied(), auto));
+            let auto = tab.auto.as_deref().map(|title| records::kept_title(title, 256));
+            links.push((settings, space, self.placed.get(&tab.id).copied(), auto));
         }
         workbook::fit_history(&mut records);
         let tabs = records.into_iter().zip(links);
         let tabs = tabs
-            .map(|(tab, (marks, settings, space, placed, auto))| SavedTab { tab, marks, settings, space, placed, auto })
+            .map(|(tab, (settings, space, placed, auto))| SavedTab { tab, settings, space, placed, auto })
             .collect();
         let spaces: Vec<SavedSpace> = spaces.into_iter().map(|(.., saved)| saved).collect();
         let drawer = Drawer {
@@ -582,7 +519,7 @@ impl Model {
             running: self.running_tasks(),
             snoozed: self.timed_snoozes().into_iter().filter(|(task, _)| self.tasks.live(*task).is_some()).collect(),
         };
-        // Not the Calendar, Agents, Projects, Routines, Apps, Skills, Changes or History: a build without it could not read the file back.
+        // Not the Calendar, Agents, Projects, Routines, Factories, Apps, Changes or History: a build without it could not read the file back.
         let section = self.sidebar().filter(|s| {
             !matches!(
                 s,
@@ -590,11 +527,12 @@ impl Model {
                     | Section::Agents
                     | Section::Projects
                     | Section::Routines
+                    | Section::Factories
                     | Section::Apps
-                    | Section::Skills
                     | Section::Changes
                     | Section::History
                     | Section::Machines
+                    | Section::Own(_)
             )
         });
         // Of listed repositories only: one gone from the list takes its fold with it.
@@ -606,7 +544,7 @@ impl Model {
         let (fill, extra) = (self.layout_fill(), Extra::new());
         // A camera moved from its fitted view, of a folder that is a path.
         let cameras = (self.cameras.views.iter())
-            .filter(|(folder, view)| folded_path(folder) && **view != crate::scene::View::default())
+            .filter(|(folder, view)| folded_path(folder) && **view != crate::space::View::default())
             .take(MAX_CAMERAS)
             .map(|(folder, v)| SavedCamera {
                 folder: folder.clone(),
@@ -630,6 +568,12 @@ impl Model {
             spaces,
             repos_folded,
             agents_folded,
+            machines_open: self.machines_open.iter().take(MAX_FOLDED).copied().collect(),
+            machine_repos_open: (self.machine_repos_open.iter())
+                .filter(|(_, repo)| folded_name(repo))
+                .take(MAX_FOLDED)
+                .map(|(worker, repo)| (*worker, Some(repo.clone())))
+                .collect(),
             fill,
             cameras,
             last_comment: Some(self.next_comment).filter(|last| *last > 0),
@@ -670,7 +614,7 @@ impl Model {
 
     /// Builds the spaces of `layout` in row order, hidden ones hidden, and their tabs, each as a
     /// workbook's (`rebuild_tab`); then puts back the tab on show (or Home), each space's last,
-    /// the section, the drawer, the window filling its display, and what marks and workbooks
+    /// the section, the drawer, the window filling its display, and what workbooks
     /// stood for. A file with no spaces (an older build's) puts a tab in its task's space, the
     /// others in the first. The first space's tabs (an older build's: Home has none) are a kept
     /// workspace's, "Workspace", made here if one of them holds a pane; a tab of no space (its
@@ -691,9 +635,21 @@ impl Model {
         }
         self.repos_folded.clone_from(&layout.repos_folded);
         self.agents_folded.clone_from(&layout.agents_folded);
+        // Before the workers are read, which drops one no longer paired (`prune_open`).
+        for id in &layout.machines_open {
+            if !self.machines_open.contains(id) {
+                self.machines_open.push(*id);
+            }
+        }
+        for (worker, repo) in &layout.machine_repos_open {
+            let Some(open) = repo.clone().map(|repo| (*worker, repo)) else { continue };
+            if !self.machine_repos_open.contains(&open) {
+                self.machine_repos_open.push(open);
+            }
+        }
         // A camera out of its clamps (a file edited by hand) is not kept.
         for c in &layout.cameras {
-            let view = crate::scene::View {
+            let view = crate::space::View {
                 yaw: c.yaw,
                 pitch: c.pitch,
                 zoom: c.zoom,
@@ -756,8 +712,6 @@ impl Model {
             _ => saved.space.and_then(|at| owners.get(at).cloned()).unwrap_or_else(|| task_of(model, saved)),
         };
         let of_tab: Vec<Owner> = layout.tabs.iter().enumerate().map(|(at, saved)| of_tab(self, at, saved)).collect();
-        // Nothing may stand for Home's tab (a mark), as on close.
-        self.marks.forget_tab(HOME_TAB);
         // The upgraded workspace is where the first space was on the row.
         for (owner, saved) in owners.iter_mut().zip(&layout.spaces) {
             if let Some(of) = upgraded.as_ref().filter(|_| saved.kind == "workspace") {
@@ -767,7 +721,7 @@ impl Model {
         for of in &owners {
             self.add_space(of);
         }
-        let mut built: Vec<(u32, Vec<PaneId>)> = Vec::new();
+        let mut built: Vec<u32> = Vec::new();
         let mut waits: Vec<(PaneId, &PaneRecord)> = Vec::new();
         // A task's workspace restored is not made now: due no city (its empty pane draws it).
         let due = self.city_due.len();
@@ -805,11 +759,11 @@ impl Model {
                 self.placed.insert(tab, at);
             }
             // The user's name stays theirs: the automatic title goes back under it.
-            let auto = saved.auto.as_deref().map(|title| marks::kept_title(title, 256));
+            let auto = saved.auto.as_deref().map(|title| records::kept_title(title, 256));
             if let Some(open) = self.tabs.iter_mut().find(|open| open.id == tab) {
                 open.auto = auto;
             }
-            built.push((tab, panes));
+            built.push(tab);
         }
         self.city_due.truncate(due);
         self.wait_for_kept(&waits);
@@ -842,10 +796,10 @@ impl Model {
                     space.from_task = saved.from_task.unwrap_or(unbound);
                 }
             }
-            let id = saved.tab.and_then(|at| built.get(at)).map(|(id, _)| *id);
+            let id = saved.tab.and_then(|at| built.get(at)).copied();
             let id = id.filter(|id| self.tabs.iter().any(|tab| tab.id == *id && tab.space == *of));
             if let Some(space) = self.spaces.iter_mut().find(|space| space.of == *of).filter(|_| id.is_some()) {
-                space.last = id;
+                (space.last, space.seen) = (id, true);
             }
         }
         self.restore_selected(layout.selected.filter(|_| !layout.home), &built, effects);
@@ -891,58 +845,23 @@ impl Model {
             self.opened.retain(|opened| *opened != subject);
             self.opened.push(subject);
         }
-        self.restore_links(&layout, &built);
     }
 
     /// The tab that was on show, else the first.
-    fn restore_selected(&mut self, selected: Option<usize>, built: &[(u32, Vec<PaneId>)], effects: &mut Vec<Effect>) {
-        let id = selected.and_then(|at| built.get(at)).or(built.first()).map(|(tab, _)| *tab);
+    fn restore_selected(&mut self, selected: Option<usize>, built: &[u32], effects: &mut Vec<Effect>) {
+        let id = selected.and_then(|at| built.get(at)).or(built.first()).copied();
         if let Some(at) = id.and_then(|id| self.tabs.iter().position(|tab| tab.id == id)) {
             self.select_tab(at, effects);
-        }
-    }
-
-    /// Marks stand again for the tabs and panes they stood for.
-    fn restore_links(&mut self, layout: &Layout, built: &[(u32, Vec<PaneId>)]) {
-        for (saved, (tab, panes)) in layout.tabs.iter().zip(built) {
-            let pane_of = |id: u32| saved.tab.held().iter().position(|pane| pane.id == id).map(|at| panes[at]);
-            for link in &saved.marks {
-                let mut named = self.marks.list.iter().filter(|mark| mark.uid == link.id);
-                let (Some(mark), None) = (named.next(), named.next()) else { continue };
-                let live = match (&mark.target, link.pane) {
-                    (Target::Tab(_), None) => Some(*tab),
-                    (Target::Pane(_), Some(pane)) => pane_of(pane),
-                    _ => None,
-                };
-                if let Some(live) = live {
-                    let id = mark.id;
-                    let panes = match &mark.target {
-                        Target::Tab(record) => restored_panes(record, &saved.tab, &link.panes, panes),
-                        Target::Pane(_) => Vec::new(),
-                    };
-                    self.marks.bind(id, live);
-                    self.marks.bind_panes(id, panes);
-                }
-            }
         }
     }
 
     /// "Open <App>" on a restored app pane that waits: its app's window is hosted there, the
     /// app started if it is not running.
     pub(crate) fn unfilled_open(&mut self, pane: PaneId, effects: &mut Vec<Effect>) {
-        let Some(empty) = self.marks.unfilled().iter().find(|empty| empty.pane == pane) else { return };
+        let Some(empty) = self.unfilled.iter().find(|empty| empty.pane == pane) else { return };
         if let RecordKind::App { bundle, name, .. } = &empty.record.kind {
             let (bundle, name) = (bundle.clone(), name.clone());
-            let axis = crate::Axis::Right;
-            effects.push(Effect::HostWindow {
-                mark: None,
-                bundle,
-                name,
-                title: String::new(),
-                into: Some(pane),
-                axis,
-                launch: true,
-            });
+            effects.push(Effect::HostWindow { bundle, name, title: String::new(), into: pane, launch: true });
         }
     }
 
@@ -964,7 +883,6 @@ mod tests {
     use super::*;
     use crate::Axis::{Down, Right};
     use crate::layout::{Dir, Node};
-    use crate::marks::MarkOf;
     use crate::model::{Action, Origin, Tab};
     use crate::talk::Subject;
     use crate::tasks::{Assign, State};
@@ -1031,9 +949,9 @@ mod tests {
     #[test]
     fn a_moved_city_camera_is_kept_by_its_folder() {
         let mut m = workspace();
-        let moved = crate::scene::View::default().orbited(40., -10.).zoomed(0.5, [0.1, 0., 0.]).panned(0., 0., 0.2);
+        let moved = crate::space::View::default().orbited(40., -10.).zoomed(0.5, [0.1, 0., 0.]).panned(0., 0., 0.2);
         m.cameras.views.insert("/code/app".into(), moved);
-        m.cameras.views.insert("/code/web".into(), crate::scene::View::default());
+        m.cameras.views.insert("/code/web".into(), crate::space::View::default());
         let file = m.layout_file(&[], &[], 0);
         assert_eq!(file.cameras.iter().map(|c| c.folder.as_str()).collect::<Vec<_>>(), ["/code/app"]);
         let file = parse(&write(&file)).unwrap();
@@ -1100,7 +1018,8 @@ mod tests {
         m.update(Action::OpenDiff { path: "/r/a.rs".into(), beside: None });
         let place = m.comment_place(m.focused.unwrap_or_default()).unwrap();
         let of = Of { root: "/r".into(), number: 5, slug: "o/notes".into(), head: "0123abcd".repeat(5) };
-        let spot = Spot { of: of.clone(), path: "a.rs".into(), lines: Some([(Side::Left, 3), (Side::Right, 4)]) };
+        let spot =
+            Spot { of: of.clone(), path: "a.rs".into(), lines: Some([(Side::Left, 3), (Side::Right, 4)]), text: None };
         let one = |id: u32, to, said: &[&str]| crate::model::diff_comments::DiffComment {
             id,
             rows: [2, 3],
@@ -1112,8 +1031,11 @@ mod tests {
         };
         let mut sent = one(4, Audience::Agent, &["why?", "so", "and this"]);
         (sent.sent, sent.agents, sent.asked) = (2, vec![1], Some(1));
-        let posted =
-            crate::model::diff_comments::DiffComment { spot: Some(spot), ..one(6, Audience::Pr, &["for all"]) };
+        let posted = crate::model::diff_comments::DiffComment {
+            spots: vec![spot.clone()],
+            spot: Some(spot),
+            ..one(6, Audience::Pr, &["for all"])
+        };
         m.diff_comments = vec![sent, one(5, Audience::Me, &["mine"]), posted];
         m.pr_replies = vec![Reply { space: space.clone(), ..Reply::new(of, "a.rs", "T", "yes") }];
         m.next_comment = 8;
@@ -1187,10 +1109,10 @@ mod tests {
         m.diff_comments.remove(0);
         assert_eq!((kept(&m), m.comments_lost().len()), (vec![2], 0));
         let of = Of { root: "/r".into(), number: 5, slug: "o/notes".into(), head: "0123abcd".repeat(5) };
-        let spot = Some(Spot { of: of.clone(), path: "a.rs".into(), lines: None });
+        let spot = Some(Spot { of: of.clone(), path: "a.rs".into(), lines: None, text: None });
         m.diff_comments.push(DiffComment { spot, to: Audience::Pr, ..one(3, "y".into()) });
         assert_eq!((kept(&m), m.comments_lost().len()), (vec![2, 3], 0));
-        let submission = Submission { of, fresh: Vec::new(), replies: Vec::new(), stays: Vec::new() };
+        let submission = Submission::new(of, Vec::new(), Vec::new());
         m.review_left = vec![Left { review: "R".into(), submission }];
         assert_eq!((kept(&m), m.comments_lost().len()), (vec![2], 1));
     }
@@ -1308,7 +1230,7 @@ mod tests {
         let (r, effects) = restored(&m, app, &[], false);
         let behind = r.stacks.first().and_then(|stack| stack.tabs.iter().find(|id| **id != stack.shown).copied());
         let into = effects.iter().find_map(|e| match e {
-            Effect::HostWindow { into, .. } => *into,
+            Effect::HostWindow { into, .. } => Some(*into),
             _ => None,
         });
         assert_eq!((hosts(&effects), into), (1, behind));
@@ -1323,7 +1245,7 @@ mod tests {
     /// stacks is in neither. Fifty tabs in a pane: a file keeps them.
     #[test]
     fn stacks_a_file_gets_wrong_are_left_out_and_fifty_tabs_are_kept() {
-        let pane = |id| crate::marks::PaneRecord { id, kind: RecordKind::Terminal, cwd: None, extra: Extra::new() };
+        let pane = |id| crate::records::PaneRecord { id, kind: RecordKind::Terminal, cwd: None, extra: Extra::new() };
         let split = Node::Split { axis: Right, ratio: 0.5, a: Box::new(Node::Leaf(1)), b: Box::new(Node::Leaf(2)) };
         let mut on = Model::default();
         on.update(Action::SetFeatures { features: crate::features::Features::all() });
@@ -1339,7 +1261,6 @@ mod tests {
                 stacks,
                 extra: Extra::new(),
             },
-            marks: Vec::new(),
             settings: None,
             space: None,
             placed: None,
@@ -1620,8 +1541,8 @@ mod tests {
         task(&mut m, "one");
         task(&mut m, "two");
         let mut file = Model::default().layout_file(&[], &[], 0);
-        let pane = crate::marks::PaneRecord { id: 1, kind: RecordKind::Terminal, cwd: None, extra: Extra::new() };
-        let tab = |title: &str, task, panes: Vec<crate::marks::PaneRecord>| SavedTab {
+        let pane = crate::records::PaneRecord { id: 1, kind: RecordKind::Terminal, cwd: None, extra: Extra::new() };
+        let tab = |title: &str, task, panes: Vec<crate::records::PaneRecord>| SavedTab {
             tab: TabRecord {
                 title: title.into(),
                 task,
@@ -1632,7 +1553,6 @@ mod tests {
                 stacks: Vec::new(),
                 extra: Extra::new(),
             },
-            marks: Vec::new(),
             settings: None,
             space: None,
             placed: None,
@@ -1769,7 +1689,7 @@ mod tests {
         assert!(!effects.iter().any(|effect| matches!(effect, Effect::StartAgent { .. } | Effect::ReadSession { .. })));
         // The app pane waits for its window: no app is started for it.
         let hosts: Vec<&Effect> = effects.iter().filter(|e| matches!(e, Effect::HostWindow { .. })).collect();
-        assert!(matches!(hosts[..], [Effect::HostWindow { launch: false, into: Some(_), .. }]), "{hosts:?}");
+        assert!(matches!(hosts[..], [Effect::HostWindow { launch: false, into: _, .. }]), "{hosts:?}");
     }
 
     /// An agent that ran at quit is gone on with at the next start, once nothing else has its
@@ -1934,6 +1854,26 @@ mod tests {
         assert!(slot.contains("*the plan*") && !slot.contains("alice"), "{slot}");
     }
 
+    /// A done task's workspace closes by itself, not one whose app pane waits for its window.
+    #[test]
+    fn a_done_tasks_workspace_restored_waits_for_its_app() {
+        for app in [false, true] {
+            let mut m = Model::default();
+            task(&mut m, "fix zoom");
+            m.update(Action::TaskTalk { id: 1 });
+            if app {
+                let (bundle, name) = (Some("com.slack".into()), "Slack".into());
+                split(&mut m, Right, Kind::App { window: 9, title: "Slack".into(), bundle, name });
+            }
+            m.tasks.set_state(1, State::Done);
+            m.update(Action::SpaceOpen { space: Owner::Home });
+            let (r, _) = restored(&m, m.layout_file(&[], &[], 0), &[], false);
+            let of = Owner::Task { id: 1 };
+            assert!(r.spaces().iter().any(|space| space.of == of));
+            assert_eq!(r.spent_spaces(), if app { vec![] } else { vec![of] });
+        }
+    }
+
     #[test]
     fn a_terminal_shows_its_history_and_one_in_a_directory_gone_starts_at_home() {
         let m = workspace();
@@ -2020,83 +1960,18 @@ mod tests {
         assert_eq!((m.sidebar(), r.sidebar()), (Some(Section::Tasks), None));
     }
 
-    /// A file of a build with the Workspaces section, open: it reads, with none open.
+    /// A file of a build with the Workspaces or the Marks section, open: it reads, with none open.
     #[test]
     fn a_section_this_build_has_not_is_none() {
         let mut file = serde_json::to_value(workspace().layout_file(&[], &[], 0)).expect("json");
-        file["section"] = "workbook".into();
-        assert_eq!(parse(&file.to_string()).map(|layout| layout.section), Ok(None));
+        for gone in ["workbook", "marks"] {
+            file["section"] = gone.into();
+            assert_eq!(parse(&file.to_string()).map(|layout| layout.section), Ok(None), "{gone}");
+        }
         file["section"] = "tasks".into();
         assert_eq!(parse(&file.to_string()).map(|layout| layout.section), Ok(Some(Section::Tasks)));
         file["section"] = 42.into();
         assert!(parse(&file.to_string()).is_err());
-    }
-
-    #[test]
-    fn marks_stand_for_their_tabs_and_panes_again() {
-        let mut m = workspace();
-        let mark = |of, uid: &str| Action::MarkAdd {
-            of,
-            name: Some(uid.into()),
-            key: None,
-            uid: uid.into(),
-            cwds: Vec::new(),
-        };
-        m.update(mark(MarkOf::Tab(None), "m1"));
-        m.update(mark(MarkOf::Pane(Some(2)), "m2"));
-        let file = m.layout_file(&[], &[], 0);
-        let mut fresh = Model::default();
-        fresh.update(Action::RestoreTasks { tasks: m.tasks.list.clone(), floor: 9 }.sent_by(Origin::System));
-        fresh.update(Action::RestoreMarks { marks: m.marks.list.clone(), extra: Extra::new() }.sent_by(Origin::System));
-        fresh.update(restore(file).sent_by(Origin::System));
-        let open: Vec<(bool, Option<PaneId>)> = fresh.mark_rows().iter().map(|row| (row.open, row.pane)).collect();
-        // Pane 2, kept behind a tab, is numbered after the panes on show: 5, the same terminal.
-        assert_eq!(open, [(true, None), (true, Some(5))]);
-        assert!(fresh.pane(5).is_some_and(|pane| pane.kind == Kind::Terminal) && fresh.stacked_behind(5));
-    }
-
-    /// A tab mark's panes stay their own records over a restart, swapped too: a level picked
-    /// after it is kept on its window's record. A file of an older build maps them by place. Two
-    /// windows of one app, which the file cannot tell apart, keep none (#592).
-    #[test]
-    fn a_tab_marks_panes_stay_their_records_over_a_restart() {
-        use crate::agent_mode::{KEY, Level};
-        let app = |window, title: &str, name: &str| Kind::App {
-            window,
-            title: title.into(),
-            bundle: None,
-            name: name.into(),
-        };
-        // (swapped, an older build's file): whether Slack's record keeps the level.
-        for (swapped, older, slack) in [(true, false, true), (true, true, false), (false, true, true)] {
-            let mut m = Model::default();
-            for (window, title, name) in [(1, "Private", "Mail"), (2, "Work", "Mail"), (3, "general", "Slack")] {
-                m.update(Action::Open { kind: app(window, title, name), axis: Right, beside: None });
-            }
-            let uid = "m1".into();
-            m.update(Action::MarkAdd { of: MarkOf::Tab(None), name: None, key: None, uid, cwds: Vec::new() });
-            if swapped {
-                m.update(Action::SwapDir { dir: crate::layout::Dir::Left });
-            }
-            let mut file = parse(&write(&m.layout_file(&[], &[], 0))).unwrap();
-            if older {
-                file.tabs.iter_mut().flat_map(|saved| &mut saved.marks).for_each(|link| link.panes.clear());
-            }
-            let marks = marks::parse(&marks::write(&m.marks.list, &Extra::new())).unwrap().marks;
-            let mut fresh = Model::default();
-            fresh.update(Action::RestoreMarks { marks, extra: Extra::new() }.sent_by(Origin::System));
-            fresh.update(restore(file).sent_by(Origin::System));
-            // Each pane gets the window at its place before the restart, and is set Off.
-            let before = m.tab_leaves().swap_remove(0);
-            for (pane, was) in fresh.tab_leaves().swap_remove(0).into_iter().zip(before) {
-                let kind = m.pane(was).map(|open| open.kind.clone()).unwrap_or(Kind::Empty);
-                fresh.update(Action::Fill { pane, kind }.sent_by(Origin::Socket));
-                fresh.update(Action::AgentLevel { pane: Some(pane), level: Level::Off });
-            }
-            let Target::Tab(record) = &fresh.marks.list[0].target else { panic!("a tab mark") };
-            let kept: Vec<bool> = record.panes.iter().map(|pane| pane.extra.contains_key(KEY)).collect();
-            assert_eq!(kept, [false, false, slack], "swapped {swapped}, older {older}");
-        }
     }
 
     /// A terminal's level the user picked comes back with it over a restart; one not picked is not kept.
@@ -2117,27 +1992,6 @@ mod tests {
         assert_eq!(levels, [Level::Off, Level::See]);
     }
 
-    /// A terminal's level picked after a restart is its tab mark's too.
-    #[test]
-    fn a_tab_marks_terminal_keeps_a_level_picked_after_a_restart() {
-        use crate::agent_mode::Level;
-        let mut m = Model::default();
-        for _ in 0..2 {
-            m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
-        }
-        m.update(Action::MarkAdd { of: MarkOf::Tab(None), name: None, key: None, uid: "m1".into(), cwds: Vec::new() });
-        let file = parse(&write(&m.layout_file(&[], &[], 0))).unwrap();
-        let marks = marks::parse(&marks::write(&m.marks.list, &Extra::new())).unwrap().marks;
-        let mut fresh = Model::default();
-        fresh.update(Action::RestoreMarks { marks, extra: Extra::new() }.sent_by(Origin::System));
-        fresh.update(restore(file).sent_by(Origin::System));
-        let second = fresh.tab_leaves()[0][1];
-        fresh.update(Action::AgentLevel { pane: Some(second), level: Level::Off });
-        let Target::Tab(record) = &fresh.marks.list[0].target else { panic!("a tab mark") };
-        let kept: Vec<Option<Level>> = record.panes.iter().map(|pane| pane.kept_level()).collect();
-        assert_eq!(kept, [None, Some(Level::Off)]);
-    }
-
     /// Over a restart only a level the user picked is kept, and read back it is the pane's again
     /// once a window of the same app fills it, whoever fills it. Unpicked panes are at the default.
     #[test]
@@ -2151,7 +2005,7 @@ mod tests {
         m.update(Action::AgentLevel { pane: Some(slack), level: Level::Off });
         assert_eq!(m.agent.level(1), Level::Act, "the default, not picked");
         let file = parse(&write(&m.layout_file(&[], &[], 0))).unwrap();
-        let name = |pane: &marks::PaneRecord| match &pane.kind {
+        let name = |pane: &records::PaneRecord| match &pane.kind {
             RecordKind::App { name, .. } => name.clone(),
             _ => String::new(),
         };
@@ -2163,7 +2017,7 @@ mod tests {
         assert_eq!(kept(&file), [("Slack".to_string(), off.clone())]);
         let waiting = |effects: &[Effect], app: &str| {
             let into = effects.iter().find_map(|effect| match effect {
-                Effect::HostWindow { name, into: Some(pane), .. } if name == app => Some(*pane),
+                Effect::HostWindow { name, into: pane, .. } if name == app => Some(*pane),
                 _ => None,
             });
             into.unwrap_or_default()
@@ -2224,7 +2078,7 @@ mod tests {
         }
     }
 
-    /// A later wait (a tab mark opened) and an earlier one (a restore) of one app take the
+    /// A later wait (a tab rebuilt) and an earlier one (a restore) of one app take the
     /// stricter level together; an unpicked pane beside a pick is held to it too (#820).
     #[test]
     fn waits_of_one_app_from_two_rebuilds_share_the_stricter_level() {
@@ -2250,12 +2104,22 @@ mod tests {
         assert_eq!(levels, [Some(Level::Off); 3]);
     }
 
+    /// A file of a build with Marks names a tab's marks (`TabRecord::extra`): every tab still comes back.
+    #[test]
+    fn a_file_that_names_marks_reads_with_every_tab() {
+        let m = workspace();
+        let mut file = serde_json::to_value(m.layout_file(&[], &[], 0)).expect("json");
+        file["tabs"][0]["marks"] = serde_json::json!([{ "id": "m1", "pane": 2, "panes": [[1, 1]] }]);
+        let (r, _) = restored(&m, parse(&file.to_string()).unwrap(), &[], false);
+        assert_eq!((r.tabs.len(), r.panes.len()), (m.tabs.len(), m.panes.len()));
+    }
+
     #[test]
     fn open_on_a_waiting_app_pane_starts_its_app_and_only_for_the_user() {
         let m = workspace();
         let (mut r, effects) = restored(&m, m.layout_file(&[], &[], 0), &[], false);
         let pane = effects.iter().find_map(|effect| match effect {
-            Effect::HostWindow { into, .. } => *into,
+            Effect::HostWindow { into, .. } => Some(*into),
             _ => None,
         });
         let pane = pane.unwrap();
@@ -2340,8 +2204,5 @@ mod tests {
         assert_eq!(file.tabs[0].tab.panes[0].kind, RecordKind::Empty);
         let (r, _) = restored(&Model::default(), file, &[], false);
         assert_eq!(r.panes.iter().map(|pane| pane.kind.clone()).collect::<Vec<_>>(), [Kind::Empty]);
-        // `marks.json` with one is not read, so it is left alone: nothing of it is lost.
-        let marks = r#"{"version": 1, "marks": [{"name": "x", "target": {"pane": {"kind": {"type": "hologram"}}}}]}"#;
-        assert!(crate::marks::parse(marks).is_err());
     }
 }

@@ -18,6 +18,7 @@ ignored = ["serde_json"]
 # jobs, Remove, the lock. It speaks to `ottospace-worker` over its control socket and runs its
 # `pair`. macOS and Windows: elsewhere it says so and exits.
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
+ottospace-core = { path = "../ottospace-core" }
 ottospace-link = { path = "../ottospace-link" }
 ottospace-worker-core = { path = "../ottospace-worker-core" }
 serde_json = "1"

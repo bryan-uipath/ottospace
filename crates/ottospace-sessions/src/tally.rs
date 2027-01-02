@@ -29,6 +29,8 @@ pub struct Tally {
     pub compactions: Vec<usize>,
     /// `Skill` calls (not `ToolSearch`), sub-agents' too, by the skill's label (`station::name`).
     pub skills: BTreeMap<String, u32>,
+    /// The pull requests its commands named and opened, sub-agents' too (`pr_links::add`).
+    pub prs: Vec<ottospace_core::pr_links::Link>,
 }
 
 impl Tally {
@@ -43,6 +45,9 @@ impl Tally {
             && tool == "Skill"
         {
             *self.skills.entry(summary.clone()).or_default() += 1;
+        }
+        if let What::Prs { links } = &event.what {
+            ottospace_core::pr_links::add(&mut self.prs, links.iter().cloned());
         }
         if let (What::Cwd { cwd }, false) = (&event.what, sub) {
             self.cwd = Some(cwd.clone());

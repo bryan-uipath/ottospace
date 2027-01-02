@@ -47,6 +47,9 @@ pub struct State {
     pub policy: Policy,
     /// The screen is locked: app control paused.
     pub locked: bool,
+    /// The runners found here, by name: those the user gives a level.
+    #[serde(default)]
+    pub runners: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -56,6 +59,9 @@ pub struct MainRow {
     /// Its whole key in hex: what an action names it by.
     pub key: String,
     pub addr: String,
+    /// Where else it is dialed.
+    #[serde(default)]
+    pub others: Vec<String>,
     pub connected: bool,
     /// The main ends every dial: it no longer knows this worker's key. Pair again.
     #[serde(default)]
@@ -75,6 +81,15 @@ pub struct JobRow {
     pub running: bool,
     /// While running: the lease's time left, in ms.
     pub lease_left: Option<u64>,
+    /// Where it works: the shared folder, or its own worktree. Empty: an older worker, which says none of these.
+    #[serde(default)]
+    pub cwd: String,
+    /// Its questions the main has not answered yet.
+    #[serde(default)]
+    pub waiting: usize,
+    /// Its agent is in a turn.
+    #[serde(default)]
+    pub turn: bool,
 }
 
 impl Reply {
@@ -117,5 +132,8 @@ mod tests {
         assert!(matches!(r, Req::Policy { policy: None, base: None }));
         let r: Reply = serde_json::from_str(r#"{"ok":true,"text":"x"}"#).unwrap();
         assert!(r.state.is_none(), "a reply without a state");
+        let older = r#"{"id":"1","main":"m","main_key":"k","alias":"a","running":true,"lease_left":null}"#;
+        let row: JobRow = serde_json::from_str(older).unwrap();
+        assert_eq!((row.cwd.as_str(), row.waiting, row.turn), ("", 0, false));
     }
 }

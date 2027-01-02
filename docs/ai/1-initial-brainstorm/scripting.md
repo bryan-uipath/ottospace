@@ -1,5 +1,7 @@
 # Scripting in TypeScript
 
+How a script runs and what it may do: now [config-ts/plan.md](../config-ts/plan.md).
+
 Refines #5 (scripting / window handling) with Bryan's direction from 2026-11-11. Not agreed.
 This replaces the earlier decision "declarative rules before a scripting language".
 

@@ -80,7 +80,7 @@ impl Recogniser {
         // Counted from before the load: a quit meanwhile waits for it to let the model go.
         WORKERS.fetch_add(1, Ordering::SeqCst);
         let loaded = load().and_then(|loaded| match CLOSING.load(Ordering::SeqCst) {
-            true => Err("ottospace is quitting".to_string()),
+            true => Err("Taloplex is quitting".to_string()),
             false => Ok(loaded),
         });
         let loaded = match loaded {
@@ -109,6 +109,14 @@ impl Recogniser {
             input.raw.extend_from_slice(samples);
         }
         wake.notify_one();
+    }
+
+    /// All of `samples`, and its end at once: decoded whole, no guess of their first part before.
+    pub(crate) fn finish(self, samples: &[f32]) {
+        if let Ok(mut input) = self.shared.0.lock() {
+            input.raw.extend_from_slice(samples);
+            input.ended = true;
+        }
     }
 }
 
@@ -164,7 +172,7 @@ fn context(model: Model) -> Result<Arc<WhisperContext>, String> {
     }
     // Quitting: no load after `quit` freed the model (ggml's Metal device aborts at exit while one holds it).
     if CLOSING.load(Ordering::SeqCst) {
-        return Err("ottospace is quitting".into());
+        return Err("Taloplex is quitting".into());
     }
     // whisper.cpp's own lines go nowhere: not the terminal, not the unified log.
     whisper_rs::install_logging_hooks();

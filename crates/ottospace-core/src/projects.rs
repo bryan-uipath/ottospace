@@ -43,6 +43,9 @@ pub const NAME_TAKEN: &str = "There is a project or area of that name";
 /// The longest name typed for a new project, in characters.
 const MAX_NAME: usize = 80;
 
+/// The section's rows while nothing is in it: a project, an idea, a to-do, the notes folder.
+pub const EMPTY_ROWS: usize = 4;
+
 /// What the section's + adds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Add {
@@ -51,6 +54,8 @@ pub enum Add {
     Area,
     /// ⌘I's page.
     Idea,
+    /// A line of the to-do note.
+    Todo,
     /// Another notes folder, from the system's picker.
     Folder,
 }
@@ -71,6 +76,8 @@ pub fn first_note(title: &str) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Group {
+    /// The to-do note's checkboxes (`todo`), no projects.
+    Todo,
     /// Projects placed, in the week's focus, changed lately, or with a priority or a due date.
     Active,
     /// The other projects: folded until opened.
@@ -84,15 +91,17 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Group; 5] = [Group::Active, Group::Quiet, Group::Areas, Group::Resources, Group::Ideas];
+    pub const ALL: [Group; 6] =
+        [Group::Todo, Group::Active, Group::Quiet, Group::Areas, Group::Resources, Group::Ideas];
 
     /// Its rows are projects or areas: tasks name them, and the user places them.
     pub fn holds_tasks(self) -> bool {
-        !matches!(self, Group::Resources | Group::Ideas)
+        !matches!(self, Group::Todo | Group::Resources | Group::Ideas)
     }
 
     pub fn label(self) -> &'static str {
         match self {
+            Group::Todo => "To do",
             Group::Active => "Active",
             Group::Quiet => "Quiet",
             Group::Areas => "Areas",
@@ -104,6 +113,7 @@ impl Group {
     /// Its name in the state and in its heading's control: `quiet`.
     pub fn name(self) -> &'static str {
         match self {
+            Group::Todo => "todo",
             Group::Active => "active",
             Group::Quiet => "quiet",
             Group::Areas => "areas",
@@ -111,6 +121,25 @@ impl Group {
             Group::Ideas => "ideas",
         }
     }
+}
+
+/// A project (or area) as agents are told of it: never its title or words.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Told {
+    /// A task's `#name`.
+    pub name: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub area: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub priority: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub due: Option<String>,
+    /// Its note's path; with none, its folder's; one `config.ts` gives may have neither.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// What its list in `config.ts` says of it besides.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub about: BTreeMap<String, String>,
 }
 
 /// One project (or area): a folder of the notes' `projects` (or `areas`), or a lone `.md` file in it.
@@ -173,6 +202,10 @@ pub type Ideas = (String, Vec<Project>);
 pub struct Projects {
     /// There is a notes folder to read: the section shows.
     pub on: bool,
+    /// Its path: an explorer may open there. Never in the state.
+    pub dir: Option<String>,
+    /// It could not be read: the section says why, in its rows' place.
+    pub unread: bool,
     /// The projects as last read, in no order.
     pub listed: Vec<Project>,
     /// The areas as last read, in no order.
@@ -193,6 +226,8 @@ pub struct Projects {
     pub placed: Vec<String>,
     /// When ottospace last opened each, ms since 1970, by path.
     pub used: BTreeMap<String, u64>,
+    /// The to-do list, over them all.
+    pub todos: crate::todo::Todos,
 }
 
 /// `projects.json` in ottospace's folder: the order and the open times. Never in the notes.
@@ -365,6 +400,12 @@ impl Projects {
         self.files = files.into_iter().map(|(dir, files)| (dir, sorted(files))).collect();
     }
 
+    /// `path` is the notes folder or a folder in it, by its words: the shell checks where it leads.
+    pub fn holds(&self, path: &str) -> bool {
+        let rest = self.dir.as_deref().and_then(|dir| path.strip_prefix(dir.trim_end_matches('/')));
+        rest.is_some_and(|rest| (rest.is_empty() || rest.starts_with('/')) && !rest.split('/').any(|part| part == ".."))
+    }
+
     /// The section lists `path`, on show or not: one of its rows, or an entry of an unfolded folder.
     pub fn lists(&self, path: &str) -> bool {
         self.tops().chain(&self.ideas).any(|p| p.path == path) || self.file(path).is_some()
@@ -485,14 +526,18 @@ impl Projects {
 /// notes': never in the socket's state, nor a client's to pick (`Model::notes_alone`).
 pub const NO_TASKS: &str = "no tasks";
 
+/// The kind of a row of the `^` list that `config.ts` gave, as private.
+pub(crate) const TAG: &str = "tag";
+
 /// A task's project as its own agent's `workspace` request gives it. Titles are the user's words: data.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ProjectView {
     pub title: String,
     /// An area, not a project.
     pub area: bool,
-    /// Its folder, or the `.md` file it is.
-    pub path: String,
+    /// Its folder, or the file it is; one `config.ts` gives may have neither.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     pub note: Option<String>,
     /// Its note's `links`, as written: repositories, files and pages.
     pub links: Vec<String>,
@@ -510,7 +555,47 @@ pub struct TaskView {
 /// A task open under a project, and the group it is in.
 type Open<'a> = (crate::tasks::Group, &'a crate::tasks::Task);
 
+use crate::model::own_tags::Tagged;
+
+/// A `#` name of `projects.list()` (`api.ts`), with its open tasks, what needs the user first.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Listed {
+    pub name: String,
+    /// The notes or `config.ts` have it; else only a task does.
+    pub listed: bool,
+    /// The week's focus has it.
+    pub focused: bool,
+    pub tasks: Vec<ListedTask>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListedTask {
+    pub id: crate::tasks::TaskId,
+    pub needs_you: bool,
+}
+
 impl crate::model::Model {
+    /// Each `#` name there is, once, whatever its case: the notes', `config.ts`'s, then those only a task has.
+    pub fn names_listed(&self) -> Vec<Listed> {
+        let notes = self.projects.listed.iter().chain(&self.projects.areas);
+        let notes = notes.map(|project| (crate::focus::project_name(&project.path).to_string(), true));
+        let given = self.tags_given().map(|tag| (tag.name.clone(), true));
+        let of_tasks = self.tasks.projects().into_iter().map(|name| (name.to_string(), false));
+        let (mut open, mut seen) = (self.open_by_name(), std::collections::BTreeSet::new());
+        let all = notes.chain(given).chain(of_tasks).filter(|(name, _)| seen.insert(name.to_lowercase()));
+        all.map(|(name, listed)| {
+            let tasks = open.remove(&name.to_lowercase()).unwrap_or_default();
+            let task = |(group, task): (_, &crate::tasks::Task)| ListedTask {
+                id: task.id,
+                needs_you: group == crate::tasks::Group::NeedsYou,
+            };
+            let focused = self.focus.area_of(Some(&name), None).is_some();
+            Listed { name, listed, focused, tasks: tasks.into_iter().map(task).collect() }
+        })
+        .collect()
+    }
+
     /// The Projects section's headings and the rows under each (`Projects::groups`). One with an open
     /// task is active.
     pub fn project_headings(&self) -> Vec<(Group, Vec<&Project>)> {
@@ -521,19 +606,25 @@ impl crate::model::Model {
     /// The open tasks of each project or area, by its path: those tagged with its name, whatever its
     /// case. What needs the user first; a snoozed one is on hold. Of two of one name, the first read has them.
     fn open_projects(&self) -> BTreeMap<&str, Vec<Open<'_>>> {
-        use crate::tasks::Group::{Done, OnHold};
         let mut paths: BTreeMap<String, &str> = BTreeMap::new();
         for project in self.projects.listed.iter().chain(&self.projects.areas) {
             paths.entry(crate::focus::project_name(&project.path).to_lowercase()).or_insert(&project.path);
         }
+        let mut open = self.open_by_name();
+        paths.into_iter().filter_map(|(name, path)| Some((path, open.remove(&name)?))).collect()
+    }
+
+    /// The open tasks of each name, in lower case: what needs the user first.
+    fn open_by_name(&self) -> BTreeMap<String, Vec<Open<'_>>> {
+        use crate::tasks::Group::{Done, OnHold};
         // Snoozed for a time: not in the inbox.
         let later = self.tasks.list.iter().filter(|t| t.undone() && t.group().is_none()).map(|t| (OnHold, t));
         let inbox = self.tasks.inbox().into_iter().filter(|(group, _)| *group != Done);
         let inbox = inbox.map(|(group, t)| (if self.snoozed(t.id) { OnHold } else { group }, t));
-        let mut open: BTreeMap<&str, Vec<Open>> = BTreeMap::new();
+        let mut open: BTreeMap<String, Vec<Open>> = BTreeMap::new();
         for (group, task) in inbox.chain(later) {
-            if let Some(path) = task.project.as_ref().and_then(|name| paths.get(&name.to_lowercase())) {
-                open.entry(path).or_default().push((group, task));
+            if let Some(name) = &task.project {
+                open.entry(name.to_lowercase()).or_default().push((group, task));
             }
         }
         open.values_mut().for_each(|tasks| tasks.sort_by_key(|(group, _)| *group));
@@ -541,15 +632,20 @@ impl crate::model::Model {
     }
 
     /// The project or area of the notes called `name`: the first read of it, as `open_projects`.
-    fn project_named(&self, name: &str) -> Option<&Project> {
+    pub(crate) fn project_named(&self, name: &str) -> Option<&Project> {
         let name = name.to_lowercase();
         let mut all = self.projects.listed.iter().chain(&self.projects.areas);
         all.find(|p| crate::focus::project_name(&p.path).to_lowercase() == name)
     }
 
     /// Where work on the project `name` runs with no other place: its folder; a lone file's, the notes'.
-    pub(crate) fn project_home(&self, name: &str) -> Option<String> {
-        let project = self.project_named(name)?;
+    pub fn project_home(&self, name: &str) -> Option<String> {
+        let Some(project) = self.project_named(name) else {
+            let tag = self.tag_given(name)?;
+            // With a note alone, the note's.
+            let beside = || tag.note.as_deref()?.rsplit_once('/').map(|(dir, _)| dir).filter(|dir| !dir.is_empty());
+            return tag.folder.as_deref().or_else(beside).map(String::from);
+        };
         if !project.alone() {
             return Some(project.path.clone());
         }
@@ -564,17 +660,24 @@ impl crate::model::Model {
         self.project_home(project)
     }
 
+    /// Task `id`, if its agent is told what its tags are.
+    pub(crate) fn told_of_tags(&self, id: crate::tasks::TaskId) -> Option<&crate::tasks::Task> {
+        let draft = |task: &crate::tasks::Task| task.routine_draft || task.agent_draft.is_some();
+        self.tasks.get(id).filter(|t| t.machine.is_none() && !t.unattended() && !draft(t))
+    }
+
     /// The line task `id`'s new session is told of its project: where the note is, never its words, the
     /// title's among them (a note may hold others' text). None to a worker's, whose Mac has no such file, nor to
-    /// a routine's run (unattended) or a draft.
+    /// a routine's or a factory's run (unattended) or a draft.
     pub(crate) fn project_line(&self, id: crate::tasks::TaskId) -> Option<String> {
-        let draft = |task: &crate::tasks::Task| task.routine_draft || task.agent_draft.is_some();
-        let task = self.tasks.get(id).filter(|t| t.machine.is_none() && t.routine.is_none() && !draft(t))?;
-        let project = self.project_named(task.project.as_deref()?)?;
-        let kind = if self.is_area(project) { "area" } else { "project" };
-        let at = match &project.note {
-            Some(note) => format!("Its note is the file {}", crate::agents::plain(note)),
-            None => format!("Its notes are in the folder {}", crate::agents::plain(&project.path)),
+        let task = self.told_of_tags(id)?;
+        let project = self.tagged(task.project.as_deref()?)?;
+        let kind = if project.area { "area" } else { "project" };
+        let at = match (project.note, project.path) {
+            (Some(note), _) => format!("Its note is the file {}", crate::agents::plain(note)),
+            (None, Some(path)) => format!("Its notes are in the folder {}", crate::agents::plain(path)),
+            // Only a name, which the task has.
+            (None, None) => return None,
         };
         Some(format!(
             "This task is part of one of the user's {kind}s. {at}: read it when you need the context. \
@@ -582,21 +685,43 @@ impl crate::model::Model {
         ))
     }
 
-    fn is_area(&self, project: &Project) -> bool {
+    /// The projects and areas for the `projects` request, the notes' first: what each note, or `config.ts`, says of it,
+    /// and where it is.
+    pub fn projects_told(&self) -> Vec<Told> {
+        let all = self.projects.listed.iter().chain(&self.projects.areas);
+        let told = |project: &Project| Told {
+            name: crate::focus::project_name(&project.path).to_string(),
+            area: self.is_area(project),
+            priority: project.front.priority,
+            due: project.front.due.map(crate::note_front::iso),
+            note: Some(project.note.clone().unwrap_or_else(|| project.path.clone())),
+            about: BTreeMap::new(),
+        };
+        let given = self.tags_added().map(|tag| {
+            let of = Tagged::from(tag);
+            let note = of.note.or(of.path).map(String::from);
+            Told { name: tag.name.clone(), area: of.area, priority: None, due: None, note, about: tag.about.clone() }
+        });
+        all.map(told).chain(given).collect()
+    }
+
+    pub(crate) fn is_area(&self, project: &Project) -> bool {
         self.projects.areas.iter().any(|area| area.path == project.path)
     }
 
     /// Task `id`'s project for its own agent's `workspace` request.
     pub(crate) fn project_view(&self, id: crate::tasks::TaskId) -> Option<ProjectView> {
-        let project = self.project_named(self.tasks.get(id)?.project.as_deref()?)?;
-        let others = self.project_tasks(&project.path).into_iter().filter(|(_, task)| task.id != id);
+        let name = self.tasks.get(id)?.project.as_deref()?;
+        let project = self.tagged(name)?;
+        let others = self.open_by_name().remove(&name.to_lowercase()).unwrap_or_default();
+        let others = others.into_iter().filter(|(_, task)| task.id != id);
         let tasks = others.map(|(state, task)| TaskView { id: task.id, title: task.title.clone(), state });
         Some(ProjectView {
-            title: project.title.clone(),
-            area: self.is_area(project),
-            path: project.path.clone(),
-            note: project.note.clone(),
-            links: project.front.links.iter().map(|link| link.text.clone()).collect(),
+            title: project.title.into(),
+            area: project.area,
+            path: project.path.map(String::from),
+            note: project.note.map(String::from),
+            links: project.links.into_iter().map(String::from).collect(),
             tasks: tasks.collect(),
         })
     }
@@ -631,18 +756,18 @@ impl crate::model::Model {
         headings.flat_map(|(group, rows)| rows.into_iter().map(move |p| row(group, p))).collect()
     }
 
-    /// `project` as the socket's state gives a choice of it: none while only the notes name it. One typed
+    /// `project` as the socket's state gives a choice of it: none while only the notes, or `config.ts`, name it. One typed
     /// in the box's line is given as it is: the line is in the state, and none would say the notes have it.
     pub fn project_told(&self, project: Option<String>) -> Option<String> {
         let same = |name: &str, other: &str| name.to_lowercase() == other.to_lowercase();
         let of_task = |name: &str| self.tasks.projects().into_iter().any(|p| same(p, name));
         let typed = self.compose_line().and_then(|line| self.draft(line).project);
-        project.filter(|name| typed.as_ref() == Some(name) || of_task(name) || self.project_named(name).is_none())
+        project.filter(|name| typed.as_ref() == Some(name) || of_task(name) || self.tagged(name).is_none())
     }
 
-    /// Whether `row`, of a list of the box, is a project only the notes name (`project_told`).
+    /// Whether `row`, of a list of the box, is a project only the notes, or `config.ts`, name (`project_told`), or a tag for `^`.
     pub(crate) fn notes_alone(&self, row: &crate::complete::Row) -> bool {
-        row.kind == "project" && self.project_told(Some(row.name.clone())).is_none()
+        row.kind == TAG || row.kind == "project" && self.project_told(Some(row.name.clone())).is_none()
     }
 
     /// The dropdown as the socket's state gives it (`told`).
@@ -681,22 +806,24 @@ impl crate::model::Model {
     /// The section's +, or New Project: the section shows, with a field for the name; or the shell makes
     /// an idea's page or asks for a folder.
     pub(crate) fn project_add(&mut self, add: Add, effects: &mut Vec<crate::Effect>) {
+        use crate::inline_input::InlineInput;
         if !self.projects.on {
             return;
         }
-        let area = match add {
-            Add::Project => false,
-            Add::Area => true,
+        let named = |area| InlineInput::Project { area, set: None, text: crate::edit::Field::new("", MAX_NAME) };
+        let input = match add {
+            Add::Project => named(false),
+            Add::Area => named(true),
+            Add::Todo => InlineInput::Todo { text: crate::edit::Field::new("", crate::todo::MAX_WORDS) },
             Add::Idea => return effects.push(crate::Effect::IdeaNew),
             Add::Folder => return effects.push(crate::Effect::PickNotesFolder),
         };
         self.name_over_talk(effects);
-        if self.mark_input_may_start() {
+        if self.inline_may_start() {
             if self.sidebar() != Some(crate::Section::Projects) {
                 self.act(crate::Action::ToggleSection { section: crate::Section::Projects }, effects);
             }
-            let text = crate::edit::Field::new("", MAX_NAME);
-            self.mark_input = Some(crate::marks::MarkInput::Project { area, set: None, text });
+            self.inline_input = Some(input);
         }
     }
 
@@ -704,7 +831,7 @@ impl crate::model::Model {
     pub(crate) fn project_submit(&mut self, area: bool, title: &str, effects: &mut Vec<crate::Effect>) {
         let title = title.trim().to_string();
         if title.is_empty() {
-            self.mark_input = None;
+            self.inline_input = None;
             return;
         }
         let Some(name) = folder_of(&title) else {
@@ -715,7 +842,7 @@ impl crate::model::Model {
         if self.project_named(&name).is_some() {
             return effects.push(crate::Effect::Notice { text: NAME_TAKEN.into() });
         }
-        self.mark_input = None;
+        self.inline_input = None;
         effects.push(crate::Effect::ProjectMake { area, name, title });
     }
 
@@ -735,12 +862,19 @@ impl crate::model::Model {
 
     /// The section closed under the name being typed, or its row gone: the typing ends.
     pub(crate) fn settle_project_name(&mut self) {
-        let Some(crate::marks::MarkInput::Project { set, .. }) = &self.mark_input else { return };
+        let closed = self.sidebar() != Some(crate::Section::Projects);
+        // Nor do the to-dos ticked while it was open stay.
+        if closed {
+            self.projects.todos.ticked.clear();
+        }
+        let set = match &self.inline_input {
+            Some(crate::inline_input::InlineInput::Project { set, .. }) => set,
+            Some(crate::inline_input::InlineInput::Todo { .. }) => &None,
+            _ => return,
+        };
         let row = |path: &String| crate::list::ListRow::ProjectEntry(path.clone());
-        if self.sidebar() != Some(crate::Section::Projects)
-            || set.as_ref().is_some_and(|(path, _)| !self.list_rows().contains(&row(path)))
-        {
-            self.mark_input = None;
+        if closed || set.as_ref().is_some_and(|(path, _)| !self.list_rows().contains(&row(path))) {
+            self.inline_input = None;
         }
     }
 
@@ -751,7 +885,7 @@ impl crate::model::Model {
             self.put_compose_aside();
         }
         self.name_over_talk(effects);
-        let Some(front) = self.projects.entry(&path).map(|p| &p.front).filter(|_| self.mark_input_may_start()) else {
+        let Some(front) = self.projects.entry(&path).map(|p| &p.front).filter(|_| self.inline_may_start()) else {
             return;
         };
         let now = match key {
@@ -760,7 +894,8 @@ impl crate::model::Model {
             Key::Link => None,
         };
         let text = crate::edit::Field::new(&now.unwrap_or_default(), crate::links::MAX_LINK);
-        self.mark_input = Some(crate::marks::MarkInput::Project { area: false, set: Some((path, key)), text });
+        self.inline_input =
+            Some(crate::inline_input::InlineInput::Project { area: false, set: Some((path, key)), text });
     }
 
     /// ↵ on it: written in the note. What cannot be read stays to fix; no link typed ends it.
@@ -768,14 +903,14 @@ impl crate::model::Model {
         // Nor one its note says that could not be read: the field did not show it.
         let unread = self.projects.entry(path).is_some_and(|p| p.front.unread.contains(&key.key()));
         if typed.trim().is_empty() && (key == Key::Link || unread) {
-            self.mark_input = None;
+            self.inline_input = None;
             return;
         }
         let today = ((self.now / 1_000) as i64 + self.zone.at(self.now)).div_euclid(86_400);
         match key.typed(typed, today) {
             Ok(set) => {
                 if self.project_set(path, set, effects) {
-                    self.mark_input = None;
+                    self.inline_input = None;
                 }
             }
             Err(why) => effects.push(crate::Effect::Notice { text: why.into() }),
@@ -811,6 +946,9 @@ impl crate::model::Model {
     /// The file `ProjectOpen` opens for `path`, and what it is of, now used: an idea or a file listed is
     /// itself, a folder its note.
     pub(crate) fn project_file(&self, path: &str) -> Option<(String, String)> {
+        if self.projects.todos.note.as_deref() == Some(path) {
+            return Some((path.to_string(), path.to_string()));
+        }
         // By its note too: that row shows before the folder is read.
         let own = |p: &&Project| p.path == path || p.note.as_deref() == Some(path);
         if let Some(top) = self.projects.ideas.iter().chain(self.projects.tops()).find(own) {
@@ -846,37 +984,25 @@ impl crate::model::Model {
         }
     }
 
-    /// A project's +: the box as ⌘N opens it, with that project picked unless a line kept in it has one, and
+    /// A project's +: the box as ⌘N opens it, with that project picked, whichever a line kept in it had, and
     /// the first listed repository it links, unless that line says where.
     pub(crate) fn project_new_task(&mut self, path: &str, effects: &mut Vec<crate::Effect>) {
-        let open = crate::Action::OpenCompose { text: String::new() };
-        if self.projects.entry(path).is_none() || self.capture.is_some() || self.waits(&open).is_some() {
-            return;
-        }
-        self.act(open, effects);
-        let Some(choices) = self.compose_choices() else { return };
-        // As its picker spells it: a task's `Atlas` stands for the folder `atlas`.
-        let name = crate::focus::project_name(path).to_lowercase();
-        match choices.project {
-            None => {
-                let mut names = self.project_names().into_iter().map(|row| row.name);
-                self.compose_pick('#', names.find(|listed| listed.to_lowercase() == name));
-            }
-            // Another project's line is not placed by this one's links.
-            Some(kept) if kept.to_lowercase() != name => return,
-            Some(_) => {}
-        }
-        if let Some(repo) = self.project_repo(path).filter(|_| !self.compose_place_said()) {
-            self.compose_pick('>', Some(repo));
+        if self.projects.entry(path).is_some() && self.task_box(effects) {
+            self.project_over(crate::focus::project_name(path), self.project_repo(path));
         }
     }
 
     /// The first repository or worktree in Repos that the project at `path` links, as the box picks it.
-    fn project_repo(&self, path: &str) -> Option<String> {
+    pub(crate) fn project_repo(&self, path: &str) -> Option<String> {
         self.projects.entry(path)?.front.links.iter().find_map(|link| match &link.place {
             To::Folder(path) if self.repo_listed(path) => Some(self.place_key(path)),
             _ => None,
         })
+    }
+
+    /// Nothing in the section, and its notes were read: no project, no to-do.
+    pub fn projects_empty(&self) -> bool {
+        !self.projects.unread && self.project_headings().is_empty() && self.projects.todos.groups().is_empty()
     }
 
     /// List mode's rows: each heading, then its rows unless it is folded; under an unfolded one its
@@ -884,7 +1010,7 @@ impl crate::model::Model {
     pub(crate) fn project_list_rows(&self) -> Vec<crate::list::ListRow> {
         use crate::list::ListRow;
         let open = self.open_projects();
-        let mut rows = Vec::new();
+        let mut rows = self.todo_list_rows();
         for (group, projects) in self.project_headings() {
             rows.push(ListRow::ProjectGroup(group));
             for project in projects.into_iter().filter(|_| !self.projects.is_folded(group)) {
@@ -974,10 +1100,17 @@ fn past_front(text: &str) -> impl Iterator<Item = &str> {
 /// The first ATX heading's words, past a front matter block (`---` … `---` at the top) and
 /// outside fenced code.
 fn first_heading(text: &str) -> Option<String> {
-    let lines = past_front(text);
+    plain_lines(text).find_map(|(_, line)| heading(line.trim_start()).map(str::to_string))
+}
+
+/// The lines past a front matter block and outside fenced code, each with its place in `text`.
+pub(crate) fn plain_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    // A `---` never closed is a rule.
+    let closed = text.lines().skip(1).any(|line| line.trim_end() == "---");
+    let front = if closed { text.lines().count() - past_front(text).count() } else { 0 };
     // The open fence's character and length: only a run as long of it closes it.
     let mut fence: Option<(char, usize)> = None;
-    for line in lines {
+    text.lines().enumerate().skip(front).filter(move |(_, line)| {
         let line = line.trim_start();
         let mark = line.chars().next().filter(|c| *c == '`' || *c == '~');
         let run = mark.map_or(0, |c| line.chars().take_while(|x| *x == c).count());
@@ -986,18 +1119,12 @@ fn first_heading(text: &str) -> Option<String> {
             (Some((open, len)), Some(c)) if c == open && run >= len && line[run..].trim().is_empty() => fence = None,
             _ => {}
         }
-        if fence.is_some() || run >= 3 {
-            continue;
-        }
-        if let Some(words) = heading(line) {
-            return Some(words.to_string());
-        }
-    }
-    None
+        fence.is_none() && run < 3
+    })
 }
 
 /// `line`'s words if it is an ATX heading, `# ` to `###### `.
-fn heading(line: &str) -> Option<&str> {
+pub(crate) fn heading(line: &str) -> Option<&str> {
     let hashes = line.chars().take_while(|c| *c == '#').count();
     let rest = &line[hashes..];
     let heads = (1..=6).contains(&hashes) && (rest.is_empty() || rest.starts_with([' ', '\t']));
@@ -1035,7 +1162,7 @@ mod tests {
     /// A model with a notes folder, nothing in it.
     fn empty_notes() -> crate::Model {
         let mut m = crate::Model::default();
-        let set = crate::Action::SetProjects { on: true, listed: vec![], areas: vec![], ideas: None };
+        let set = crate::Action::SetProjects { unread: false, on: true, listed: vec![], areas: vec![], ideas: None };
         m.update(set.sent_by(crate::Origin::System));
         m
     }
@@ -1044,7 +1171,27 @@ mod tests {
         use crate::edit::Edit;
         m.update(crate::Action::FieldEdit { edit: Edit::SelectAll });
         m.update(crate::Action::FieldEdit { edit: Edit::Insert(name.into()) });
-        m.update(crate::Action::MarkSubmit)
+        m.update(crate::Action::InlineSubmit)
+    }
+
+    /// Its four ways to start are rows: the one list mode is on stays through a read of the same nothing and
+    /// a to-do begun and left. Notes that could not be read have none.
+    #[test]
+    fn an_empty_section_keeps_its_row() {
+        use crate::{Action, Origin, Section};
+        let mut m = empty_notes();
+        let set = |unread| Action::SetProjects { on: true, unread, listed: vec![], areas: vec![], ideas: None };
+        m.update(Action::ToggleSection { section: Section::Projects }.sent_by(Origin::User));
+        assert_eq!((m.list_rows().len(), m.empty_selected()), (super::EMPTY_ROWS, Some(0)));
+        m.update(Action::ListMove { delta: 2 });
+        m.update(set(false).sent_by(Origin::System));
+        assert_eq!(m.empty_selected(), Some(2), "read again, still nothing");
+        m.update(Action::ProjectAdd { add: super::Add::Todo });
+        assert!(m.inline_input.is_some());
+        m.update(Action::InlineCancel);
+        assert_eq!((m.inline_input.is_some(), m.empty_selected()), (false, Some(2)));
+        m.update(set(true).sent_by(Origin::System));
+        assert!(m.list_rows().is_empty(), "what is not drawn is no row");
     }
 
     #[test]
@@ -1056,9 +1203,9 @@ mod tests {
         assert!(m.field_hidden(), "a title is never in the state");
         // One no task could name stays to fix.
         let said = name_it(&mut m, "2027");
-        assert!(matches!(&said[..], [Effect::Notice { .. }]) && m.mark_input.is_some(), "{said:?}");
+        assert!(matches!(&said[..], [Effect::Notice { .. }]) && m.inline_input.is_some(), "{said:?}");
         let make = Effect::ProjectMake { area: false, name: "offline-sync".into(), title: "Offline sync".into() };
-        assert!(name_it(&mut m, " Offline sync ").contains(&make) && m.mark_input.is_none());
+        assert!(name_it(&mut m, " Offline sync ").contains(&make) && m.inline_input.is_none());
         let note = "/n/projects/offline-sync/README.md";
         let made = Project { note: Some(note.into()), ..project("/n/projects/offline-sync", "Offline sync", 1) };
         m.update(Action::ProjectMade { area: false, project: made, stamp: Some([1, 0, 1]) });
@@ -1068,17 +1215,17 @@ mod tests {
         assert!(m.projects.open.contains("/n/projects/offline-sync"));
         // An area of that name is refused: a task's tag is of one of them.
         m.update(Action::ProjectAdd { add: Add::Area });
-        assert!(matches!(&name_it(&mut m, "offline sync")[..], [Effect::Notice { .. }]) && m.mark_input.is_some());
+        assert!(matches!(&name_it(&mut m, "offline sync")[..], [Effect::Notice { .. }]) && m.inline_input.is_some());
         // The section closed: so is the field. Nothing typed makes nothing.
         m.update(Action::ToggleSection { section: Section::Projects });
-        assert!(m.mark_input.is_none());
+        assert!(m.inline_input.is_none());
         m.update(Action::ProjectAdd { add: Add::Area });
-        assert!(m.update(Action::MarkSubmit).is_empty() && m.mark_input.is_none());
+        assert!(m.update(Action::InlineSubmit).is_empty() && m.inline_input.is_none());
         // A client starts none, nor types or keeps one.
         m.update(Action::ProjectAdd { add: Add::Area }.sent_by(Origin::Socket));
-        assert!(m.mark_input.is_none());
+        assert!(m.inline_input.is_none());
         m.update(Action::ProjectAdd { add: Add::Project });
-        assert!(m.update(Action::MarkSubmit.sent_by(Origin::Socket)).is_empty() && m.mark_input.is_some());
+        assert!(m.update(Action::InlineSubmit.sent_by(Origin::Socket)).is_empty() && m.inline_input.is_some());
     }
 
     #[test]
@@ -1091,7 +1238,7 @@ mod tests {
         let mut sync = Project { note: Some(format!("{PATH}/README.md")), ..project(PATH, "Sync", 1) };
         (sync.front.priority, sync.front.due) = (Some(2), Some(20_000));
         let set = |listed: Vec<Project>| {
-            Action::SetProjects { on: true, listed, areas: vec![], ideas: None }.sent_by(Origin::System)
+            Action::SetProjects { unread: false, on: true, listed, areas: vec![], ideas: None }.sent_by(Origin::System)
         };
         m.update(set(vec![sync.clone()]));
         m.update(Action::ToggleSection { section: Section::Projects });
@@ -1114,23 +1261,23 @@ mod tests {
         choose(&mut m, 2);
         assert_eq!(m.field().map(|(_, text)| text.text().to_string()), Some(iso(20_000)));
         assert!(m.field_hidden() && !serde_json::to_string(&m).unwrap().contains("sync"));
-        assert!(matches!(&name_it(&mut m, "soon")[..], [Effect::Notice { .. }]) && m.mark_input.is_some());
+        assert!(matches!(&name_it(&mut m, "soon")[..], [Effect::Notice { .. }]) && m.inline_input.is_some());
         assert_eq!(name_it(&mut m, "2027-01-15"), [write(Set::Due(Some(20_833)))]);
         choose(&mut m, 3);
         assert_eq!(name_it(&mut m, "~/code/app"), [write(Set::Link("~/code/app".into()))]);
         choose(&mut m, 3);
-        assert!(m.update(Action::MarkSubmit).is_empty() && m.mark_input.is_none());
+        assert!(m.update(Action::InlineSubmit).is_empty() && m.inline_input.is_none());
         // One its note says that could not be read is not taken for none.
         let mut odd = sync.clone();
         odd.front = Front { unread: vec!["due"], ..Front::default() };
         m.update(set(vec![odd]));
         choose(&mut m, 2);
-        assert!(m.update(Action::MarkSubmit).is_empty() && m.mark_input.is_none());
+        assert!(m.update(Action::InlineSubmit).is_empty() && m.inline_input.is_none());
         // Its row gone: so is the field.
         choose(&mut m, 0);
-        assert!(m.mark_input.is_some());
+        assert!(m.inline_input.is_some());
         m.update(set(vec![]));
-        assert!(m.mark_input.is_none());
+        assert!(m.inline_input.is_none());
         // A folder whose note is only its last page gets a README of its own, unless that page says something.
         let page = Project { note: Some("/n/projects/x/log.md".into()), ..project("/n/projects/x", "x", 1) };
         assert_eq!(page.front_note(), "/n/projects/x/README.md");
@@ -1149,17 +1296,17 @@ mod tests {
         use crate::{Action, Effect};
         let mut m = empty_notes();
         m.update(Action::ToggleSection { section: crate::Section::Projects });
-        for (at, effect) in [(2, Effect::IdeaNew), (3, Effect::PickNotesFolder)] {
+        for (at, effect) in [(2, Effect::IdeaNew), (4, Effect::PickNotesFolder)] {
             m.update(Action::RowMenu { row: MenuOf::ProjectsAdd, dots: None, keys: false });
             assert_eq!(m.update(Action::RowMenuChoose { index: Some(at) }), [effect]);
         }
         m.update(Action::RowMenu { row: MenuOf::ProjectsAdd, dots: None, keys: false });
         m.update(Action::RowMenuChoose { index: Some(1) });
-        assert!(matches!(m.mark_input, Some(crate::marks::MarkInput::Project { area: true, .. })));
+        assert!(matches!(m.inline_input, Some(crate::inline_input::InlineInput::Project { area: true, .. })));
         // A client's change of section would end the typing: the rest would go to a terminal.
         m.update(Action::ToggleSection { section: crate::Section::Tasks }.sent_by(crate::Origin::Socket));
         m.update(Action::CloseSidebar.sent_by(crate::Origin::Socket));
-        assert!(m.mark_input.is_some() && m.sidebar() == Some(crate::Section::Projects));
+        assert!(m.inline_input.is_some() && m.sidebar() == Some(crate::Section::Projects));
     }
 
     /// Review: with the keyboard in the new-task box, New project did nothing and said nothing.
@@ -1175,8 +1322,8 @@ mod tests {
         assert_eq!(m.mode(), Mode::Compose);
         m.update(Action::RowMenu { row: MenuOf::ProjectsAdd, dots: None, keys: false });
         m.update(Action::RowMenuChoose { index: Some(0) });
-        assert!(m.mark_input.is_some(), "the box in the way");
-        m.update(Action::MarkCancel);
+        assert!(m.inline_input.is_some(), "the box in the way");
+        m.update(Action::InlineCancel);
         m.update(Action::OpenCompose { text: String::new() });
         assert_eq!(m.compose_line().map(String::as_str), Some("half"));
         m.update(Action::CloseCompose);
@@ -1292,7 +1439,10 @@ mod tests {
         m.update(open.clone());
         assert!(!m.sections().contains(&Section::Projects) && m.sidebar().is_none());
         let listed = vec![project("/p/old", "Old", 1), project("/p/new", "New", 2)];
-        m.update(Action::SetProjects { on: true, listed, areas: Vec::new(), ideas: None }.sent_by(Origin::System));
+        m.update(
+            Action::SetProjects { unread: false, on: true, listed, areas: Vec::new(), ideas: None }
+                .sent_by(Origin::System),
+        );
         assert_eq!(m.sections()[..3], [Section::Repos, Section::Projects, Section::Tasks]);
         m.update(open.clone());
         assert_eq!(m.sidebar(), Some(Section::Projects));
@@ -1301,7 +1451,7 @@ mod tests {
         assert_eq!(m.list_rows(), rows);
         // The setting gone: the section closes.
         m.update(
-            Action::SetProjects { on: false, listed: Vec::new(), areas: Vec::new(), ideas: None }
+            Action::SetProjects { unread: false, on: false, listed: Vec::new(), areas: Vec::new(), ideas: None }
                 .sent_by(Origin::System),
         );
         assert!(m.sidebar().is_none() && !m.sections().contains(&Section::Projects));
@@ -1316,7 +1466,10 @@ mod tests {
         let mut noted = project("/p/a", "A", 10);
         noted.note = Some("/p/a/README.md".into());
         let listed = vec![noted, project("/p/b", "B", 30)];
-        m.update(Action::SetProjects { on: true, listed, areas: Vec::new(), ideas: None }.sent_by(Origin::System));
+        m.update(
+            Action::SetProjects { unread: false, on: true, listed, areas: Vec::new(), ideas: None }
+                .sent_by(Origin::System),
+        );
         m.update(Action::Tick { now: 50 }.sent_by(Origin::System));
         // No note: nothing opens, nothing is written.
         assert_eq!(m.update(Action::ProjectOpen { path: "/p/b".into(), axis: crate::Axis::Right }), []);
@@ -1348,7 +1501,7 @@ mod tests {
         m.update(Action::Tick { now }.sent_by(Origin::System));
         let listed = vec![old("old"), old("placed"), old("focused"), project("/n/projects/new", "new", now - 1)];
         let areas = vec![project("/n/areas/ci.md", "CI", 1)];
-        m.update(Action::SetProjects { on: true, listed, areas, ideas: None }.sent_by(Origin::System));
+        m.update(Action::SetProjects { unread: false, on: true, listed, areas, ideas: None }.sent_by(Origin::System));
         m.projects.placed = vec!["/n/projects/placed".into()];
         let area = crate::focus::Area { name: "F".into(), projects: vec!["Focused".into()], repos: Vec::new() };
         m.update(Action::SetWeek { week: "2026-W48".into() }.sent_by(Origin::System));
@@ -1401,7 +1554,7 @@ mod tests {
         let listed =
             vec![project("/n/projects/atlas", "Atlas launch", 2), project("/n/projects/beacon.md", "Beacon", 1)];
         let areas = vec![project("/n/areas/ci.md", "CI", 1)];
-        m.update(Action::SetProjects { on: true, listed, areas, ideas: None }.sent_by(Origin::System));
+        m.update(Action::SetProjects { unread: false, on: true, listed, areas, ideas: None }.sent_by(Origin::System));
         assert!(m.compose_offers_project());
         m.update(Action::ComposePicker { mark: Some('#') });
         let names: Vec<String> = m.picker_menu().unwrap().rows.into_iter().map(|row| row.name).collect();
@@ -1418,7 +1571,10 @@ mod tests {
         let mut atlas = project("/n/projects/atlas", "Atlas launch", 1);
         atlas.note = Some("/n/projects/atlas/README.md".into());
         let listed = vec![atlas, project("/n/projects/beacon.md", "Beacon", 1)];
-        m.update(Action::SetProjects { on: true, listed, areas: Vec::new(), ideas: None }.sent_by(Origin::System));
+        m.update(
+            Action::SetProjects { unread: false, on: true, listed, areas: Vec::new(), ideas: None }
+                .sent_by(Origin::System),
+        );
         for (title, state) in [("build", State::Running), ("question", State::NeedsYou), ("shipped", State::Done)] {
             m.tasks.add(title.into(), 2, state);
         }
@@ -1451,13 +1607,14 @@ mod tests {
         let mut read = m.projects.listed.clone();
         (read[1].modified, read[1].title) = (3 * QUIET_AFTER_MS, "Aardvark".into());
         m.update(
-            Action::SetProjects { on: true, listed: read.clone(), areas: Vec::new(), ideas: None }
+            Action::SetProjects { unread: false, on: true, listed: read.clone(), areas: Vec::new(), ideas: None }
                 .sent_by(Origin::System),
         );
         assert_eq!((m.list_row(), m.list), (row, Some(5)));
         read[1].modified = 1;
         m.update(
-            Action::SetProjects { on: true, listed: read, areas: Vec::new(), ideas: None }.sent_by(Origin::System),
+            Action::SetProjects { unread: false, on: true, listed: read, areas: Vec::new(), ideas: None }
+                .sent_by(Origin::System),
         );
         // Folded with a task under it selected: the project is.
         m.list = Some(3);
@@ -1503,12 +1660,14 @@ mod tests {
             Project { note: Some("/n/projects/atlas/README.md".into()), ..project("/n/projects/atlas", "A", 2) };
         let alone = |path: &str| Project { note: Some(path.into()), ..project(path, "B", 1) };
         let listed = vec![atlas, alone("/n/projects/beacon.md")];
-        m.update(Action::SetProjects { on: true, listed, areas: vec![], ideas: None }.sent_by(Origin::System));
+        m.update(
+            Action::SetProjects { unread: false, on: true, listed, areas: vec![], ideas: None }.sent_by(Origin::System),
+        );
         let read = |m: &mut crate::Model, dirs: &[(&str, &[(&str, bool)])]| {
             let file = |(name, folder): &(&str, bool)| File { name: name.to_string(), folder: *folder };
             let files = dirs.iter().map(|(dir, files)| (dir.to_string(), files.iter().map(file).collect())).collect();
             let resources = vec![alone("/n/resources/style.md")];
-            m.update(Action::SetNotesFiles { resources, files }.sent_by(Origin::System));
+            m.update(Action::SetNotesFiles { dir: None, resources, files }.sent_by(Origin::System));
         };
         read(&mut m, &[]);
         m.update(Action::ToggleSection { section: Section::Projects });
@@ -1571,7 +1730,7 @@ mod tests {
         m.update(Action::Tick { now: 2 * QUIET_AFTER_MS }.sent_by(Origin::System));
         let listed = vec![project("/n/projects/Q4 plans", "Plans", 1), project("/n/projects/atlas", "Atlas", 1)];
         let areas = vec![project("/n/areas/atlas.md", "Atlas too", 1)];
-        m.update(Action::SetProjects { on: true, listed, areas, ideas: None }.sent_by(Origin::System));
+        m.update(Action::SetProjects { unread: false, on: true, listed, areas, ideas: None }.sent_by(Origin::System));
         let id = m.tasks.add("question".into(), 2, State::NeedsYou);
         m.tasks.tag(id, Some("atlas".into()), None);
         m.update(Action::RowSnooze { id, until: 3 * QUIET_AFTER_MS });
@@ -1583,10 +1742,10 @@ mod tests {
         m.update(Action::ProjectNewTask { path: "/n/projects/Q4 plans".into() });
         assert_eq!(m.compose_line().map(String::as_str), Some("fix zoom"));
         assert_eq!(m.compose_choices().and_then(|c| c.project).as_deref(), Some("Q4 plans"));
-        // One that has a project keeps it.
+        // One that has a project takes the one pressed, as a group's + in Tasks.
         m.put_compose_aside();
         m.update(Action::ProjectNewTask { path: "/n/projects/atlas".into() });
-        assert_eq!(m.compose_choices().and_then(|c| c.project).as_deref(), Some("Q4 plans"));
+        assert_eq!(m.compose_choices().and_then(|c| c.project).as_deref(), Some("atlas"));
         m.update(Action::ComposePicker { mark: Some('#') });
         let names: Vec<String> = m.picker_told().unwrap().rows.into_iter().map(|row| row.name).collect();
         assert_eq!(names, ["no project", "atlas"]);
@@ -1599,7 +1758,9 @@ mod tests {
         let (listed, ideas) =
             (vec![project("/n/projects/atlas", "Atlas", 1)], vec![project("/n/raw/ideas/i.md", "I", 2)]);
         let ideas = Some(("/n/raw/ideas".to_string(), ideas));
-        m.update(Action::SetProjects { on: true, listed, areas: Vec::new(), ideas }.sent_by(Origin::System));
+        m.update(
+            Action::SetProjects { unread: false, on: true, listed, areas: Vec::new(), ideas }.sent_by(Origin::System),
+        );
         m.update(Action::OpenCompose { text: String::new() });
         let names: Vec<String> = m.project_names().into_iter().map(|row| row.name).collect();
         assert_eq!(names, ["atlas"]);
@@ -1614,7 +1775,10 @@ mod tests {
         let fresh = || {
             let mut m = Model::default();
             let listed = vec![project("/n/projects/launch.md", "Launch", 1)];
-            m.update(Action::SetProjects { on: true, listed, areas: Vec::new(), ideas: None }.sent_by(Origin::System));
+            m.update(
+                Action::SetProjects { unread: false, on: true, listed, areas: Vec::new(), ideas: None }
+                    .sent_by(Origin::System),
+            );
             m
         };
         let told = |m: &Model| (m.dropdown_told(), m.compose_status_told());
@@ -1677,12 +1841,12 @@ mod tests {
         let top = "/n/projects/atlas";
         let mut m = Model::default();
         let (listed, areas) = (vec![project(top, "Atlas", 1)], vec![]);
-        m.update(Action::SetProjects { on: true, listed, areas, ideas: None }.sent_by(Origin::System));
+        m.update(Action::SetProjects { unread: false, on: true, listed, areas, ideas: None }.sent_by(Origin::System));
         m.update(Action::ToggleSection { section: Section::Projects });
         m.update(Action::ProjectUnfold { path: top.into() });
         let holds = ["a.md", "b.md", "c.md"].map(|name| File { name: name.into(), folder: false }).to_vec();
         let files = BTreeMap::from([(top.to_string(), holds)]);
-        m.update(Action::SetNotesFiles { resources: vec![], files }.sent_by(Origin::System));
+        m.update(Action::SetNotesFiles { dir: None, resources: vec![], files }.sent_by(Origin::System));
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         let terminal = m.focused.unwrap();
         let open = |m: &mut Model, name: &str, axis| {
@@ -1731,7 +1895,7 @@ mod tests {
             let mut m = Model::default();
             m.repos = vec![repo("api"), repo("web")];
             m.update(
-                Action::SetProjects { on: true, listed: listed.clone(), areas: vec![], ideas: None }
+                Action::SetProjects { unread: false, on: true, listed: listed.clone(), areas: vec![], ideas: None }
                     .sent_by(crate::Origin::System),
             );
             m
@@ -1751,15 +1915,52 @@ mod tests {
             m.put_compose_aside();
             assert_eq!(plus(&mut m, "app").as_deref(), kept);
         }
-        // Its words stay as typed: `>out` names no repository, `#bare` is another project's.
-        let lines =
-            [("log to >out here", None), ("fix >api", Some("api")), ("fix #bare", None), ("fix #app", Some("web"))];
-        for (line, place) in lines {
+        // Its words stay as typed: `>out` names no repository. Its project is the one pressed.
+        let lines = [
+            ("log to >out here", "log to >out here", None),
+            ("fix >api", "fix >api", Some("api")),
+            ("fix #bare", "fix ", Some("web")),
+            ("fix #app", "fix ", Some("web")),
+        ];
+        for (line, left, place) in lines {
             let mut m = new();
             m.update(Action::OpenCompose { text: line.into() });
             m.put_compose_aside();
-            assert_eq!((plus(&mut m, "app").as_deref(), m.compose_line().map(String::as_str)), (place, Some(line)));
+            assert_eq!((plus(&mut m, "app").as_deref(), m.compose_line().map(String::as_str)), (place, Some(left)));
+            assert_eq!(m.compose_draft().and_then(|draft| draft.project).as_deref(), Some("app"));
         }
+        // By its name, from a section of `config.ts`: the project, though a repository has that name too.
+        let mut m = new();
+        m.repos.push(repo("app"));
+        m.update(Action::OpenCompose { text: "fix zoom".into() });
+        m.by_user = true;
+        for (name, place) in [("app", Some("web")), ("made-now", None)] {
+            m.tag_new_task(name);
+            let draft = m.compose_draft().unwrap();
+            assert_eq!((draft.project.as_deref(), draft.repo.as_deref()), (Some(name), place));
+        }
+        // With the box open, as a group's +.
+        let mut m = new();
+        m.update(Action::OpenCompose { text: "fix #bare".into() });
+        assert_eq!((plus(&mut m, "app").as_deref(), m.compose_line().map(String::as_str)), (Some("web"), Some("fix ")));
+        // A line a client wrote is not offered the notes' names: it keeps its project, and its place.
+        let mut m = new();
+        m.update(Action::OpenCompose { text: "fix #bare".into() }.sent_by(crate::Origin::Socket));
+        m.put_compose_aside();
+        assert_eq!((plus(&mut m, "app"), m.compose_line().map(String::as_str)), (None, Some("fix #bare")));
+        // But its own project is offered, with its repository; another's + then leaves both.
+        let mut m = new();
+        m.update(Action::OpenCompose { text: "fix #app".into() }.sent_by(crate::Origin::Socket));
+        m.put_compose_aside();
+        for name in ["app", "bare"] {
+            assert_eq!(plus(&mut m, name).as_deref(), Some("web"), "{name}");
+            assert_eq!(m.compose_draft().and_then(|draft| draft.project).as_deref(), Some("app"));
+        }
+        // The repository one + brought goes with the next.
+        let mut m = new();
+        plus(&mut m, "app");
+        m.put_compose_aside();
+        assert_eq!(plus(&mut m, "bare"), None);
     }
 
     #[test]
@@ -1781,12 +1982,33 @@ mod tests {
                 m.repos = vec![repo("/work/app", vec![]), repo("/oss/app", vec![tree.clone()])];
                 let mut app = project("/n/projects/atlas", "Atlas", 1);
                 app.front.links = vec![NoteLink { text: "~/a".into(), place: To::Folder(linked.into()) }];
-                let set = Action::SetProjects { on: true, listed: vec![app], areas: vec![], ideas: None };
+                let set =
+                    Action::SetProjects { unread: false, on: true, listed: vec![app], areas: vec![], ideas: None };
                 m.update(set.sent_by(crate::Origin::System));
                 m.update(Action::ProjectNewTask { path: "/n/projects/atlas".into() });
                 assert_eq!(m.compose_draft().and_then(|draft| draft.repo).as_deref(), Some(linked));
             }
         }
+    }
+
+    #[test]
+    fn agents_are_told_each_projects_name_and_note_never_its_title() {
+        use crate::model::{Action, Model, Origin};
+        let mut atlas = project("/n/projects/atlas", "A private title", 1);
+        (atlas.note, atlas.front.priority, atlas.front.due) =
+            (Some("/n/projects/atlas/README.md".into()), Some(1), Some(20_833));
+        let areas = vec![project("/n/areas/ci", "CI", 1)];
+        let mut m = Model::default();
+        m.update(
+            Action::SetProjects { unread: false, on: true, listed: vec![atlas], areas, ideas: None }
+                .sent_by(Origin::System),
+        );
+        let told = serde_json::to_value(m.projects_told()).unwrap();
+        let want = serde_json::json!([
+            { "name": "atlas", "priority": 1, "due": "2027-01-15", "note": "/n/projects/atlas/README.md" },
+            { "name": "ci", "area": true, "note": "/n/areas/ci" },
+        ]);
+        assert_eq!(told, want);
     }
 
     #[test]
@@ -1800,7 +2022,10 @@ mod tests {
         let mut ci = project("/n/areas/ci.md", "CI", 1);
         ci.note = Some(ci.path.clone());
         let listed = vec![atlas, project("/n/projects/bare", "bare", 1)];
-        m.update(Action::SetProjects { on: true, listed, areas: vec![ci], ideas: None }.sent_by(Origin::System));
+        m.update(
+            Action::SetProjects { unread: false, on: true, listed, areas: vec![ci], ideas: None }
+                .sent_by(Origin::System),
+        );
         // The user's ⌘↵ on a line: what its agent is asked, and where.
         let start = |m: &mut Model, line: &str| {
             m.update(Action::OpenCompose { text: line.into() });
@@ -1933,7 +2158,7 @@ mod tests {
         let to = [To::Folder("/code/app".into()), To::File("/n/a.md".into()), To::Gone];
         app.front.links = to.into_iter().map(link).collect();
         let mut m = crate::model::Model::default();
-        let set = Action::SetProjects { on: true, listed: vec![app], areas: vec![], ideas: None };
+        let set = Action::SetProjects { unread: false, on: true, listed: vec![app], areas: vec![], ideas: None };
         m.update(set.sent_by(Origin::System));
         m.update(Action::ToggleSection { section: Section::Projects });
         // A lone file with a link unfolds to them.

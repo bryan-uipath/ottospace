@@ -1,0 +1,15 @@
+# Call mode's phone at the status bar's right end, before the ☕: grey in Auto with no call, its menu,
+# lit when On, crossed out when Off.
+{"cmd":"task_add","title":"Fix the retry loop","state":"running"}
+{"shot":"auto"}
+{"click":"status:call"}
+{"until":"row_menu.items","len":3}
+{"shot":"menu"}
+{"click":"row-menu:2"}
+{"until":"status_bar.call.on","is":true}
+{"shot":"on"}
+{"click":"status:call"}
+{"until":"row_menu.items","len":3}
+{"click":"row-menu:0"}
+{"until":"status_bar.call.mode","is":"off"}
+{"shot":"off"}

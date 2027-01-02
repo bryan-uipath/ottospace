@@ -7,7 +7,8 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::{fs, io};
 
 use ottospace_core::repos::{RepoDir, RepoDirs};
-use ottospace_core::settings::{Settings, expand_home, repos_of, with_repos};
+use ottospace_core::runner::RunnerId;
+use ottospace_core::settings::{PinnedRepo, RepoEntry, Settings, expand_home, repos_of, with_repos};
 use ottospace_core::tasks::Task;
 use ottospace_sessions::ConfigDirs;
 
@@ -76,7 +77,12 @@ pub type Stamp = (std::time::SystemTime, u64);
 /// `settings.json` as it is now, through a link. `None`: there is no folder in this run, no
 /// file, or not a small plain file (a pipe would hang the read).
 pub fn settings_stamp() -> Option<Stamp> {
-    let meta = fs::metadata(get().home.as_ref()?.join("settings.json")).ok()?;
+    stamp(&get().home.as_ref()?.join("settings.json"))
+}
+
+/// `settings_stamp` of `file`.
+pub fn stamp(file: &Path) -> Option<Stamp> {
+    let meta = fs::metadata(file).ok()?;
     (meta.is_file() && meta.len() <= 1_048_576).then(|| meta.modified().ok().map(|at| (at, meta.len()))).flatten()
 }
 
@@ -101,7 +107,7 @@ pub fn settings_path() -> Option<PathBuf> {
 /// that named no folder, or the file could not be made.
 pub fn settings_file() -> Result<PathBuf, String> {
     let (Some(home), Some(file)) = (settings_dir(), settings_path()) else {
-        return Err("no ottospace folder in this run".into());
+        return Err("no Taloplex folder in this run".into());
     };
     // A link, even to nowhere, is the user's: the editor follows it.
     if fs::symlink_metadata(&file).is_err() {
@@ -119,20 +125,20 @@ pub fn settings_file() -> Result<PathBuf, String> {
 /// else the settings' `repos` as the Repos section last changed them; none by default. Each as
 /// named and resolved (links, `..`) now: a link may point elsewhere since the start.
 pub fn repo_dirs() -> RepoDirs {
-    let resolved = |text: String, path: PathBuf, pinned: bool| {
+    let resolved = |text: &str, path: PathBuf| {
         let path = path.canonicalize().unwrap_or(path).to_string_lossy().into_owned();
-        RepoDir { text, path, pinned }
+        RepoDir::new(text, &path)
     };
     if let Some(list) = std::env::var_os("OTTOSPACE_REPOS") {
         let named = std::env::split_paths(&list).filter(|p| !p.as_os_str().is_empty());
-        let dirs = named.map(|p| resolved(p.to_string_lossy().into_owned(), p, false)).collect();
+        let dirs = named.map(|p| resolved(&p.to_string_lossy(), p.clone())).collect();
         return RepoDirs { dirs, fixed: true, worktrees: worktrees_dir(), clone: clone_dir() };
     }
     let changed = NAMED.lock().ok().and_then(|named| named.clone());
-    let settings = || get().settings.repos.iter().map(|entry| (entry.path().to_string(), entry.pinned())).collect();
-    let dirs = changed.unwrap_or_else(settings).into_iter().map(|(text, pinned)| {
-        let path = PathBuf::from(expand_home(&text, &user_home()));
-        resolved(text, path, pinned)
+    let dirs = changed.unwrap_or_else(|| get().settings.repos.clone()).into_iter().map(|entry| {
+        let path = PathBuf::from(expand_home(entry.path(), &user_home()));
+        let (pinned, max_running_tasks) = (entry.pinned(), entry.max_running_tasks());
+        RepoDir { pinned, max_running_tasks, ..resolved(entry.path(), path) }
     });
     let mut dirs = RepoDirs { dirs: dirs.collect(), fixed: false, worktrees: worktrees_dir(), clone: clone_dir() };
     dirs.settle();
@@ -190,12 +196,41 @@ pub fn notes_dir() -> Option<(PathBuf, bool)> {
     Some((std::path::absolute(dir).ok()?, named.is_none()))
 }
 
+/// `todo_note` as the settings have it.
+pub fn todo_pattern() -> Option<String> {
+    live().todo_note.clone().filter(|note| !note.trim().is_empty())
+}
+
+/// The to-do note on `day` (days since 1970), from the notes folder: `todo_note`, else `todo.md`.
+pub fn todo_note(day: i64) -> Result<String, &'static str> {
+    ottospace_core::todo::note_on(todo_pattern().as_deref().unwrap_or(ottospace_core::todo::DEFAULT), day)
+}
+
+/// Agents may read the user's to-dos and suggest one (`agents_todos`).
+pub fn agents_todos() -> bool {
+    live().agents_todos == Some(true)
+}
+
 /// The routines folder: `routines` in the ottospace folder, as an absolute path (a run works there).
 /// None in a test run with no folder of its own: nothing is read. None too in an instance that
 /// does not hold `routines.lock`: one instance on a home runs routines and keeps `routines.json`.
 pub fn routines_dir() -> Option<PathBuf> {
-    let home = get().home.as_ref()?;
-    routines_locked(home).then(|| std::path::absolute(home.join("routines")).ok()).flatten()
+    routines_locked(get().home.as_ref()?).then(routine_files).flatten()
+}
+
+/// The same folder in any instance: only to read what is in it.
+pub fn routine_files() -> Option<PathBuf> {
+    std::path::absolute(get().home.as_ref()?.join("routines")).ok()
+}
+
+/// The user's factory files: `<home>/factories`. None with no home.
+pub fn factories_dir() -> Option<PathBuf> {
+    std::path::absolute(get().home.as_ref()?.join("factories")).ok()
+}
+
+/// Where factories' logs are, a folder each: `<home>/factory-runs`, never in a repository. None with no home.
+pub fn factory_runs_dir() -> Option<PathBuf> {
+    std::path::absolute(get().home.as_ref()?.join("factory-runs")).ok()
 }
 
 /// The user's apps, a folder each: `<home>/apps`. None with no home.
@@ -267,15 +302,15 @@ pub fn skills_globals() -> Option<ottospace_routines::skills::Globals> {
     Some(ottospace_routines::skills::Globals { home: named("HOME"), claude: runners.claude, codex: runners.codex })
 }
 
-/// The settings' `repos` as the Repos section last changed them: each entry as named, and pinned.
-static NAMED: Mutex<Option<Vec<(String, bool)>>> = Mutex::new(None);
+/// The settings' `repos` as the Repos section last changed them.
+static NAMED: Mutex<Option<Vec<RepoEntry>>> = Mutex::new(None);
 
 /// The file's `repos` as it is now, for an act on the list to start from: an entry written by
 /// hand since the start stays. Not read (no file, not a list of entries): as before.
 pub fn reread_repos() {
     let Some(Ok(entries)) = settings_text().map(|text| repos_of(&text)) else { return };
     if let Ok(mut named) = NAMED.lock() {
-        *named = Some(entries.iter().map(|entry| (entry.path().to_string(), entry.pinned())).collect());
+        *named = Some(entries);
     }
 }
 
@@ -287,7 +322,11 @@ pub fn repo_roots() -> Vec<PathBuf> {
 /// The model's entries changed: later reads of the list look there.
 pub fn set_repo_roots(dirs: &RepoDirs) {
     if let Ok(mut named) = NAMED.lock() {
-        *named = Some(dirs.dirs.iter().map(|dir| (dir.text.clone(), dir.pinned)).collect());
+        let entry = |dir: &RepoDir| {
+            let (path, pinned, max_running_tasks) = (dir.text.clone(), dir.pinned, dir.max_running_tasks);
+            RepoEntry::Entry(PinnedRepo { path, pinned, max_running_tasks })
+        };
+        *named = Some(dirs.dirs.iter().map(entry).collect());
     }
 }
 
@@ -330,6 +369,12 @@ pub fn tasks_dir() -> Option<PathBuf> {
 /// for there. `None`: nothing is kept.
 pub fn materials_dir() -> Option<PathBuf> {
     Some(get().home.as_ref()?.join("materials"))
+}
+
+/// Where what agents did in the desktop's windows is kept for the user (`audit`): `audit` in the user's folder,
+/// private. `None`: none is kept (a test run that named no folder).
+pub fn audit_dir() -> Option<PathBuf> {
+    Some(get().home.as_ref()?.join("audit"))
 }
 
 /// Where tasks' evidence is kept: `evidence/<task>/` in the user's folder, private, each a copy
@@ -393,7 +438,7 @@ fn load_runs(dir: &Path, tasks: &mut [Task], numbers: &BTreeSet<u32>, now: std::
         let Some(id) = number else { continue };
         if let Some(task) = tasks.iter_mut().find(|task| task.id == id) {
             let bytes = crate::collect::read_plain(&path, 2 << 20).unwrap_or_default();
-            ottospace_core::dispatch::put_back(&mut task.runs, &bytes);
+            ottospace_core::dispatch::put_back(task, &bytes);
         } else if !numbers.contains(&id) {
             let written = fs::symlink_metadata(&path).and_then(|meta| meta.modified()).unwrap_or(now);
             if stale(written, written, now, std::time::Duration::from_secs(RUNS_DAYS * 24 * 60 * 60)) {
@@ -403,18 +448,23 @@ fn load_runs(dir: &Path, tasks: &mut [Task], numbers: &BTreeSet<u32>, now: std::
     }
 }
 
-/// Writes a task's private words, if its file has others; a dismissed task keeps none.
+/// Writes a task's private words and what waits in it, if its file has others; a dismissed task keeps none.
 fn save_runs(dir: &Path, task: &Task) -> io::Result<()> {
     let name = format!("{}.json", task.id);
     if task.dismissed {
         return removed(fs::remove_file(dir.join(name)));
     }
-    // None has words here: nothing to write, and nothing to put in place of a file not read.
-    if task.runs.iter().all(ottospace_core::dispatch::Run::bare) {
-        return Ok(());
-    }
-    let text = ottospace_core::dispatch::written(&task.runs);
-    if crate::collect::read_plain(&dir.join(&name), 2 << 20).is_some_and(|kept| kept == text) {
+    let kept = crate::collect::read_plain(&dir.join(&name), 2 << 20);
+    // None has words here: nothing to put in place of a file not read, but what waited is answered.
+    let text = if task.waits.is_none() && task.runs.iter().all(ottospace_core::dispatch::Run::bare) {
+        let Some(rest) = kept.as_deref().and_then(|kept| ottospace_core::dispatch::answered(task, kept)) else {
+            return Ok(());
+        };
+        rest
+    } else {
+        ottospace_core::dispatch::written(task, kept.as_deref())
+    };
+    if kept.is_some_and(|kept| kept == text) {
         return Ok(());
     }
     write_mode(dir, &name, &text, Some(0o600))
@@ -609,19 +659,30 @@ pub fn save_theme(theme: &ottospace_core::model::themes::Choice, light: bool) ->
     save_settings(|text| ottospace_core::settings::with_theme(text, theme, light))
 }
 
-/// Sets `dictation.translate` in `settings.json` as the file is now: a model set by hand since stays.
-pub fn save_dictation_translate(on: bool) -> Result<(), String> {
-    save_settings(|text| ottospace_core::settings::with_dictation_translate(text, on))
+/// Sets `dictation.translate`, a `yes` to that runner or a no, in `settings.json` as the file is now: a model set by
+/// hand since stays.
+pub fn save_dictation_translate(yes: Option<RunnerId>) -> Result<(), String> {
+    save_settings(|text| ottospace_core::settings::with_dictation_translate(text, yes))
 }
 
 /// Sets `window_layouts.<app>` in `settings.json` as the file is now: other apps' stay.
-pub fn save_window_layout(app: &str, layout: Option<&ottospace_core::window_layout::Layout>) -> Result<(), String> {
-    save_settings(|text| ottospace_core::settings::with_window_layout(text, app, layout))
+pub fn save_window_layouts(app: &str, layouts: &[ottospace_core::window_layout::Layout]) -> Result<(), String> {
+    save_settings(|text| ottospace_core::settings::with_window_layouts(text, app, layouts))
 }
 
 /// Sets `desktop_grants.<app>` in `settings.json` as the file is now: other apps' stay.
 pub fn save_desktop_grant(app: &str, level: ottospace_core::agent_mode::Level) -> Result<(), String> {
     save_settings(|text| ottospace_core::settings::with_desktop_grant(text, app, level))
+}
+
+/// Sets `max_running_tasks.working` in `settings.json` as the file is now.
+pub fn save_here_limit(most: usize) -> Result<(), String> {
+    save_settings(|text| ottospace_core::settings::with_here_limit(text, most))
+}
+
+/// Adds `repo` to `language_repos` in `settings.json` as the file is now.
+pub fn save_language_repo(repo: &str) -> Result<(), String> {
+    save_settings(|text| ottospace_core::settings::with_language_repo(text, repo))
 }
 
 /// Sets `workers.interfaces` in `settings.json` as the file is now: a port set by hand stays.
@@ -643,48 +704,29 @@ pub fn save_feature(name: &str, on: bool) -> Result<(), String> {
 fn save_settings(edit: impl FnOnce(&str) -> Result<String, String>) -> Result<(), String> {
     let Some(home) = get().home.as_ref() else { return Ok(()) };
     let file = home.join("settings.json");
-    // Through a link to the file it names: a settings file kept elsewhere stays linked. A link
-    // to nowhere is not replaced by a file: where it points is the user's to mend.
-    let linked = fs::symlink_metadata(&file).is_ok_and(|meta| meta.file_type().is_symlink());
-    let file = match fs::canonicalize(&file) {
-        Ok(target) => target,
-        Err(_) if linked => return Err("it is a link to a file that is not there".into()),
-        Err(_) => file,
-    };
+    let (file, dir, name) = linked_file(file)?;
     let text = match fs::read_to_string(&file) {
         Ok(text) => text,
         Err(err) if err.kind() == io::ErrorKind::NotFound => String::new(),
         Err(err) => return Err(err.to_string()),
     };
     let new = edit(&text)?;
-    let (Some(dir), Some(name)) = (file.parent(), file.file_name().and_then(|name| name.to_str())) else {
-        return Err("no place for the file".into());
+    if new == text { Ok(()) } else { write_whole(&dir, &name, &new).map_err(|err| err.to_string()) }
+}
+
+/// Where `file` is written, its folder and its name. Through a link to the file it names: one kept elsewhere stays
+/// linked. A link to nowhere is not replaced by a file: where it points is the user's to mend.
+pub fn linked_file(file: PathBuf) -> Result<(PathBuf, PathBuf, String), String> {
+    let linked = fs::symlink_metadata(&file).is_ok_and(|meta| meta.file_type().is_symlink());
+    let file = match fs::canonicalize(&file) {
+        Ok(target) => target,
+        Err(_) if linked => return Err("it is a link to a file that is not there".into()),
+        Err(_) => file,
     };
-    if new == text { Ok(()) } else { write_whole(dir, name, &new).map_err(|err| err.to_string()) }
-}
-
-/// True if marks are kept between runs: not in a test run that named no folder.
-pub fn keeps_marks() -> bool {
-    get().home.is_some()
-}
-
-/// The text of `marks.json` in the user's folder. `None`: no file, or nothing is kept. The
-/// error names a file that could not be read; it must then be left as it is.
-pub fn read_marks() -> Result<Option<String>, String> {
-    let Some(file) = get().home.as_ref().map(|home| home.join("marks.json")) else { return Ok(None) };
-    match fs::metadata(&file) {
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(err.to_string()),
-        // A small regular file only: not a pipe, which would hang the read.
-        Ok(meta) if !meta.is_file() || meta.len() > 1_048_576 => Err("not a file of marks".into()),
-        Ok(_) => fs::read_to_string(&file).map(Some).map_err(|err| err.to_string()),
+    match (file.parent().map(Path::to_path_buf), file.file_name().and_then(|name| name.to_str()).map(String::from)) {
+        (Some(dir), Some(name)) => Ok((file, dir, name)),
+        _ => Err("no place for the file".into()),
     }
-}
-
-/// Writes `marks.json`, as `save_task` writes a task.
-pub fn save_marks(text: &str) -> io::Result<()> {
-    let Some(home) = get().home.as_ref() else { return Ok(()) };
-    write_whole(home, "marks.json", text)
 }
 
 /// `keys.json`: how much each key is used. `None`: no file, nothing is kept, or not a small
@@ -724,16 +766,18 @@ pub fn save_focus(kept: &ottospace_core::focus::Kept) -> io::Result<()> {
     write_mode(home, "focus.json", text.as_bytes(), Some(0o600))
 }
 
-/// `routines.json` as it is now: the routines armed. None: no file, or not a small plain file.
+/// `routines.json` as it is now: the routines armed. None: no file, or not a small plain file, or
+/// another instance keeps it (`routines_locked`).
 pub fn routine_arms_bytes() -> Option<Vec<u8>> {
-    let file = get().home.as_ref().map(|home| home.join("routines.json"))?;
-    crate::collect::read_plain(&file, 256 * 1024)
+    let file = get().home.as_ref().filter(|home| routines_locked(home))?.join("routines.json");
+    // With a full board of notes (`routine_board`), well under this.
+    crate::collect::read_plain(&file, 1024 * 1024)
 }
 
 /// Writes `routines.json` (0600), whole or not at all, and gives what it wrote. Nothing in a test
-/// run that named no folder.
+/// run that named no folder, or in an instance without `routines.lock`: its copy is an old one.
 pub fn save_routine_arms(kept: &ottospace_core::routines::Kept) -> io::Result<Option<Vec<u8>>> {
-    let Some(home) = get().home.as_ref() else { return Ok(None) };
+    let Some(home) = get().home.as_ref().filter(|home| routines_locked(home)) else { return Ok(None) };
     let text = serde_json::to_string_pretty(kept).map_err(io::Error::other)? + "\n";
     write_mode(home, "routines.json", text.as_bytes(), Some(0o600))?;
     Ok(Some(text.into_bytes()))
@@ -754,18 +798,42 @@ pub fn unsaved_dir() -> Option<PathBuf> {
     Some(get().home.as_ref().filter(|home| routines_locked(home))?.join("unsaved"))
 }
 
-/// `later.json`'s largest size, read or written: a bigger one is refused, never written to be lost.
+/// `apps.json`: what the user let each app do (`ottospace_core::applets::grants`). None or unreadable: nothing.
+/// None too in an instance without `routines.lock`: one instance a home keeps it, another asks again.
+pub fn read_applet_grants() -> Option<ottospace_core::applets::grants::Kept> {
+    let home = get().home.as_ref().filter(|home| routines_locked(home))?;
+    serde_json::from_slice(&crate::collect::read_plain(&home.join("apps.json"), LATER_MOST)?).ok()
+}
+
+/// Writes `apps.json` (0600), whole or not at all. Nothing in a test run that named no folder, or in an
+/// instance without `routines.lock`.
+pub fn save_applet_grants(kept: &ottospace_core::applets::grants::Kept) -> io::Result<()> {
+    let Some(home) = get().home.as_ref().filter(|home| routines_locked(home)) else { return Ok(()) };
+    let text = serde_json::to_string_pretty(kept).map_err(io::Error::other)? + "\n";
+    if text.len() as u64 > LATER_MOST {
+        return Err(io::Error::other("too large"));
+    }
+    write_mode(home, "apps.json", text.as_bytes(), Some(0o600))
+}
+
+/// `later.json`'s and `apps.json`'s largest size, read or written: a bigger one is refused, never written to be lost.
 const LATER_MOST: u64 = 16 * 1024 * 1024;
 
 /// Writes `later.json` (0600), whole or not at all. Nothing in a test run that named no folder, or
 /// in an instance without `routines.lock`.
 pub fn save_later_arms(arms: &[ottospace_core::later::Arm]) -> io::Result<()> {
     let Some(home) = get().home.as_ref().filter(|home| routines_locked(home)) else { return Ok(()) };
-    let text = serde_json::to_string_pretty(arms).map_err(io::Error::other)? + "\n";
-    if text.len() as u64 > LATER_MOST {
-        return Err(io::Error::other("too large"));
-    }
-    write_mode(home, "later.json", text.as_bytes(), Some(0o600))
+    let write = || {
+        let text = serde_json::to_string_pretty(arms).map_err(io::Error::other)? + "\n";
+        if text.len() as u64 > LATER_MOST {
+            return Err(io::Error::other("too large"));
+        }
+        write_mode(home, "later.json", text.as_bytes(), Some(0o600))
+    };
+    // Not written (a full disk): none is kept, so what was spent never goes again after a restart.
+    write().inspect_err(|_| {
+        let _ = std::fs::remove_file(home.join("later.json"));
+    })
 }
 
 /// Writes `keys.json`, as `save_task` writes a task. Nothing in a test run that named no folder.
@@ -898,6 +966,12 @@ mod tests {
         save_runs(&dir, &gone).unwrap();
         save_runs(&dir, &gone).unwrap();
         assert!(!file.exists());
+        save_runs(&dir, &task).unwrap();
+        // What waited is answered: it goes, though the task has no other words.
+        let entry = serde_json::json!([{ "filed": null, "waits": { "words": "secret" } }]);
+        fs::write(&file, entry.to_string()).unwrap();
+        save_runs(&dir, &task.for_file()).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "[]");
         save_runs(&dir, &task).unwrap();
         // Its file cannot be read, or is only just gone (another folder tried): kept. Long gone: removed.
         let later = now + std::time::Duration::from_secs(31 * 24 * 60 * 60);

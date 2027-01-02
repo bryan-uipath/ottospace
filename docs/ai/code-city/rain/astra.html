@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang=en>
+<meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1">
+<title>Astra · Worktree rain</title>
+<style>
+*{box-sizing:border-box}html,body{height:100%;background-color:#070b1e}body{margin:0;background:radial-gradient(ellipse at 48% 50%,#151637,#080d21 64%,#060919);color:#eef2ff;font:13px system-ui;overflow:hidden;--edge:#95aaff30;--mint:#68e7db}
+canvas,#notes,body:after{position:fixed;inset:0;pointer-events:none}body:after{content:"";background:linear-gradient(#070a1df5,transparent 14%,transparent 84%,#070a1df5)}
+header,nav,aside{position:fixed;z-index:3;display:flex;align-items:center}
+header{top:0;width:100%;padding:24px 3%;gap:16px}strong{font-size:20px;letter-spacing:-.7px}svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+header svg{width:30px;height:30px;margin-right:-8px}small{color:#96a4c3;font:12px ui-monospace,monospace}
+#agents{margin-left:auto;display:flex;gap:24px;font-size:12px;color:#c2cce4}i{display:inline-block;width:7px;height:7px;background:var(--c);border-radius:50%;margin-right:8px;box-shadow:0 0 10px var(--c)}
+section{position:fixed;z-index:1;top:24%;left:11%;width:39%;max-width:740px;background:#090e20d9;border:1px solid #95bfff42;border-radius:13px;box-shadow:0 18px 54px #01051670;overflow:hidden}
+section+section{left:54%;width:34%;top:40%}
+h2{display:flex;align-items:center;margin:0;padding:13px 18px;border-bottom:1px solid var(--edge);background:#18203899;color:#c4cee6;font:12px ui-monospace,monospace}
+h2:before{content:"";width:8px;height:8px;border-radius:50%;background:#58627d;box-shadow:14px 0 #46526d,28px 0 #37425b;margin-right:20px}h2 span{margin:auto}h2 svg{color:#8491af}
+pre{font:clamp(11px,.95vw,16px)/1.75 ui-monospace,Menlo,monospace;margin:0;padding:1.45em 1.6em;color:#dbe3fa;white-space:pre-wrap}
+b{font-weight:500;color:var(--mint)}em{color:#b59afa;font-style:normal}del,ins{display:block;text-decoration:none;margin:0 -1.6em;padding:0 1.6em;color:#ff9dc7;background:#ff69a514}ins{background:#53ebca12;color:#80ecd9}s{text-decoration:none;color:#96a4bf}
+nav,aside{background:#10162af7;border:1px solid var(--edge);box-shadow:0 12px 40px #02041980;border-radius:15px}
+nav{bottom:24px;left:50%;transform:translateX(-50%);padding:7px;gap:4px;white-space:nowrap}
+button{display:flex;align-items:center;justify-content:center;gap:7px;background:none;color:#aab7d3;border:0;border-radius:8px;font:500 12px system-ui;padding:9px 11px;cursor:pointer}
+button:hover{background:#ffffff0e;color:white}button[aria-pressed=true]{color:#95fff2;background:#55eada15}
+#rates{display:flex;background:#070c1c;border-radius:9px;padding:2px}#rates button[aria-pressed=true]{background:#293450;color:#fff}
+output{font:11px ui-monospace,monospace;color:#9baace;text-align:center;width:144px}hr{border:0;border-left:1px solid var(--edge);height:22px;margin:0 4px}
+aside{bottom:94px;right:4%;width:min(390px,92vw);padding:22px;display:block;max-height:74vh;overflow:auto;color:#bbc7e1;line-height:1.55}aside button{float:right}aside strong{color:white}aside p:last-child{margin-bottom:0}
+[hidden]{display:none!important}
+.note{position:absolute;font:11px/1.55 ui-monospace,monospace;color:var(--c);white-space:pre;background:linear-gradient(90deg,#080d21ed 65%,transparent);padding:3px 22px 4px 7px;border-left:2px solid; text-shadow:0 1px 3px #06091b}
+@media(max-width:850px){nav{width:min(460px,96%);flex-wrap:wrap;justify-content:center;bottom:10px}hr{display:none}section{left:6%;width:65%;top:13%}section+section{top:49%;left:auto;right:6%;width:59%}header small{display:none}#agents{gap:10px}pre{line-height:1.4;padding:1em}header{padding:14px}}
+@media(max-width:580px){section,section+section{width:90%;left:5%}header{gap:10px}button{padding:7px;font-size:11px}#agents{font-size:10px}i{margin-right:4px}aside{bottom:125px}h2{padding:9px}pre{font-size:10px}nav{max-width:370px}}
+@media(max-height:700px){section{top:15%}section+section{top:35%}pre{font-size:10px;line-height:1.35} }
+</style>
+<canvas></canvas><div id="notes"></div>
+<header><svg viewBox="0 0 32 32" style="stroke-width:3"><path stroke="#67e7de" d="M4 22L14 4M10 27L21 7"/><path stroke="#ae97ff" d="M18 27L26 13M25 27L29 20"/></svg><strong>Astra</strong><small>/ &nbsp;velora</small><div id="agents"></div></header>
+<main>
+<section><h2><span><i style="--c:#68e7db"></i>Lume · ~/velora</span><svg viewBox="0 0 20 20"><path d="m4 5 5 5-5 5m6 0h6"/></svg></h2>
+<pre><b>❯</b> git diff -- src/cache/store.ts
+
+<s>diff --git a/src/cache/store.ts b/src/cache/store.ts</s>
+<em>@@ -42,3 +42,3 @@</em> function restore(key: string) {
+   const entry = records.get(key)
+<del>-  return entry.value</del><ins>+  return entry?.value ?? null</ins> }
+
+<b>❯</b> <b>▌</b></pre></section>
+<section><h2><span><i style="--c:#b498ff"></i>Veya · ~/velora</span><svg viewBox="0 0 20 20"><path d="m4 5 5 5-5 5m6 0h6"/></svg></h2>
+<pre><em>❯</em> pnpm test cache
+
+<b> ✓</b> src/cache/store.test.ts <s>(8 tests)</s>
+<b> ✓</b> src/cache/keys.test.ts  <s>(4 tests)</s>
+
+   Tests   <b>12 passed</b> <s>(12)</s>
+Duration   284ms
+
+<em>❯</em> <em>▌</em></pre></section>
+</main>
+<nav>
+<button id="pause" aria-label="Pause stream" title="Pause stream"><svg viewBox="0 0 20 20"><path d="M7 5v10m6-10v10" stroke-width="3"/></svg></button>
+<div id="rates"><button>Quiet</button><button aria-pressed="true">Normal</button><button>Busy</button></div><hr>
+<button id="motion"><svg viewBox="0 0 20 20"><path d="M2 6h9M5 10h11M2 14h7"/></svg>Reduce Motion</button>
+<button id="panes" aria-pressed="true"><svg viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="M9 3v14"/></svg>Panes</button>
+<hr><output></output><button id="proposal" aria-expanded="false">Proposal ↗</button>
+</nav>
+<aside hidden><button aria-label="Close proposal">✕</button><strong>Worktree rain</strong>
+<p>Astra replaces the city. Eight folders run west to east. Each has eight lanes, each lane three permanent file stops. Follow a colour to track an agent. Dense patches show shared focus.</p>
+<p>Read drops a path. Search carries a query to a hit. Shell carries a command to its target. Commit stamps a changed file with a revision. Edit streams the replacement, with − old and + new on the latest cards. Amber alone marks a pending question, held until the agent resumes.</p>
+<p>Read down each trail for the end of the event text. Dots mark spaces. The square pins its destination. All heads travel at 10 rows per second. Longer text starts higher. Brightness ranks recency by event count. Recent cards stay until displaced.</p>
+<p>Pause lets trails land, then requests zero frames. Reduce Motion lands instantly. The meter counts frame requests over one second and averages drawing script time, excluding browser compositing.</p>
+<p>Cached text strips keep each moving trail to one blit. Only changed lanes repaint. Busy measured 0.26–0.94 ms per frame (one-second averages) in headless Chromium at 2560 × 1440. A GPU port can instance atlas glyphs. I dropped bloom and screen-wide commit waves to protect terminal contrast and keep work local.</p></aside>
+<script>
+const $=s=>document.querySelector(s), canvas=$('canvas'),ctx=canvas.getContext('2d')
+const names=['Lume','Veya','Niri','Oryn'], colors=['#68e7db','#b498ff','#ff87bc','#79baff']
+$('#agents').innerHTML=names.map((n,i)=>'<span><i style="--c:'+colors[i]+'"></i>'+n+'</span>').join('')
+const folders='cache router events render sync parser client worker'.split(' ')
+const modules='store keys index queue pool state types utils codec stream loader hooks'.split(' ')
+const files=[]
+for(let i=0;i<192;i++){
+ const n=Math.floor(i/64)*8+i%8
+ files[i]=folders[Math.floor(i%64/8)]+'/'+modules[n%12]+(n>=12?'.test':'')+'.ts'
+}
+const edits=[['entry.value','entry?.value ?? null'],['limit = 8','limit = 16'],['flush()','await flush()'],['if (key)','if (key != null)'],['queue.shift()','queue.pop()'],['return data','return data.slice()'],['retry(2)','retry(4)']]
+let seed=413
+function pick(n){seed=seed*16807%2147483647;return Math.floor(seed*n/2147483647)}
+let still=matchMedia('(prefers-reduced-motion: reduce)').matches,paused=false,rate=1,timer,frame=0,sequence=0
+let width,height,scale,step
+const records=new Map(),dirty=new Set(),moving=new Set(),cards=[],requests=[]
+let cost=0,count=0
+function strip(e){
+ const chars=Array.from(e.text.replaceAll(' ','·')).slice(-e.length)
+ const c=document.createElement('canvas')
+ c.width=14*scale;c.height=(chars.length*14+6)*scale
+ const g=c.getContext('2d');g.scale(scale,scale);g.font='12px monospace';g.textAlign='center'
+ g.fillStyle=e.color
+ chars.forEach((ch,i)=>{g.globalAlpha=.1+.9*((i+1)/chars.length)**1.6;g.fillText(ch,7,i*14+11)})
+ g.globalAlpha=1;g.fillRect(5,chars.length*14+1,4,4)
+ e.image=c;e.h=c.height/scale
+ e.x=Math.round((e.id%64+.5)*step)
+ e.y=Math.round(height*(.17+.29*Math.floor(e.id/64)+.23*((e.id*37%101)/101)))
+}
+function showCards(){
+ const boxes=Array.from(document.querySelectorAll("section"),pane=>pane.getBoundingClientRect()).map(r=>({x:r.x,y:r.y,w:r.width,h:r.height}))
+ const waiting=cards.find(e=>e.kind==='ask')
+ Array.from($('#agents').children).forEach((el,i)=>{
+   el.style.color=waiting?.agent===i?'#ffbd63':''
+   el.lastChild.textContent=names[i]+(waiting?.agent===i?' ?':'')
+ })
+ for(const e of cards){
+ const node=e.node
+ let x=e.x+5,y=e.y-10,w=node.offsetWidth,h=node.offsetHeight
+ if(x+w>width)x=Math.max(0,e.x-w-5)
+ y=Math.max(55,Math.min(y,height-h-85))
+ const hide=boxes.some(b=>x<b.x+b.w&&x+w>b.x&&y<b.y+b.h&&y+h>b.y)
+ node.style.visibility=hide?'hidden':'visible'
+ if(!hide)boxes.push({x,y,w,h})
+ node.style.left=x+'px';node.style.top=y+'px'
+ }
+}
+function removeCard(e){if(e?.node){cards.splice(cards.indexOf(e),1);e.node.remove();e.node=null}}
+function emit(initial=false,kind,agent,id){
+ const start=performance.now()
+ agent??=pick(4)
+ const waiting=cards.find(e=>e.kind==='ask')
+ if(waiting&&waiting.agent===agent){
+   if(sequence-waiting.seq<8)agent=(agent+1)%4
+   else{removeCard(waiting);records.delete(waiting.id);moving.delete(waiting);dirty.add(waiting.id%64)}
+ }
+ kind??=['read','edit','edit','search','shell','commit','read','edit',waiting?'read':'ask'][pick(9)]
+ id??=pick(192)
+ while(records.get(id)?.kind==='ask'||(!initial&&sequence-records.get(id)?.seq<16))id=(id+1)%192
+ const path=files[id], [a,b]=edits[pick(edits.length)]
+ const payload={read:path,edit:'− '+a+' + '+b,search:'rg '+['flush','key','queue','retry'][pick(4)],shell:'pnpm test '+path.split('/')[0],commit:'git '+seed.toString(16).padStart(7,'0').slice(0,7),ask:'approve overwrite?'}[kind]
+ const e={id,kind,agent,seq:++sequence,color:kind==='ask'?'#ffbd63':colors[agent],text:payload,length:7+id*13%15,start,done:initial||still}
+ const prev=records.get(id);removeCard(prev);moving.delete(prev)
+ records.set(id,e);strip(e);dirty.add(id%64)
+ if(!e.done)moving.add(e)
+ for(const old of records.values()){
+ const age=sequence-old.seq
+ if(age===12||age===40||age===85||age===140)dirty.add(old.id%64)
+ }
+ if(!initial){
+ const node=document.createElement('div');node.className='note';node.style.setProperty('--c',e.color)
+ node.textContent=(kind==='ask'?names[agent]+' · ':'')+kind+'  '+path+(kind==='read'?'':'\n'+(kind==='edit'?'− '+a+'\n+ '+b:payload))
+ $('#notes').append(node);e.node=node
+ if(kind==='ask')cards.unshift(e);else cards.splice(cards[0]?.kind==='ask'?1:0,0,e)
+ if(cards.length>8)removeCard(cards.at(-1))
+ showCards();cost+=performance.now()-start;request()
+ }
+}
+function request(){if(!frame){requests.push(performance.now());frame=requestAnimationFrame(draw)}}
+function draw(t){
+ const start=performance.now();frame=0
+ for(const e of moving){
+ dirty.add(e.id%64)
+ if(still||t-e.start>=e.h/0.14){e.done=true;moving.delete(e)}
+ }
+ for(const lane of dirty){
+ const x=Math.round(lane*step),w=Math.round((lane+1)*step)-x
+ ctx.clearRect(x,0,w,height)
+ for(let id=lane;id<192;id+=64){
+ const e=records.get(id);if(!e)continue
+ const age=sequence-e.seq
+ ctx.globalAlpha=e.kind==='ask'?1:age<12?.96:age<40?.78:age<85?.56:age<140?.36:.22
+ const offset=e.done?0:Math.max(0,e.h-Math.max(0,t-e.start)*.14)
+ const sw=Math.min(w,14)
+ ctx.drawImage(e.image,x+Math.floor((w-sw)/2),Math.round(e.y-e.h-offset),sw,e.h)
+ }
+ }
+ dirty.clear();if(moving.size)request()
+ cost+=performance.now()-start;count++
+}
+function resize(){
+ width=innerWidth;height=innerHeight;step=width/64;scale=Math.min(2,Math.ceil(devicePixelRatio))
+ canvas.width=width*scale;canvas.height=height*scale;canvas.style.width=width+'px';canvas.style.height=height+'px';ctx.scale(scale,scale)
+ for(const e of records.values()){strip(e);dirty.add(e.id%64)}
+ showCards();request()
+}
+resize()
+const order=Array.from({length:192},(_,i)=>i)
+while(order.length)emit(true,['read','edit','shell','search','commit'][pick(5)],pick(4),order.splice(pick(order.length),1)[0])
+;[150,49,103,187,12,123,136,32].forEach((id,i)=>emit(false,['shell','search','read','commit','edit','edit','read','edit'][i],i%4,id))
+function schedule(){clearTimeout(timer);if(!paused)timer=setTimeout(()=>{emit();schedule()},[5200,1150,105][rate])}
+schedule()
+onresize=resize
+const toggle=(el,v)=>el.setAttribute('aria-pressed',v)
+Array.from($('#rates').children).forEach((btn,i)=>btn.onclick=()=>{
+ rate=i;for(const b of $('#rates').children)toggle(b,b===btn);schedule()
+})
+$('#pause').onclick=function(){
+ paused=!paused;toggle(this,paused);this.title=paused?'Resume stream':'Pause stream';this.setAttribute('aria-label',this.title)
+ this.querySelector('path').setAttribute('d',paused?'M6 5l8 5-8 5Z':'M7 5v10m6-10v10');schedule()
+}
+toggle($('#motion'),still)
+$('#motion').onclick=function(){still=!still;toggle(this,still);if(moving.size)request()}
+$('#panes').onclick=function(){$('main').hidden=!$('main').hidden;toggle(this,!$('main').hidden);showCards()}
+$('#proposal').onclick=function(){this.setAttribute('aria-expanded',!($('aside').hidden=!$('aside').hidden))}
+$('aside button').onclick=()=>$('#proposal').click()
+onkeydown=e=>{if(e.key==='Escape'&&!$('aside').hidden)$('#proposal').click()}
+function meter(){
+ while(requests.length&&requests[0]<=performance.now()-1000)requests.shift()
+ const label=(count?cost/count:0).toFixed(2)+' ms · '+requests.length+' req/s'
+ if($('output').value!==label)$('output').value=label
+ count=cost=0
+}
+meter();setInterval(meter,1000)
+</script>
+</html>

@@ -1,6 +1,7 @@
 //! A runner's `Event` as the link carries it: a `match` with no wildcard, so a new variant fails
 //! to compile until it is carried or dropped here on purpose. Images and session ids stay here.
 
+use ottospace_agents::attach::{self, Attach, Call};
 use ottospace_agents::{Event, Ticket};
 use ottospace_core::activity::Station;
 use ottospace_core::ask::Question;
@@ -19,6 +20,8 @@ pub(crate) enum Carried {
         questions: Vec<msg::Question>,
     },
     Closed(Ticket),
+    Attach(Call, Attach),
+    Query(Call, msg::Query),
     Exited {
         code: Option<i32>,
         signal: Option<i32>,
@@ -32,7 +35,7 @@ pub(crate) enum Carried {
     Dropped,
 }
 
-fn name<T: serde::Serialize>(value: &T) -> String {
+pub(crate) fn name<T: serde::Serialize>(value: &T) -> String {
     serde_json::to_value(value).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_else(|| "other".into())
 }
 
@@ -45,6 +48,18 @@ fn question(q: &Question) -> msg::Question {
     }
 }
 
+/// `detail`, a path or Codex's arguments with one, with `/` for `separator` in the path alone.
+fn slashed(detail: &str, separator: char) -> String {
+    let slash = |path: &str| path.replace(separator, "/");
+    match serde_json::from_str::<serde_json::Value>(detail) {
+        Ok(mut given) if given["path"].is_string() => {
+            given["path"] = slash(given["path"].as_str().unwrap_or_default()).into();
+            given.to_string()
+        }
+        _ => slash(detail),
+    }
+}
+
 pub(crate) fn carry(event: Event) -> Carried {
     use msg::Event as E;
     Carried::Ev(match event {
@@ -53,7 +68,12 @@ pub(crate) fn carry(event: Event) -> Carried {
         Event::TextDelta { text } => E::TextDelta { text: text.text().into() },
         Event::Text { text } => E::Text { text: text.text().into() },
         Event::ToolStart { id, parent, tool, station, label, detail, diff: _, gist: _ } => {
-            E::ToolStart { id, parent, tool, station: station.id().into(), label, detail: detail.text().into() }
+            let mut detail = detail.text().to_string();
+            // The main finds the piece by its file's name, and splits no Windows path.
+            if tool == ottospace_core::evidence::TOOL {
+                detail = slashed(&detail, std::path::MAIN_SEPARATOR);
+            }
+            E::ToolStart { id, parent, tool, station: station.id().into(), label, detail }
         }
         Event::ToolEnd { id, failed, output } => E::ToolEnd { id, failed, output: output.text().into() },
         Event::Subtask { id, description } => E::Subtask { id, description: description.text().into() },
@@ -91,6 +111,15 @@ pub(crate) fn carry(event: Event) -> Carried {
                 |w: ottospace_core::limits::Window| msg::Window { mins: w.mins, used: w.used, resets: w.resets };
             return Carried::Limits { windows: windows.into_iter().map(window).collect(), whole };
         }
+        Event::Attach { call, file } => return Carried::Attach(call, file),
+        Event::Query { call, query } => {
+            let query = match query {
+                attach::Query::Machines => msg::Query::Machines,
+                attach::Query::TaskNew { line, body, machine } => msg::Query::TaskNew { line, body, machine },
+                attach::Query::Note { key, note } => msg::Query::Note { key, note },
+            };
+            return Carried::Query(call, query);
+        }
         Event::SideStarted { .. }
         | Event::SideAnswer { .. }
         | Event::SideFailed { .. }
@@ -105,4 +134,16 @@ pub(crate) fn carry(event: Event) -> Carried {
         Event::Unknown { kind } => E::Unknown { kind },
         Event::Exited { code, signal, stderr: _ } => return Carried::Exited { code, signal },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    /// Codex's arguments stay JSON on Windows: a quote in its summary is escaped by the path's separator.
+    #[test]
+    fn a_path_alone_is_slashed() {
+        let given = serde_json::json!({ "path": r"out\a.png", "summary": r#"The "Save" button"# });
+        let said: serde_json::Value = serde_json::from_str(&super::slashed(&given.to_string(), '\\')).unwrap();
+        assert_eq!(said, serde_json::json!({ "path": "out/a.png", "summary": r#"The "Save" button"# }));
+        assert_eq!(super::slashed(r"out\a.png", '\\'), "out/a.png");
+    }
 }

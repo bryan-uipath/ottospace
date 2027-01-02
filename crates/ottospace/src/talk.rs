@@ -149,15 +149,15 @@ pub(crate) fn resumed(
 }
 
 /// ottospace's MCP server for the task's agent whose pass is `pass`: this program, its socket and
-/// the pass's file (`agents::mcp_args`). None: a path that is not text.
-pub(crate) fn mcp_server(pass: &crate::pass::Live) -> Option<agents::McpServer> {
+/// the pass's file, and the user's checkout of ottospace (`agents::mcp_args`). None: a path that is not text.
+pub(crate) fn mcp_server(pass: &crate::pass::Live, dev_repo: Option<String>) -> Option<agents::McpServer> {
     let program = std::env::current_exe().ok()?.to_string_lossy().into_owned();
     // Whole: a relative one would be read from the agent's folder, not ottospace's. Always given,
     // a path that is not text as near as text goes: what the context dot says was sent.
     let whole = |path: &std::path::Path| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     let socket = whole(&crate::control::path()).to_string_lossy().into_owned();
     let pass_file = whole(pass.file()).to_string_lossy().into_owned();
-    Some(agents::McpServer { program, socket, pass_file })
+    Some(agents::McpServer { program, socket, pass_file, dev_repo })
 }
 
 /// How a conversation is named in the state reply: a task's id,
@@ -192,7 +192,7 @@ impl Workspace {
         // A worker's task runs there (`workers` flag), never here.
         let machine = subject.task().and_then(|id| self.model.tasks.get(id)).and_then(|t| t.machine);
         if let Some(worker) = machine.filter(|_| self.model.features.on(ottospace_core::features::Feature::Workers)) {
-            return self.start_remote(subject, worker, start);
+            return self.start_remote(subject, worker, start, brief);
         }
         // The notes' path is in no error: the state gives it.
         let notes = subject.task().and_then(|id| self.model.tasks.get(id)).filter(|task| task.dir().is_none());
@@ -213,7 +213,7 @@ impl Workspace {
         // The agent can ask for its task's brief over the socket, as in a task's own terminals; its
         // pass says the request is the agent's own. Its MCP server carries the same pass.
         let pass = task.map(|_| crate::pass::Live::mint()).transpose()?;
-        let server = pass.as_ref().and_then(mcp_server);
+        let server = pass.as_ref().and_then(|pass| mcp_server(pass, self.model.bug_repo.clone()));
         let (command, session, model) = match start {
             Start::New(launch) => {
                 let session = new_uuid().ok_or("no random bytes for a session id")?;
@@ -222,7 +222,7 @@ impl Workspace {
                 let model = launch.model.clone().unwrap_or_else(|| launch.runner.name().to_string());
                 (command, launch.runner.spec().chooses_session().then_some((launch.runner, session)), model)
             }
-            Start::Resume { runner, session, model, effort, .. } => {
+            Start::Resume { runner, session, model, effort, permission, .. } => {
                 // Where the session started: the core checked its words, this checks where it leads.
                 let own = task.and_then(|id| self.model.tasks.get(id)).and_then(|task| task.repo.as_deref());
                 if let Some(dir) = cwd.filter(|dir| Some(*dir) != own) {
@@ -234,7 +234,7 @@ impl Workspace {
                     *runner,
                     server.as_ref(),
                 );
-                added.extend(start.mode_args());
+                added.extend(agents::permission_args(*runner, *permission));
                 (
                     agents::resume(*runner, session, model.as_deref(), effort.as_deref(), added)
                         .ok_or("no command for this session")?,
@@ -300,12 +300,18 @@ impl Workspace {
             let (notes, _) = crate::config::notes_dir()?;
             folder.starts_with(std::fs::canonicalize(notes).ok()?).then_some(folder)
         };
-        let home = home.and_then(|home| std::fs::canonicalize(home).ok()).or_else(app).or_else(notes);
+        // Or the folder `config.ts` gives for its project.
+        let given = || {
+            let folder = std::fs::canonicalize(task?.notes.as_deref()?).ok()?;
+            let now = std::fs::canonicalize(self.model.project_home(task?.project.as_deref()?)?).ok()?;
+            (now == folder).then_some(folder)
+        };
+        let home = home.and_then(|home| std::fs::canonicalize(home).ok()).or_else(app).or_else(notes).or_else(given);
         match (home, std::fs::canonicalize(dir).ok()) {
             (Some(home), Some(real)) if real == home => Ok(()),
             // One of a notes folder the settings no longer name: said with no path.
             _ => self.in_checkout(dir).map_err(|why| match task.and_then(|task| task.notes.as_deref()) {
-                Some(notes) if notes == dir => "it started in a notes folder the settings no longer name".into(),
+                Some(notes) if notes == dir => "it started in a project's folder that is no longer listed".into(),
                 _ => why,
             }),
         }
@@ -348,10 +354,14 @@ impl Workspace {
         if crate::config::session_dirs().is_none() {
             return Some(Action::SessionRead { runner, id, found: None, past: Vec::new() });
         }
+        // Looked for in its task's own folder only where a resume may go on: else found, then refused.
+        let own = self.model.session_folder(&runner, &id);
+        let own = own.filter(|(task, dir)| self.resumes_in(Some(*task), dir).is_ok());
+        let own = own.map(|(_, dir)| std::path::PathBuf::from(dir));
         let (send, read) = std::sync::mpsc::channel();
         self.drawer.session_reads.push((runner.clone(), id.clone(), read));
         std::thread::spawn(move || {
-            let (found, past) = crate::sessions::read_one(&runner, &id, crate::now_ms(), past);
+            let (found, past) = crate::sessions::read_one(&runner, &id, own.as_deref(), crate::now_ms(), past);
             let _ = send.send(Action::SessionRead { runner, id, found, past });
             ottospace_mac::wake::post();
         });
@@ -369,7 +379,7 @@ impl Workspace {
                 _ => None,
             };
             let _ = send.send(of.map(|(runner, id)| {
-                let found = crate::sessions::read_one(&runner, &id, crate::now_ms(), false).0.map(Box::new);
+                let found = crate::sessions::read_one(&runner, &id, None, crate::now_ms(), false).0.map(Box::new);
                 Go::Session { runner, id, found }
             }));
             ottospace_mac::wake::post();
@@ -523,8 +533,8 @@ impl Workspace {
             }
             return true;
         }
-        // A waiting row's button, as its click: `chat-draft:<key>:<draft>:send`, `chat-setting:…:set`, `chat-move:…:stay`.
-        if matches!(kind, "chat-draft" | "chat-setting" | "chat-move") {
+        // A waiting row's button, as its click: `chat-draft:<key>:<draft>:send`, `chat-setting:…:set`, `chat-move:…:stay`, `chat-todo:…:add`, `chat-note:…:leave`.
+        if matches!(kind, "chat-draft" | "chat-setting" | "chat-move" | "chat-todo" | "chat-note") {
             let mut parts = name.rsplitn(3, ':');
             let (act, id) = (parts.next(), parts.next().and_then(|id| id.parse().ok()));
             if let Some((act, id)) = act.and_then(ottospace_core::chat_page::RowAct::named).zip(id) {
@@ -533,7 +543,10 @@ impl Workspace {
             return true;
         }
         // A group of calls' too: `chat-group:<key>:<its first row's id>`; a call's file, opened beside.
-        if matches!(kind, "chat-row" | "chat-proof" | "chat-group" | "chat-file") {
+        if matches!(
+            kind,
+            "chat-row" | "chat-proof" | "chat-group" | "chat-activity" | "chat-file" | "chat-step" | "chat-acted"
+        ) {
             let row = name.rsplit_once(':').and_then(|(key, id)| Some((key, id.parse::<u64>().ok()?)));
             if let (Some(subject), Some((key, id))) = (&shown, row)
                 && key == self::key(subject)
@@ -541,8 +554,9 @@ impl Workspace {
                 match kind {
                     // A call's row that leads somewhere, as its click.
                     "chat-row" if self.call_go(subject, id, window, cx) => {}
-                    "chat-row" => self.toggle_row(subject, id, cx),
+                    "chat-row" | "chat-activity" => self.toggle_row(subject, id, cx),
                     "chat-file" => self.open_call_file(subject, id, window, cx),
+                    "chat-step" | "chat-acted" => self.steps_show(subject, id, window, cx),
                     // Its piece beside, as its click.
                     "chat-proof" => {
                         if let Some(row) = self.proof_row(subject, id) {
@@ -634,7 +648,7 @@ impl Workspace {
             ("talk", "talk-close", _) => Action::TalkToggle,
             ("talk", "dial" | "dial-marker", _) => Action::DialToggle,
             // The page header's pull request (`chat_page`): the native one's id names its checkout.
-            ("talk", "talk-pr", _) => match shown.as_ref().and_then(|subject| self.chat_checkout(subject)) {
+            ("talk", "talk-pr", _) => match shown.as_ref().and_then(|of| self.chat_checkout(&self.model.hosted(of))) {
                 Some(path) => Action::PrOpen { path, browser: false },
                 None => return true,
             },
@@ -657,24 +671,14 @@ impl Workspace {
                 }
             }
             // The native conversation's buttons: the core says who may.
-            ("talk", "chat-allow" | "chat-deny" | "chat-show-all", _) => {
-                let Some(card) = self.labelled_card() else { return true };
-                match name {
-                    "chat-allow" => Action::TalkAnswer { card, allow: true },
-                    "chat-deny" => Action::TalkAnswer { card, allow: false },
-                    _ => Action::TalkExpand { card },
-                }
-            }
+            ("talk", "chat-show-all", _) => match self.labelled_card() {
+                Some(card) => Action::TalkExpand { card },
+                None => return true,
+            },
             ("talk", "chat-deny-note", _) => match self.labelled_card() {
                 Some(card) => Action::TalkDenyNote { card },
                 None => return true,
             },
-            // The page's ↵ in a Deny's words: the Deny, with them; never a send of the composer.
-            ("talk", "chat-deny-send", _) => {
-                let denying = self.model.shown_chat().is_some_and(|chat| chat.deny);
-                let Some(card) = self.labelled_card().filter(|_| denying) else { return true };
-                Action::TalkAnswer { card, allow: false }
-            }
             // A task decision's proof tile: its piece, beside.
             ("talk", _, _) if let Some(n) = name.strip_prefix("card-proof:").and_then(|n| n.parse().ok()) => {
                 let Some(task) = self.labelled_card().and_then(|card| card.of.task()) else { return true };
@@ -705,6 +709,10 @@ impl Workspace {
             }
             ("talk", "editor-text", _) => {
                 self.editor_click(window, cx);
+                return true;
+            }
+            ("talk", "editor-zen", _) => {
+                self.editor_expand(window, cx);
                 return true;
             }
             ("talk", "editor-done", _) => {
@@ -744,6 +752,10 @@ impl Workspace {
             }
             ("talk", "talk-done", _) if let Some(id) = place => {
                 self.done(id, window, cx);
+                return true;
+            }
+            ("talk", "talk-priority", _) if let Some(id) = place => {
+                self.open_row_menu(MenuOf::HeadPriority(id), false, window, cx);
                 return true;
             }
             ("talk", "talk-more", _) if let Some(id) = place => {
@@ -815,11 +827,15 @@ impl Workspace {
             }
             ("picker", _, _) => Action::ComposePicker { mark: name.chars().next() },
             // As its click: an open picker's list closes first, its row not taken.
-            ("compose-start", _, _) => {
+            ("compose-start" | "compose-there" | "compose-now", _, _) => {
                 if self.model.picker_menu().is_some() {
                     self.dispatch(Action::ComposePicker { mark: None }, self.input, window, cx);
                 }
-                Action::ComposeEnter
+                match kind {
+                    "compose-there" => Action::ComposeThere,
+                    "compose-now" => Action::ComposeSubmit { open: true },
+                    _ => Action::ComposeEnter,
+                }
             }
             _ => return false,
         };
@@ -994,7 +1010,11 @@ impl Workspace {
     /// Resume session (or Start agent) for the conversation shown, while `TalkStart` would do
     /// something: the one way to start or go on with an agent once it is not running.
     pub(crate) fn start_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let (label, tip) = start_words(self.model.talk_resumes()?);
+        // In a terminal's view the conversation takes no key.
+        let native = |of: &Subject| self.model.talk_view(of) == ottospace_core::transcript::View::Native;
+        let id = self.model.talk_lane().filter(native).and_then(|of| of.task());
+        let keyed = id.is_some_and(|id| self.model.key_starts(id));
+        let (label, tip) = start_words(self.model.talk_resumes()?, keyed);
         let button = self.talk_button("talk-start", label, tip).text_color(rgb(theme::PRIMARY));
         Some(button.on_click(
             cx.listener(|this, _, window, cx| drop(this.dispatch(Action::TalkStart, this.input, window, cx))),
@@ -1007,13 +1027,14 @@ impl Workspace {
         self.agent_line_in(subject, self.agent_dir(subject))
     }
 
-    /// `agent_line` as the socket's state gives it: no folder of the user's notes its agent works in for want
+    /// `agent_line` as the socket's state gives it: no folder of the user's notes, or of a project's, its agent works in for want
     /// of another (`Task::notes`).
     fn agent_line_told(&self, subject: &Subject) -> talk::AgentLine {
         let task = subject.task().and_then(|id| self.model.tasks.get(id));
         // As it started, and as it would: the settings may name another folder since.
         let kept = task.and_then(|task| task.notes.clone()).map(std::path::PathBuf::from);
-        let notes = kept.into_iter().chain(crate::config::notes_dir().map(|(dir, _)| dir));
+        let given = task.and_then(|task| self.model.project_home(task.project.as_deref()?)).map(Into::into);
+        let notes = kept.into_iter().chain(crate::config::notes_dir().map(|(dir, _)| dir)).chain(given);
         let notes: Vec<_> = notes.filter(|_| task.is_none_or(|task| task.dir().is_none())).collect();
         let hidden = |dir: &String| notes.iter().any(|notes| std::path::Path::new(dir).starts_with(notes));
         self.agent_line_in(subject, self.agent_dir(subject).filter(|dir| !hidden(dir)))
@@ -1284,12 +1305,13 @@ impl Workspace {
         if let Some(face) = self.model.chat(subject).and_then(|chat| chat.drilled()).cloned() {
             return Some(self.drilled_header(subject, &title, &face, cx));
         }
+        // On every tab of a call the header is its task's, but the tab's own Stop and view.
         // Its name, as its row says it; the prompt under it when they differ, but not over a call's tabs.
         let place = &self.model.hosted(subject);
         let title = place.task().and_then(|id| self.model.tasks.get(id)).map_or(title, |task| task.title.clone());
         let (name, prompt) = self.head_name(place, &title);
         let prompt = prompt.filter(|_| self.model.lanes(place).is_empty());
-        let line = self.agent_line(subject);
+        let line = self.agent_line(place);
         let facts: gpui::SharedString =
             line.facts.iter().map(|(name, value)| format!("{name}: {value}")).collect::<Vec<_>>().join("\n").into();
         // A session's: Adopt makes it a task, its conversation and all.
@@ -1340,7 +1362,7 @@ impl Workspace {
             }
             _ => None,
         };
-        // Snooze, the turn's Stop while one runs, then Done.
+        // Its priority, Snooze, the turn's Stop while one runs, then Done.
         let mut finish = self.finish_buttons(place, cx);
         let done = finish.pop_if(|_| self.model.finish(place).is_some_and(|b| b.done));
         // One line, the rest on hover with the facts.
@@ -1351,8 +1373,8 @@ impl Workspace {
         // The lights' row has the picture; without it, the badge leads the title.
         // Not over the editor: it takes the conversation's place.
         let covered = self.model.editor_shown();
-        let lights = (!covered).then(|| self.talk_lights(subject, cx)).flatten();
-        let badge = match shown.and_then(|task| self.task_badge(task.id, 18.)) {
+        let lights = (!covered).then(|| self.talk_lights(place, cx)).flatten();
+        let badge = match place.task().and_then(|id| self.task_badge(id, 18.)) {
             Some(badge) => badge,
             None => home::dot(color),
         };
@@ -1362,9 +1384,9 @@ impl Workspace {
             .items_center()
             .gap_2()
             .when(lights.is_none(), |row| row.child(badge))
-            .children(self.dial_marker(subject, cx))
+            .children(self.dial_marker(place, cx))
             // Its number, as its ghost cursor says it.
-            .children(subject.task().map(|id| {
+            .children(place.task().map(|id| {
                 div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(ottospace_core::tasks::number(id))
             }))
             .child(
@@ -1390,10 +1412,12 @@ impl Workspace {
                 .text_color(rgb(theme::MUTED))
                 .child(line)
         });
-        // Chat · Terminal at the left, the actions at the right.
+        // Chat · Terminal at the left, the actions at the right; narrow, they wrap: Done is never cut.
         let controls = div()
-            .h(px(32.))
+            .min_h(px(32.))
             .flex()
+            .flex_wrap()
+            .justify_end()
             .items_center()
             .gap_2()
             .children(self.view_switch(subject, cx))
@@ -1414,17 +1438,24 @@ impl Workspace {
             .relative()
             .child(title_row)
             .children(prompt)
-            .children(self.talk_where(subject, cx))
+            .children(self.talk_where(place, cx))
             .children(lights)
             .child(controls)
-            .children((!covered).then(|| self.context_bar(subject)).flatten());
+            .children((!covered).then(|| self.context_bar(place)).flatten());
         Some(header.id("drawer-head"))
     }
 
     /// A call's tabs under the native header, as the page's (`drawHead`): each agent, what it does.
     fn lane_tabs(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Div> {
         use ottospace_core::chat_page::HeadState;
-        let lanes = self.model.lanes(&self.model.hosted(subject));
+        let host = &self.model.hosted(subject);
+        let lanes = self.model.lanes(host);
+        if lanes.is_empty() {
+            return None;
+        }
+        // The tab's sub-agents, while the lights are open; a sub-agent's view has its own.
+        let own = !self.model.dial_collapsed(host) && self.model.chat(subject).is_some_and(|c| c.drilled().is_none());
+        let faces = own.then(|| self.faces_row(subject, None, cx)).flatten();
         let tab = |lane: ottospace_core::board::Lane| {
             let who = rgb(lane.colour);
             let need = lane.state == HeadState::Need;
@@ -1447,7 +1478,8 @@ impl Workspace {
                     drop(this.dispatch(Action::TalkLane { task }, this.input, window, cx))
                 }))
         };
-        (!lanes.is_empty()).then(|| div().flex().children(lanes.into_iter().map(tab)))
+        let tabs = div().flex().children(lanes.into_iter().map(tab));
+        Some(div().child(tabs).children(faces.map(|faces| faces.px_3().py_1())))
     }
 
     /// The header's title, one line: a task's name as its row says it (`Task::shown_name`), and
@@ -1529,7 +1561,7 @@ impl Workspace {
         let docked =
             |body: Div| div().flex_1().min_h_0().flex().flex_col().child(body).children(dock).into_any_element();
         let muted = |text: String| div().p_3().text_sm().text_color(rgb(theme::MUTED)).child(text);
-        // An ask moved into this task (`ask_bar::Dispatch`): what the dispatcher did, no agent, native or not.
+        // An ask kept in this task (`ask_bar::Dispatch`): what the dispatcher did, no agent, native or not.
         if let Some(preamble) = subject.task().filter(|_| !self.drawer.agents.contains_key(subject)) {
             if let Some(view) = self.ask_preamble_view(preamble, cx) {
                 return docked(div().relative().flex_1().min_h_0().child(record).child(view));
@@ -1697,7 +1729,8 @@ impl Workspace {
                 self.model
                     .talk_note()
                     .filter(|_| !watched)
-                    .map(|note| div().px_3().py_1().text_xs().text_color(rgb(theme::ERROR)).child(note)),
+                    .map(|note| (note, if self.model.talk_comes() { theme::MUTED } else { theme::ERROR }))
+                    .map(|(note, colour)| div().px_3().py_1().text_xs().text_color(rgb(colour)).child(note)),
             )
             .child(body)
             // The page's composer has the model and mode as chips (`chat_page`).
@@ -1850,11 +1883,12 @@ impl Workspace {
     }
 }
 
-/// The start button's label and tip: Resume a session (`resumes`), or Start the agent.
-pub(crate) fn start_words(resumes: bool) -> (&'static str, &'static str) {
-    match resumes {
-        true => ("Resume session", "Go on with this session here: nothing is sent again"),
-        false => ("Start agent", "Start this task's agent: its task is sent once"),
+/// The start button's label and tip: Resume a session (`resumes`), or Start the agent; `keyed`: ⌘↵ does.
+pub(crate) fn start_words(resumes: bool, keyed: bool) -> (&'static str, &'static str) {
+    match (resumes, keyed) {
+        (true, _) => ("Resume session", "Go on with this session here: nothing is sent again"),
+        (false, true) => ("Start agent", "Start this task's agent: its task is sent once · ⌘↵"),
+        (false, false) => ("Start agent", "Start this task's agent: its task is sent once"),
     }
 }
 

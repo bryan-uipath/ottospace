@@ -130,7 +130,7 @@ impl Model {
     /// rail's backdrop, a window of its own, nor a place too small for a city (`city_small`).
     pub(super) fn city_asks(&self, at: At, task: TaskId) -> bool {
         let stands = |city: super::city::City| city.agents.iter().any(|a| a.who == Who::Task(task) && a.needs);
-        at != At::Rail
+        !matches!(at, At::Rail | At::Curtain)
             && !matches!(at, At::Pane(id) if self.city_small.contains(&id))
             && self.zoom.is_none()
             && self.chat(&Subject::Task(task)).is_some_and(asks)
@@ -181,6 +181,10 @@ impl Model {
     /// The keyboard goes into the card, out of whatever had it.
     pub(super) fn city_card_take(&mut self, effects: &mut Vec<Effect>) {
         if self.annotated().is_some() || self.bug.is_some() {
+            return;
+        }
+        // Another's step puts no keyboard on it (`users_keys`).
+        if !self.may_key_request() && !self.city_card_keys() {
             return;
         }
         self.leave(effects);

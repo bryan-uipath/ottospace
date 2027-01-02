@@ -43,7 +43,7 @@ pub fn main(args: &[String]) -> ! {
         std::process::exit(0);
     }
     // Text not saved is in ottospace still, or kept in `~/.ottospace/unsaved`.
-    eprintln!("ottospace edit: {}", reply["error"].as_str().unwrap_or("ottospace went away before you were done"));
+    eprintln!("ottospace edit: {}", reply["error"].as_str().unwrap_or("Taloplex went away before you were done"));
     std::process::exit(1);
 }
 
@@ -89,7 +89,7 @@ fn answer(end: End) -> String {
         End::Cancelled => control::error("cancelled"),
         // The command then runs `own`.
         End::Own => {
-            serde_json::json!({ "ok": false, "own": true, "error": "ottospace does not edit this here" }).to_string()
+            serde_json::json!({ "ok": false, "own": true, "error": "Taloplex does not edit this here" }).to_string()
         }
     }
 }

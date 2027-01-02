@@ -92,7 +92,7 @@ impl Model {
             on_left: self.on_left,
             collapsed: self.drawer_collapsed(),
             target: self.focus_target(),
-            talk: self.talk.as_ref().is_some_and(|talk| talk.keys),
+            talk: self.talk.as_ref().is_some_and(|talk| talk.keys) && self.keys_are_users(),
             view,
             empty: self.focused_empty(),
         }
@@ -198,7 +198,7 @@ impl Model {
         let target = self.focus_target();
         let own =
             matches!(before.action, Action::ToggleSection { .. } | Action::ListSection { .. } | Action::CloseSidebar);
-        let free = matches!(self.mode(), Mode::Normal | Mode::Talk | Mode::List);
+        let free = matches!(self.mode(), Mode::Normal | Mode::Talk | Mode::List | Mode::Code);
         if !before.sidebar && self.sidebar().is_some() && free {
             // Opened by the user: its list takes the keyboard, from the conversation too. Not from
             // a box, a mode or an app that has it.
@@ -232,7 +232,6 @@ impl Model {
                     | Action::SessionOpen { .. }
                     | Action::RepoClick { .. }
                     | Action::OpenRepo { .. }
-                    | Action::MarkGo { .. }
                     | Action::ChangesOpen { .. }
             );
             // The empty pane under it filled: else it covers the new pane's left.
@@ -240,12 +239,14 @@ impl Model {
             if esc || gone || chose || filled || view != before.view {
                 self.close_overlay_sidebar();
                 if esc && std::mem::take(&mut self.overlay_back) {
+                    self.keys_stay_users();
                     self.talk_keys(true, effects);
                 }
             }
         } else if before.sidebar && self.sidebar().is_none() && own && left(before.target) {
             // Its toggle by key or click: the keyboard back where it came from.
             if std::mem::take(&mut self.overlay_back) {
+                self.keys_stay_users();
                 self.talk_keys(true, effects);
             }
         }
@@ -463,7 +464,7 @@ mod tests {
         m.update(Action::ViewerKey { key: "g".into() });
         assert_eq!(m.viewer_pending().as_deref(), Some("g"));
         let pane = m.keyboard_viewer();
-        m.update(Action::ToggleSection { section: Section::Marks });
+        m.update(Action::ToggleSection { section: Section::Machines });
         assert!(matches!(m.focus_target(), Target::List(_)));
         assert_eq!(pane.and_then(|id| m.viewer(id)).and_then(|v| v.pending.pending()), None);
     }

@@ -127,10 +127,12 @@ fn arcs_of(of: &str, ends: &[End], uses: bool) -> Vec<Arc> {
 
 impl Model {
     /// The function the caret there is in, while its checkout is on show; over the whole city, the last one's.
+    /// None of a machine's: callers are found in the files here.
     pub fn rail_function(&self) -> Option<&Picked> {
         self.rail_page()?;
         let root = self.empty_folder(At::Rail)?;
-        self.side_rail.reading.function.as_ref().filter(|picked| picked.of.root == root)
+        let here = |picked: &&Picked| picked.of.root == root && self.code_away().is_none();
+        self.side_rail.reading.function.as_ref().filter(here)
     }
 
     pub fn rail_links_shown(&self) -> Show {
@@ -160,7 +162,7 @@ impl Model {
     pub fn rail_link_lines(&self) -> Vec<LinkLine> {
         let Some(links) = self.rail_function().and_then(|picked| picked.links.as_ref()) else { return Vec::new() };
         let files: HashSet<&str> =
-            self.city_change(At::Rail).into_iter().flat_map(|c| c.files()).map(|file| file.path.as_str()).collect();
+            self.city_change(At::Rail).into_iter().flat_map(|c| &c.lit).map(|file| file.path.as_str()).collect();
         let show = self.side_rail.reading.links;
         let both = [(false, &links.callers, show != Show::Uses), (true, &links.uses, show != Show::Callers)];
         let mut lines = Vec::new();

@@ -24,7 +24,7 @@ const FULL: &str = "The new task has all the captures it takes: send it, or take
 /// Why a client's comment action is refused: it would see or take what is on the user's screen.
 pub const USERS_ALONE: &str = "only the user comments: starts, points, sizes, takes or ends one";
 /// Why a client's tree is refused: only ottospace reads a window's tree.
-pub const SHELLS_ALONE: &str = "only ottospace reads the tree of the window under the pointer";
+pub const SHELLS_ALONE: &str = "only Taloplex reads the tree of the window under the pointer";
 
 /// How far the pointer goes with the button down, across or down, before it draws a box: less is a click.
 const DRAG_FROM: f64 = 6.;
@@ -323,8 +323,8 @@ impl Model {
         let truncated = truncated || comment.refining;
         let (window, size) = (under.id, [under.frame.w, under.frame.h]);
         let guess = match &under.source {
-            Source::App { title, .. } => self.repo_in_title(title),
-            Source::Terminal { .. } => None,
+            Source::App { title, .. } if !under.own => self.repo_in_title(title),
+            _ => None,
         };
         let taken = crate::capture_model::BlockTaken { under, root, truncated, block: outline.frame };
         let Some(chat) = comment.chat else {
@@ -332,8 +332,9 @@ impl Model {
             // The window's title names a listed repository (a GitHub tab's `UiPath/app`): the box's
             // repository, unless one is chosen already.
             let chosen = self.compose_draft().is_none_or(|draft| draft.repo.is_some()) || self.compose_picked.no_repo;
-            // Only a box that shows its repository: a new agent's has none to see or clear.
-            if !chosen && self.compose_agent.is_none() && guess.is_some() && self.compose_picked.repo != guess {
+            // Only a box that shows its repository: a new agent's has none, a new app's says where it is written.
+            let shows = self.compose_agent.is_none() && !self.compose_applet;
+            if !chosen && shows && guess.is_some() && self.compose_picked.repo != guess {
                 // Paths read for the line were of the old place: read again there, as a pick does.
                 self.compose_picked.repo = guess;
                 (self.known.paths, self.known_line) = (Vec::new(), None);

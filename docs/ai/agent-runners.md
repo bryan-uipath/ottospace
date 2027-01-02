@@ -106,8 +106,8 @@ session: the drawer stops its structured process first.
   (`control_cancel_request`, `serverRequest/resolved`) disappears. Granting more than one call
   stays a TUI or settings act until the stage below.
 - Neither CLI times out a prompt: the task shows "Needs you" while one waits.
-- The permission mode and approval policy are the user's own settings, as in the TUI. ottospace
-  does not pass `--dangerously-skip-permissions`, `--permission-mode` or `approvalPolicy`.
+- The permission mode and approval policy are the user's own settings, as in the TUI, until they pick a mode
+  (see "Permission modes").
 
 ### Later: session grants ("always allow")
 
@@ -131,9 +131,9 @@ A later stage may add them only under these requirements:
 ### The session file still matters
 
 Both CLIs still write their session files in these modes. `ottospace-sessions` stays the source
-for history (a session started elsewhere, or before ottospace), the activity view's counts
+for history (a session started elsewhere, or before Taloplex), the activity view's counts
 after a restart, and sub-agents' own calls. The live stream is the source for the drawer while
-ottospace runs the process. One rule: a live session's view folds stream events; on reopen it
+Taloplex runs the process. One rule: a live session's view folds stream events; on reopen it
 folds the file, then follows the stream.
 
 ### After a restart: whose session is it
@@ -158,16 +158,16 @@ What says a session is in use, and what is believed after a restart:
 
 The cases:
 
-- **ottospace quit and its agent ended.** Every quit ends its agents first (`on_app_quit`): a
+- **Taloplex quit and its agent ended.** Every quit ends its agents first (`on_app_quit`): a
   native one's process group is killed (as Stop does), a terminal one is hung up on. On
   restart: not live. The drawer shows what the session's file has (`Model::watch_target`, a
   task's past: calls, diff cards, the user's messages and the model's replies as a chat shows
   them (`Cursor::with_words`); `Transcript.past`, not
   read-only), the composer offers Resume, and a message goes on with `--resume <id>`.
-- **ottospace died (crash, `kill -9`) and its agent lives on.** Its stdin closed with us: the
+- **Taloplex died (crash, `kill -9`) and its agent lives on.** Its stdin closed with us: the
   CLI ends by itself, at once when idle, after its turn otherwise. While it lives it holds the
   session and may write to it: the refusal stands, as for any holder, and is gone with the
-  process. ottospace keeps no record of the pids it started, so it never signals a process
+  process. Taloplex keeps no record of the pids it started, so it never signals a process
   after a restart: a pid alone does not say the process is ours. Not built: a record of our
   agents (pid and start time) to stop one left over.
 - **Another terminal runs `claude --resume <id>`.** Held (its record, its live process) or
@@ -180,7 +180,7 @@ The cases:
   core does not keep, across a restart, which agents ended lately.
 
 Known gap, as before: Codex records no process. A Codex session at work elsewhere that wrote
-nothing since ottospace started reads idle for its first 30 s; `codex resume` then joins it
+nothing since Taloplex started reads idle for its first 30 s; `codex resume` then joins it
 through its daemon or is refused by the thread's lock (Probes, 1), it does not branch.
 
 ## One description per runner (`ottospace-core::runner`)
@@ -219,7 +219,7 @@ The table, written by a test from the specs (`runner::tests`): every capability 
 | asks the user | Some("AskUserQuestion") | Some("async questions") |
 | side question (btw) | true | false |
 | model set mid-flight | true | false |
-| permission mode set mid-flight | true | false |
+| permission mode set mid-flight | Now | NextTurn |
 | effort | Some(Flag("--effort")) | Some(Config { flag: "-c", key: "model_reasoning_effort" }) |
 | held (live holder on disk) | true | false |
 | cwd on disk | true | true |
@@ -227,8 +227,8 @@ The table, written by a test from the specs (`runner::tests`): every capability 
 | watch | Yes | Yes |
 | take over when idle | Yes | Yes |
 | attach live | ViaOwnTerminal | ViaDaemon |
-| told of ottospace | SystemPrompt { flag: "--append-system-prompt" } | ServerOnly |
-| ottospace's MCP server | Some(ConfigJson) | Some(Overrides) |
+| told of Taloplex | SystemPrompt { flag: "--append-system-prompt" } | ServerOnly |
+| Taloplex's MCP server | Some(ConfigJson) | Some(Overrides) |
 
 What is verified, and how:
 
@@ -417,9 +417,9 @@ each held by code named here:
    user's click on Show details. The state says only `details: true` and the exit code.
    Copy of a message or block goes to the clipboard, never to the state's `copied` (a test
    run's clipboard is `copied` itself). Images the user attaches are read once and sent; nothing
-   is cached on disk by ottospace.
+   is cached on disk by Taloplex.
 6. **Prompt injection** cannot be prevented here; the defence is the approval step being a real
-   human act with the real command shown, and nothing auto-approved by ottospace.
+   human act with the real command shown, and nothing auto-approved by Taloplex.
 
 ## Native view: what is built
 
@@ -498,8 +498,13 @@ each held by code named here:
   API key's `authentication_failed`); a `result` subtype or a record no table has still gives
   its kind, and a record that looks like an error (`is_error`, an `error` field, "error" in its
   kind) is an error. Every other line no rule reads, but for the known quiet ones
-  (`ottospace_agents::QUIET`: hooks, status, rate limits), is counted: "3 lines from the agent
-  not understood", its kinds on a click; the state has the count alone (`not_understood`).
+  (`ottospace_agents::is_quiet`: hooks, status, a call's 30 s heartbeat), is a row where it first
+  came: "(unknown output) <kind>", its kind again before the user's next message counted on it (`× 3`). The state has
+  the count alone (`not_understood`); the event log its kind (`unknown_output`, a `WARN`, at its 1st, 2nd,
+  4th, 8th.. time; a quiet one's as `quiet_output`, no `WARN`). A quiet one that says the runner did or
+  noticed something (`ottospace_agents::ACTIVITY`: git state, a hook's start, a thought, a permission check,
+  Codex's plan and diff, MCP servers, skills) is counted on one closed row at the end of its turn,
+  "Runner activity · 4", each kind under it (setting `runner_activity`). Not on a phone.
 - **Not built:** images attached from the composer (the runner takes them; no picker
   yet), syntax colouring, drag selection, other rich tool results, the
   radial activity view (2c), mailto links, bare paths as links.
@@ -548,7 +553,7 @@ folder; they print protocol names and key names, never text):
 |---|---|
 | Claude's permission envelope | stdout `{type: control_request, request_id, request: {subtype: can_use_tool, tool_name, input, tool_use_id, permission_suggestions, description, display_name, blocked_path}}`; our `{type: control_response, response: {subtype: success, request_id, response: {behavior: allow, updatedInput}}}` is accepted: the file did not exist when the request came and existed after Allow |
 | `--permission-prompt-tool stdio` | accepted by 2.1.323: prompts come to us as above |
-| Why the first Claude run asked nothing | the user's settings set the permission mode to `auto` (`system/init.permissionMode`): the classifier approved the `touch`. With `--setting-sources project` (probe only: the user's settings not loaded, in an empty folder) the mode is `default` and the request came. ottospace keeps the user's mode: the drawer sees only what falls to a prompt |
+| Why the first Claude run asked nothing | the user's settings set the permission mode to `auto` (`system/init.permissionMode`): the classifier approved the `touch`. With `--setting-sources project` (probe only: the user's settings not loaded, in an empty folder) the mode is `default` and the request came. Taloplex keeps the user's mode: the drawer sees only what falls to a prompt |
 | `system/init` | sent after each user message, after any `SessionStart` hook events: `Started` comes once per turn |
 | Claude interrupt | our `control_request {subtype: interrupt}` is answered `control_response {subtype: success}`; the turn ends `result {subtype: error_during_execution, is_error: true, stop_reason: null, terminal_reason: aborted_streaming}` with no text after. The parser now reads `terminal_reason` (`aborted*`); its own flag counts only when the turn did not succeed |
 | Codex order and JSON-RPC | `initialize` → result → `initialized` + `thread/start` → result works without `"jsonrpc"`; in a folder that is not a git repository |
@@ -620,13 +625,14 @@ Lines no rule reads (`Unknown`), and what becomes of them:
 
 | Runner | Kind | Decision |
 |---|---|---|
-| Claude | `system.hook_started`, `system.hook_response` (the user's hooks) | stay `Unknown`, quiet (`QUIET`); later the activity view's Hooks station |
+| Claude | `system.hook_started`, `system.hook_response` (the user's hooks) | a start: on the Runner activity row; the rest quiet; later the activity view's Hooks station |
 | Claude | `system.status` | stay `Unknown` (turn events say the same) |
 | Claude | `rate_limit_event` | `Limit`: when the refusing window resets (Resume after a limit) |
 | Claude | `command_lifecycle` with a `wakeup_source` | `WakeOver`: a wake the agent set fired; its time is `Wakes`, from the `tool_use_result` of `ScheduleWakeup` (`scheduledFor`) or a one-off `CronCreate` (`nextFireAt`). Seen in 2.1.356. A repeating schedule's later times are never said: not read |
-| Claude | `system.thinking_tokens` | later an event: a "thinking" indicator (stage 2a) |
+| Claude | `system.vcs_state_changed` | on the Runner activity row (`ACTIVITY`). Seen in 2.1.358; its fields not recorded |
+| Claude | `system.thinking_tokens` | on the Runner activity row, once a thought; later a "thinking" indicator (stage 2a) |
 | Codex | `thread.status.changed`, `account.updated`, `remoteControl.status.changed` | stay `Unknown` |
-| Codex | `mcpServer.startupStatus.updated` | later an event: MCP servers on the activity view (stage 2c) |
+| Codex | `mcpServer.startupStatus.updated` | on the Runner activity row; later an event: MCP servers on the activity view (stage 2c) |
 | Codex | `account.rateLimits.updated` | `Limit`, by quota (`limitId`), as Claude's |
 
 Still UNVERIFIED:
@@ -719,10 +725,38 @@ alone, as the menu is) → `Effect::AgentSetModel` → `Input::SetModel`.
 
 **Codex**: `turn/start` takes a `model` for its turn; not sent yet.
 
+## Permission modes
+
+`agents::Permission`, picked by the user alone (the box's picker, a conversation's chip). Claude Code's are its own
+`--permission-mode`. Codex's (`Terminal::modes`; each `approval_policy="on-request"`):
+
+| Mode | Sandbox | Who answers what it stops |
+| --- | --- | --- |
+| manual | read-only | the user |
+| accept edits | workspace-write | the user |
+| plan | read-only, in Codex's plan mode | the user |
+| auto | workspace-write | Codex's reviewer (`approvals_reviewer="auto_review"`); what it refuses is a row |
+
+Probed 2027-01-01 (codex-cli 0.179.0-alpha.3, real turns):
+
+- `thread/resume` ignores `-c`: a thread stays in the mode it was left in, plan mode too. So the mode goes in each
+  `turn/start`, with `collaborationMode` (`plan` or `default`, its model and effort the thread's; `experimentalApi`). A
+  saved agent's `developer_instructions` stand in both.
+- A thread opened with `workspace-write`, by its field or `-c`, makes Codex write `trust_level = "trusted"` for the folder
+  in the user's `config.toml`; a turn's `sandboxPolicy` does not. So with a mode picked the thread opens read-only, and
+  only its turns write. The TUI asks for trust itself.
+- Set mid-turn, that turn ends as it began. The chip says `auto → plan` until then (`SetMode::NextTurn`).
+- A plan is an item of its own (`plan`), drawn as the reply. To carry it out, pick another mode and say so.
+- `sandboxPolicy` replaces the user's `sandbox_workspace_write` (folders, network): read by
+  `config/read` as the thread opens and as a mode is picked; a message sent meanwhile waits for it.
+- No config key starts the TUI in plan mode: in Terminal, `plan` is read-only and asks; ⇧⇥ there for Plan.
+
+With none picked, a new thread's chip says which of these the user's own settings are; else `mode`.
+
 ## Real-CLI check
 
 0.1.0 shipped the native view as the default, tested only against the fake `claude`, and it
-never got a reply from the real one (the CLI was stopped over the terminal ottospace was
+never got a reply from the real one (the CLI was stopped over the terminal Taloplex was
 started from; see the driver's `setsid`). Until this check passed, `conversation_view`
 defaulted to `terminal` (`settings::DEFAULT_VIEW`).
 
@@ -739,12 +773,12 @@ OTTOSPACE_REAL_CLI=1 cargo test -p ottospace --test e2e -- --ignored --nocapture
 ```
 
 It drives a private instance (`OTTOSPACE_HOME` and the socket under temp, a scratch repository)
-and fails unless each step holds. By hand, the same shape, with ottospace started from a
+and fails unless each step holds. By hand, the same shape, with Taloplex started from a
 terminal (the case that failed) and once from Finder, `"conversation_view": "native"`:
 
 1. A new task with a trivial prompt ("Reply with the single word ok"), ↵: the reply shows,
    the header names the model and the folder the agent runs in.
-2. A second message: its reply shows; no "lines not understood" row.
+2. A second message: its reply shows; no "(unknown output)" row.
 3. Chat → Terminal: the TUI opens on the same session; Terminal → Chat: the transcript is
    back, "Session resumed".
 4. Its session file exists: `<config dir>/projects/<repo slug>/<session id>.jsonl`.
@@ -820,7 +854,7 @@ serverRequest/resolved {requestId: 0}; item/completed {status: completed}; turn/
 ```
 
 No `availableDecisions` and no `item/fileChange/patchUpdated`. The schema's answers: `accept`,
-`acceptForSession`, `decline`, `cancel`; ottospace sends only the first and third. It matches
+`acceptForSession`, `decline`, `cancel`; Taloplex sends only the first and third. It matches
 `codex.rs`: every field is an id, `reason` or a null `grantRoot`, the change was announced by
 `item/started`, so the request is offered. The real lines are now a unit test
 (`a_real_file_change_approval_is_offered_and_accepted`).
@@ -880,7 +914,7 @@ The report: flow-workbench's `.mcp.json` declares `playwright`. The TUI asks onc
 whether to use it; the native chat never asks, and the question first shows on a switch to the
 Terminal view. The ask was a card in the chat that saves the answer where the CLI keeps it.
 
-Run against Claude Code 2.1.328, `claude -p` with ottospace's flags, `HOME` and
+Run against Claude Code 2.1.328, `claude -p` with Taloplex's flags, `HOME` and
 `CLAUDE_CONFIG_DIR` in a new `mktemp -d`, `ANTHROPIC_BASE_URL` at a local stand-in API (no real
 API call), a temp git project whose `.mcp.json` declares two stdio servers, `harmless` and
 `other`: a Python script that logs each start and request and answers `initialize` and
@@ -951,7 +985,7 @@ include servers from the repository's plugins (`pluginServerNames`), not only `.
 
 So a server held back by a rejection in a file comes back with `mcp_reconnect` once the rejection
 is gone; one held back by the flag needs a restart (`--resume <id>`, without it in the flag) or
-`mcp_set_servers`. The latter hands the CLI a command line ottospace read from `.mcp.json`,
+`mcp_set_servers`. The latter hands the CLI a command line Taloplex read from `.mcp.json`,
 skipping the CLI's own reading of it (its docs' `${VAR}` expansion, `env`, `headers`), and
 replaces the whole host-supplied set (`authoritative`, code): a restart is the faithful one.
 
@@ -972,7 +1006,7 @@ side-effect-free list of pending servers (only `claude mcp list`'s text, which m
 approved ones): the spike's stop condition, so nothing is built. Options, the
 owner's call:
 
-- **A. Hold back, then ask.** ottospace works out the pending set itself: the names in every
+- **A. Hold back, then ask.** Taloplex works out the pending set itself: the names in every
   `.mcp.json` from the agent's cwd up, minus those the settings enable (user, project, local) or
   disable; `enableAllProjectMcpServers` empties it. It starts the CLI with
   `--settings '{"disabledMcpjsonServers":[…pending]}'` (seen: nothing starts, nothing written),
@@ -981,7 +1015,7 @@ owner's call:
   reads the new settings: seen only for a new start). Not now writes nothing and keeps the
   flag. Costs: the CLI's approval rules duplicated (name matching, trust conditions, managed
   settings); a rule missed either asks again (safe) or lets the CLI start a server unasked
-  (today's state). A check after `init` (a `source: project` server ottospace did not count as
+  (today's state). A check after `init` (a `source: project` server Taloplex did not count as
   approved) catches the second and says so. Servers from the repository's plugins
   (`source: plugin`) are outside A unless it reads plugins too. A saved Use lasts only where the
   CLI believes local settings (above); else `~/.claude/settings.json`, which covers that name in
@@ -1007,12 +1041,9 @@ Recommend A behind a feature flag, with C asked for, A's rule set dropped once C
 3. **Session grants ("always allow") in the drawer at all?** Recommend not until the later stage
    above, and then one grant kind at a time (an exact Bash command first), each with its own
    prompt; meanwhile the terminal view or the user's settings grant more.
-4. **Set the permission mode / approval policy for drawer sessions**, or keep the user's? The
-   probe found this user's Claude mode is `auto`, so most calls never reach the drawer.
-   Recommend the user's own, shown in the drawer header (`auto`, `never`) so it is visible.
-5. **May a socket client send a message to a task's agent?** Recommend no for now, as stage 1;
+4. **May a socket client send a message to a task's agent?** Recommend no for now, as stage 1;
    revisit with the agent-to-agent work.
-6. **Text selection.** Copy buttons first, or build drag-selection over `StyledText` before 2a
+5. **Text selection.** Copy buttons first, or build drag-selection over `StyledText` before 2a
    ships? Recommend copy buttons first; selection as 2a's follow-up.
-7. **Sub-agent text.** Claude's `--forward-subagent-text` would show sub-agents' prose too.
+6. **Sub-agent text.** Claude's `--forward-subagent-text` would show sub-agents' prose too.
    Recommend off: the activity view shows their calls; their text stays in the files.

@@ -1,0 +1,16 @@
+# Dictation's command card with a `dispatcher.md` on Codex: the one-time question (`ask`), then
+# the proposed command (`proposed`). `codex.sh` stands for `codex app-server`.
+{"env": {"OTTOSPACE_DICTATE_FIXTURE": "{ROOT}/said.jsonl", "OTTOSPACE_SHELL": "{ROOT}/shell", "OTTOSPACE_TRANSLATE": "{ROOT}/codex.sh"}}
+{"write": "home/settings.json", "first": true, "text": "{\"repos\": [], \"restore_layout\": false, \"theme\": \"ottospace\"}"}
+{"write": "home/agents/dispatcher.md", "first": true, "text": "---\nrunner: codex\n---\n"}
+{"cmd": "split"}
+{"cmd": "type", "text": "PS1='app> '; clear\r"}
+{"settle": 400}
+{"cmd": "option_key", "down": true}
+{"sleep_ms": 500}
+{"cmd": "option_key", "down": false}
+{"until": "state.dictate_card.stage", "is": "ask"}
+{"shot": "ask"}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"until": "state.dictate_card.stage", "is": "read"}
+{"shot": "proposed"}

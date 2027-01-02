@@ -17,12 +17,19 @@ use crate::{PaneId, Tooltip, Workspace, ui};
 pub(crate) const DONE: theme::Token = theme::Token::Seal;
 /// The header's ⋯.
 pub(crate) const MORE_TIP: &str = "Rename, brief another agent, project, priority";
+/// The priority button's.
+pub(crate) const PRIORITY_TIP: &str = "Priority: Tasks sorts by it";
 /// Snooze's tooltip: what it does, and when the task is back.
 pub(crate) const SNOOZE_TIP: &str = "Keep working; back when it needs you, or at a time";
 /// Cancel's: a task never started.
 pub(crate) const CANCEL_TIP: &str = "Off the list, never started";
 /// Its label: ▾, it opens a menu of how long.
 pub(crate) const SNOOZE: &str = "Snooze ▾";
+/// The priority button's label: `P3 ▾`.
+pub(crate) fn priority_label(priority: u8) -> String {
+    format!("P{priority} ▾")
+}
+
 /// A resume's time, local: `16:41`, or `Mon 16 Nov 16:41` past today (a weekly window's).
 pub(crate) fn resume_time(at: u64) -> String {
     use ottospace_core::calendar::{clock, day_name};
@@ -57,10 +64,16 @@ impl Workspace {
         Some(above.child(body.child(done).child(line).child(undo)).into_any_element())
     }
 
-    /// Snooze, or Cancel, then ✓ Done, at the header's right, as the core says for its agent now.
+    /// Its priority, Snooze, or Cancel, then ✓ Done, at the header's right, as the core says for its agent now.
     pub(crate) fn finish_buttons(&self, subject: &Subject, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
         let (Some(buttons), Some(id)) = (self.model.finish(subject), subject.task()) else { return Vec::new() };
         let mut out = Vec::new();
+        if let Some(task) = self.model.tasks.get(id) {
+            let priority = self.talk_action("talk-priority", &priority_label(task.priority), PRIORITY_TIP);
+            let click =
+                cx.listener(move |this, _, window, cx| this.open_row_menu(MenuOf::HeadPriority(id), false, window, cx));
+            out.push(priority.on_click(click));
+        }
         if buttons.snooze {
             let snooze = self.talk_action("talk-snooze", SNOOZE, SNOOZE_TIP);
             out.push(snooze.on_click(cx.listener(move |this, _, window, cx| this.snooze(id, window, cx))));

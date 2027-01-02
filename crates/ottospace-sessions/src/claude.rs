@@ -243,7 +243,9 @@ impl SessionReader for Claude {
 
     /// `<config dir>/projects/<slug of cwd, links resolved>/<id>.jsonl`, in the first config dir that has it.
     fn path_of(&self, cwd: &Path, id: &str) -> Option<PathBuf> {
-        let (folder, file) = (slug(&cwd.canonicalize().ok()?), format!("{id}.jsonl"));
+        // A removed worktree's sessions are still there, under its path as it was.
+        let cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+        let (folder, file) = (slug(&cwd), format!("{id}.jsonl"));
         self.named.iter().map(|dir| dir.join("projects").join(&folder).join(&file)).find(|path| path.is_file())
     }
 
@@ -414,6 +416,7 @@ fn user(record: &Value, cursor: &mut Cursor, emit: &mut impl FnMut(What)) {
         let output = cursor.edits.then(|| ottospace_core::gist::output(&result["content"]));
         let failed = result["is_error"] == true;
         emit(What::ToolEnd { id: id.clone(), failed, station: None, summary: None, output });
+        crate::opened_prs(cursor, &id, &result["content"]).map(&mut *emit);
         if ended {
             emit(What::SubAgentEnd { id });
         }
@@ -582,6 +585,8 @@ fn assistant(record: &Value, cursor: &mut Cursor, emit: &mut impl FnMut(What)) {
         let cut = |detail| ottospace_core::transcript::cut(detail, ottospace_core::glance::MAX_DETAIL);
         let detail = detail.map(|detail| ottospace_core::transcript::Text::new(cut(detail)));
         emit(What::ToolStart { id: id.clone(), tool: label, station, summary: summary.clone(), detail, diff, gist });
+        let command = block["input"]["command"].as_str().filter(|_| tool == "Bash");
+        command.and_then(|command| crate::asked_prs(cursor, &id, command)).map(&mut *emit);
         if matches!(tool, "Agent" | "Task") && track(&mut cursor.agents, id.clone()) {
             emit(What::SubAgentStart { id, label: summary });
         }

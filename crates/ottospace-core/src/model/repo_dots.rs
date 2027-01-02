@@ -158,6 +158,13 @@ impl Model {
         self.at_work.iter().any(|s| paths.contains(&s.repo.as_str()) && !self.tasks.adopted(&s.runner, &s.id))
     }
 
+    /// An agent works in the checkout at `path`, whatever its dot says: another task there may need the user, or its
+    /// own be done.
+    pub(super) fn agent_in(&self, path: &str) -> bool {
+        let session = self.at_work.iter().any(|s| s.repo == path);
+        session || self.placed().iter().any(|(task, at)| *at == path && self.task_works(task))
+    }
+
     /// A task's agent works, or a member's.
     fn task_works(&self, task: &Task) -> bool {
         self.task_turns(task) || self.call(task.id).any(|member| self.task_turns(member))

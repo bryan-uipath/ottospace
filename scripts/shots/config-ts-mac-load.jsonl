@@ -1,0 +1,9 @@
+# The Mac's load as the item of `config.builtins.ts` (`config_ts` flag), by the app's own bun, left of the one the bar draws itself.
+{"env":{"OTTOSPACE_BUN":"{BUN}","OTTOSPACE_FEATURES":"config_ts","OTTOSPACE_SYSTEM_USAGE":"{\"cpu\":41,\"cores\":[97,92,71,64,38,22,14,11,4,2,0,0],\"gpu\":8,\"memory\":88,\"ram\":[34016140984,38654705664],\"disk\":[41200000000,994000000000]}"}}
+{"cmd":"split","kind":"empty"}
+{"until":"config_ts.items.0.read","is":true}
+{"settle":400}
+{"shot":"load"}
+{"hover":{"rect":"config_ts.items.0.rect"}}
+{"settle":800}
+{"shot":"hover"}

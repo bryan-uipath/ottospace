@@ -245,11 +245,15 @@ pub enum Event {
         details: bool,
     },
     /// A line the runner sent that no rule reads, and not one known to be quiet: its kind, a
-    /// label. Counted, never silent.
+    /// label. A row says so, never silent.
     Unknown {
         kind: String,
     },
-    /// One of the user's hooks ran (`system.hook_started`): the dial's Hooks station.
+    /// The runner did or noticed something that is no row of its own (`Did`): `Git state changed`.
+    Did {
+        what: String,
+    },
+    /// One of the user's hooks ran (`system.hook_started`): the dial's Hooks station, and a `Did`.
     Hook,
     /// A watched session's file says a message was sent there: its words stay in the file.
     MessageElsewhere,
@@ -414,10 +418,11 @@ pub enum Notice {
         app: String,
         pane: crate::model::PaneId,
         refused: Option<String>,
-        /// When, as the shell said: which look a picture is of (`Transcript::pictured`).
+        /// When, as the shell said, one use a time: which a picture is of (`Transcript::pictured`), and a desktop
+        /// window's step in the audit. 0: its record was deleted.
         #[serde(skip)]
         at: u64,
-        /// A look's picture, kept as a message's image is; drawn only.
+        /// Its picture (a look's, or what a read or an act left there), kept as a message's image is; drawn only.
         #[serde(skip)]
         picture: Option<Pasted>,
     },
@@ -575,6 +580,76 @@ pub fn move_text(to: &str, stage: &MoveStage) -> String {
     }
 }
 
+/// How an agent ended, when its program said: `exit 1`, `signal 9`.
+pub fn how(code: Option<i32>, signal: Option<i32>) -> Option<String> {
+    match (code, signal) {
+        (_, Some(signal)) => Some(format!("signal {signal}")),
+        (Some(code), None) => Some(format!("exit {code}")),
+        (None, None) => None,
+    }
+}
+
+/// The fixed words a notice says.
+pub fn notice_text(notice: &Notice) -> String {
+    match notice {
+        Notice::Interrupted => "Stopped. The session goes on.".into(),
+        Notice::Failed { kind } => format!("The agent reported: {kind}. The turn failed."),
+        Notice::Error { kind, retrying: true } => format!("{kind}: trying again."),
+        Notice::Error { kind, .. } => format!("The agent reported: {kind}."),
+        Notice::Compacted => "The context was compacted.".into(),
+        Notice::NoWake { ended: false } => "The agent did not wake at its time. Tell it to go on.".into(),
+        Notice::NoWake { ended: true } => "The agent's wake-up was lost: its process ended.".into(),
+        Notice::Allowed { tool, label, .. } => {
+            format!("You allowed {}.", crate::chat_page::tool_line(tool, label))
+        }
+        Notice::Denied { tool, label, .. } => {
+            format!("You denied {}.", crate::chat_page::tool_line(tool, label))
+        }
+        Notice::Withdrawn { question: true, .. } => "The agent went on without your answer.".into(),
+        Notice::Withdrawn { tool, label, .. } => {
+            format!("Withdrawn: {}. The agent stopped waiting.", crate::chat_page::tool_line(tool, label))
+        }
+        Notice::Declined => "You declined to answer.".into(),
+        Notice::DeniedBy { tool, by } => {
+            let by = match by {
+                By::Settings => " by your settings",
+                By::Mode => " by the permission mode",
+                By::AutoMode => " by auto mode",
+                By::Hook => " by a hook",
+                By::Folder => ": outside the folders it may use",
+                By::Safety => " by a safety check",
+                By::Sandbox => " by the sandbox",
+                By::Nobody => ": nobody could be asked",
+                By::Other => "",
+            };
+            format!("Denied: {tool}{by}.")
+        }
+        Notice::ModelFallback { from: Some(from), to } => format!("The model changed: {from} → {to}."),
+        Notice::ModelFallback { from: None, to } => format!("The model changed to {to}."),
+        Notice::Resumed { here: true, .. } => "Resumed.".into(),
+        Notice::Resumed { here: false, .. } => {
+            "Session resumed. Earlier turns are in its file: Terminal shows them.".into()
+        }
+        Notice::Paused => "Paused.".into(),
+        Notice::Move { to, stage } => move_text(to, stage),
+        Notice::MessageElsewhere => "A message, in the other terminal.".into(),
+        Notice::MessageBefore => "A message. Its words are in the session's file: Terminal shows them.".into(),
+        // Drawn as a row of its own (`uses_row`), never by these words.
+        Notice::AppUsed { what, app, refused: Some(why), .. } => {
+            format!("The task {} {app}: refused. {why}", what.verb())
+        }
+        Notice::AppUsed { what, app, .. } => format!("The task {} {app}.", what.verb()),
+        Notice::Ended { by_user: true, .. } => "Stopped.".into(),
+        Notice::Ended { code, signal, replied, .. } => {
+            let how = how(*code, *signal).map_or(String::new(), |how| format!(" ({how})"));
+            match replied {
+                true => format!("The agent ended{how}."),
+                false => format!("The agent ended before replying{how}. Terminal view may show why."),
+            }
+        }
+    }
+}
+
 /// How a subtask ended (`task_notification`'s `status`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -608,6 +683,20 @@ pub enum NoteKind {
     Notification,
     /// "You answered 2 of 3 · <the answers>": a question card, sent.
     Answered { answered: usize, of: usize },
+    /// "(unknown output) <kind>": a line no rule reads, `times` of its kind since the user's last message.
+    Unknown { times: usize },
+}
+
+/// What the runner did since a message of the user's (`Event::Did`), each with how many times: the
+/// chat's one Runner activity row, after all else the message led to. Not an `Item`: it would
+/// split a run of calls.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Did {
+    /// As an item's: `Item::id` (so after its message's, before the next one's), `rev`, `born`.
+    pub id: u64,
+    pub rev: u64,
+    pub born: u64,
+    pub kinds: Vec<(String, usize)>,
 }
 
 /// How an agent ended, kept on the divider of the resume that followed: for its hover.
@@ -626,10 +715,12 @@ pub enum Entry {
         images: Vec<Pasted>,
     },
     /// Another session's message by the runner's own tool (`Event::Peer`): never the user's words.
+    /// `ours`: Taloplex's own (`told`), said here alone: a session may go by any name.
     Peer {
         name: Text,
         text: Text,
         msg: Option<String>,
+        ours: bool,
     },
     /// `streaming`: deltas still arrive; the whole block replaces them.
     Assistant {
@@ -683,7 +774,7 @@ impl Entry {
         }
     }
 
-    /// The images its row shows: a message's, or a look's picture.
+    /// The images its row shows: a message's, or a use's picture.
     pub fn images(&self) -> &[Pasted] {
         match self {
             Entry::User { images, .. } => images,
@@ -728,6 +819,10 @@ pub struct Item {
     /// The revision it was added at: a later one under the same id is another entry (a watched
     /// file read anew).
     pub born: u64,
+    /// `Transcript::there` as it was added.
+    pub there: Option<u32>,
+    /// A reply that stopped before its whole text came: its end may be half a word.
+    pub part: bool,
     pub entry: Entry,
 }
 
@@ -849,25 +944,29 @@ pub struct Uses {
     pub pane: crate::model::PaneId,
     pub steps: Vec<Step>,
     pub refused: Option<String>,
-    /// Its looks' pictures, oldest first.
+    /// Its uses' pictures, oldest first.
     pub looks: Vec<LookPicture>,
 }
 
-/// A look's picture, by its own entry (`id`, `born`): a run's place in the row moves as it grows.
+/// A use's picture, by its own entry (`id`, `born`): a run's place in the row moves as it grows.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct LookPicture {
     pub id: u64,
     pub born: u64,
+    /// The use it shows, e.g. `Clicked`: a repeat has none, so its place in the row does not tell.
+    pub said: String,
     #[serde(skip)]
     pub image: Pasted,
 }
 
-/// The most looks' pictures a transcript keeps: a new one lets the oldest go.
+/// The most uses' pictures a transcript keeps: a new one lets the oldest go.
 pub const MAX_LOOKS: usize = 20;
 
 /// One kind of use, `times` in a row: `Clicked ×2`. `acts`: it changed the pane, not only read it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Step {
+    /// Its first use's entry, if its task's audit has it: a desktop window's, until its record is deleted.
+    pub opens: Option<u64>,
     pub words: &'static str,
     pub times: usize,
     pub acts: bool,
@@ -904,16 +1003,29 @@ pub fn drawn(items: Vec<&Item>) -> Vec<&Item> {
 pub fn uses(items: &[&Item]) -> Vec<Uses> {
     let mut out: Vec<Uses> = Vec::new();
     for (n, item) in items.iter().enumerate() {
-        let Entry::Notice(Notice::AppUsed { what, app, pane, refused, picture, .. }) = &item.entry else { continue };
-        let look = picture.iter().map(|image| LookPicture { id: item.id, born: item.born, image: image.clone() });
+        let Entry::Notice(Notice::AppUsed { what, app, pane, refused, picture, at }) = &item.entry else { continue };
         let app = match app.as_str() {
             crate::agent_mode::WEB_PAGE => "Web page",
             crate::agent_mode::NO_NAME => "App",
             name => name,
         };
-        let step = Step { words: crate::act::words(*what), times: 1, acts: what.acts() };
+        let opens = (*pane == crate::agent_mode::NO_PANE && *at > 0).then_some(item.id);
+        let step = Step { opens, words: crate::act::words(*what), times: 1, acts: what.acts() };
+        let look = picture.iter().map(|image| LookPicture {
+            id: item.id,
+            born: item.born,
+            said: step.said(),
+            image: image.clone(),
+        });
+        let look: Vec<_> = look.collect();
         let joins = |run: &&mut Uses| {
-            run.items.end == n && run.pane == *pane && run.app == app && run.refused.is_none() && refused.is_none()
+            let kept = run.steps.iter().all(|step| step.opens.is_some() == opens.is_some());
+            run.items.end == n
+                && run.pane == *pane
+                && run.app == app
+                && run.refused.is_none()
+                && refused.is_none()
+                && kept
         };
         if let Some(run) = out.last_mut().filter(joins) {
             run.items.end = n + 1;
@@ -930,7 +1042,7 @@ pub fn uses(items: &[&Item]) -> Vec<Uses> {
             pane: *pane,
             steps: vec![step],
             refused: refused.clone(),
-            looks: look.collect(),
+            looks: look,
         });
     }
     out
@@ -1106,6 +1218,8 @@ pub enum Mood {
 pub struct Transcript {
     items: VecDeque<Item>,
     next: u64,
+    /// Its process was started on a machine: the number of the newest piece its agent attached (0: none).
+    pub(crate) there: Option<u32>,
     /// Bumped by every change to an entry's content; kept when a watched file is read anew, so a
     /// replaced file's rows never pass for the old ones (ids start again, revisions do not).
     revision: u64,
@@ -1115,6 +1229,8 @@ pub struct Transcript {
     /// Requests waiting: the first is shown, the rest queue behind it.
     pub cards: VecDeque<Card>,
     pub turn: Option<Turn>,
+    /// Where each turn ended: the id its next entry took.
+    pub(crate) ends: Vec<u64>,
     pub session: Option<String>,
     /// When the account's refusing window resets (ms since 1970), by its last reading (`Event::Limit`).
     pub limit_resets: Option<u64>,
@@ -1137,8 +1253,10 @@ pub struct Transcript {
     pub caught_up: bool,
     /// Something came back from its process since it started: a turn, text, a call, a request.
     pub replied: bool,
-    /// Lines not understood, by kind, in the order first seen: at most `MAX_KINDS` kinds.
-    pub unread: Vec<(String, usize)>,
+    /// How many lines were not understood.
+    pub unread: usize,
+    /// What its runner did, by the user's message, oldest first.
+    did: Vec<Did>,
     /// The user asked its process to stop: its end is theirs, not an error.
     pub stopping: bool,
     /// What its dial draws (`dial`).
@@ -1182,6 +1300,8 @@ pub struct Open {
     id: String,
     pub label: String,
     pub since: u64,
+    /// A shell's: it works on alone, no agent in it.
+    command: bool,
 }
 
 /// A wake its agent set: when, and why (its words, one line, may be empty; to the page alone,
@@ -1262,8 +1382,9 @@ pub enum Work {
 /// The most running shell calls whose lines are kept.
 const MOST_SHELLS: usize = 8;
 
-/// The most kinds of line not understood kept apart; past it they count under the last.
-pub const MAX_KINDS: usize = 8;
+fn told(words: &str) -> Entry {
+    Entry::Peer { name: Text::new(crate::call::TALOPLEX), text: Text::new(words), msg: None, ours: true }
+}
 
 impl Transcript {
     /// A task not started: its first message as it will be sent (`text`, `images`), then Paused.
@@ -1308,7 +1429,7 @@ impl Transcript {
     fn push(&mut self, entry: Entry) {
         self.bytes += entry.bytes();
         let rev = self.stamp();
-        self.items.push_back(Item { id: self.next, rev, born: rev, entry });
+        self.items.push_back(Item { id: self.next, rev, born: rev, there: self.there, part: false, entry });
         self.next += 1;
         self.trim();
     }
@@ -1319,6 +1440,31 @@ impl Transcript {
             if let Some(gone) = self.items.pop_front() {
                 self.bytes = self.bytes.saturating_sub(gone.entry.bytes());
                 self.dropped += 1;
+                // All that came before this message is gone: so is what the runner did then.
+                if matches!(gone.entry, Entry::User { .. }) {
+                    self.did.retain(|did| did.id > gone.id);
+                }
+            }
+        }
+    }
+
+    pub fn did(&self) -> &[Did] {
+        &self.did
+    }
+
+    /// Counts `what` on the row of the user's last message, made at the first.
+    fn note_did(&mut self, what: String) {
+        let rev = self.stamp();
+        let asked = self.items.iter().rev().find(|item| matches!(item.entry, Entry::User { .. })).map(|item| item.id);
+        if self.did.last().is_none_or(|did| asked > Some(did.id)) {
+            self.did.push(Did { id: self.next, rev, born: rev, kinds: Vec::new() });
+            self.next += 1;
+        }
+        if let Some(did) = self.did.last_mut() {
+            did.rev = rev;
+            match did.kinds.iter_mut().find(|(of, _)| *of == what) {
+                Some((_, times)) => *times += 1,
+                None => did.kinds.push((what, 1)),
             }
         }
     }
@@ -1336,10 +1482,10 @@ impl Transcript {
 
     fn settle(&mut self) {
         let rev = self.revision + 1;
-        if let Some(Item { rev: at, entry: Entry::Assistant { streaming: streaming @ true, .. }, .. }) =
+        if let Some(Item { rev: at, part, entry: Entry::Assistant { streaming: streaming @ true, .. }, .. }) =
             self.items.back_mut()
         {
-            (*streaming, *at, self.revision) = (false, rev, rev);
+            (*streaming, *part, *at, self.revision) = (false, true, rev, rev);
         }
     }
 
@@ -1350,7 +1496,15 @@ impl Transcript {
 
     /// The same, with the images pasted for it: drawn under its words.
     pub fn send_with(&mut self, text: &str, images: Vec<Pasted>, at: u64) {
-        let entry = Entry::User { text: Text::new(text), images };
+        self.sends(Entry::User { text: Text::new(text), images }, at);
+    }
+
+    /// Taloplex's own words to its agent, no one's message (`call::told`): a turn as any.
+    pub(crate) fn send_told(&mut self, words: &str, at: u64) {
+        self.sends(told(words), at);
+    }
+
+    fn sends(&mut self, entry: Entry, at: u64) {
         if self.turn.is_some() {
             // Into the running turn: its reply streams on (`Hel`, the message, `Hello` is one) and its call stays.
             self.aside(entry);
@@ -1364,6 +1518,24 @@ impl Transcript {
         self.spent.turn(Some(at));
         self.activity.message(at);
         self.said = Some(at);
+    }
+
+    fn turn_over(&mut self) {
+        if self.turn.take().is_some() {
+            self.ends.push(self.next);
+        }
+    }
+
+    /// Its task's audit was deleted: its uses of desktop windows lead to no step, and their pictures go with it.
+    pub(crate) fn uses_forgotten(&mut self) {
+        let rev = self.revision + 1;
+        for item in &mut self.items {
+            if let Entry::Notice(Notice::AppUsed { pane: crate::agent_mode::NO_PANE, at, picture, .. }) =
+                &mut item.entry
+            {
+                (*at, *picture, item.rev, self.revision) = (0, None, rev, rev);
+            }
+        }
     }
 
     /// Its dial at `now` (ms since 1970). A watched one steps a message at a time: no clocks.
@@ -1528,6 +1700,11 @@ impl Transcript {
         !self.open.is_empty()
     }
 
+    /// Its turn over, only background commands run (a build, a CI watch): no sub-agent or workflow, which works on.
+    pub fn waits_on_commands(&self) -> bool {
+        self.waiting().is_some() && self.open.iter().all(|open| open.command)
+    }
+
     /// It goes on by itself once its turn is over: a subtask runs, or it wakes later.
     pub fn goes_on(&self) -> bool {
         self.waits_on_subtasks() || self.sleeping().is_some()
@@ -1632,8 +1809,18 @@ impl Transcript {
     }
 
     /// A session's file followed for a code city, read-only (`Model::follows`).
-    pub(crate) fn followed() -> Self {
-        Transcript { watched: true, ..Transcript::default() }
+    pub(crate) fn followed(n: u64) -> Self {
+        Transcript { watched: true, ..Transcript::numbered(n) }
+    }
+
+    /// One with nothing in it, its revisions after this one's.
+    pub(crate) fn anew(&self) -> Self {
+        Transcript { revision: self.revision, ..Transcript::default() }
+    }
+
+    /// The `n`th made: its revisions are no other's, so an entry's `born` and `rev` name it among all there ever were.
+    pub(crate) fn numbered(n: u64) -> Self {
+        Transcript { revision: n << 32, ..Transcript::default() }
     }
 
     /// A followed session at work or not (`Found::works`): its turn runs while it does, as a
@@ -1641,7 +1828,7 @@ impl Transcript {
     pub(crate) fn set_working(&mut self, working: bool, at: u64) {
         match (working, self.turn.is_some()) {
             (true, false) => self.turn = Some(Turn { since: at, from: self.next, tool: None, tokens: None }),
-            (false, true) => self.turn = None,
+            (false, true) => self.turn_over(),
             _ => {}
         }
     }
@@ -1767,20 +1954,19 @@ impl Transcript {
         self.activity.app(label, failed, at);
     }
 
-    /// `image` is the picture of the look at `pane` served at `at`: on its row, the oldest past
+    /// `image` is the picture of the look at `pane` served at `at`, or of what a read or an act left there: on its row, the oldest past
     /// `MAX_LOOKS` let go. False: not kept (no such look here, its row dropped, or itself the oldest).
     pub(crate) fn pictured(&mut self, pane: crate::model::PaneId, at: u64, image: Pasted) -> bool {
-        use crate::agent_mode::AppUse::Look;
         let rev = self.revision + 1;
         let mut looks = Vec::new();
         let mut found = false;
         for item in &mut self.items {
-            let Entry::Notice(Notice::AppUsed { what: Look, pane: of, refused: None, at: when, picture, .. }) =
+            let Entry::Notice(Notice::AppUsed { what, pane: of, refused: None, at: when, picture, .. }) =
                 &mut item.entry
             else {
                 continue;
             };
-            if !found && (*of, *when) == (pane, at) && picture.is_none() {
+            if !found && what.pictured() && (*of, *when) == (pane, at) && picture.is_none() {
                 (*picture, item.rev, found) = (Some(image.clone()), rev, true);
             }
             if picture.is_some() {
@@ -1862,11 +2048,6 @@ impl Transcript {
         let note = NoteKind::Answered { answered: form.answers(), of: form.questions.len() };
         self.push(Entry::Note { note, text: Text::new(&form.summary()) });
         Some((card.ticket, chosen))
-    }
-
-    /// How many lines were not understood.
-    pub fn unread_lines(&self) -> usize {
-        self.unread.iter().map(|(_, n)| n).sum()
     }
 
     /// Folds one event in, at `at` (ms since 1970).
@@ -2041,7 +2222,8 @@ impl Transcript {
                 if let Some(id) = id.clone().filter(|id| !self.open.iter().any(|open| open.id == *id)) {
                     let label = crate::working::waits_on(Some(description.text())).unwrap_or_default();
                     let label = label.chars().take(MAX_WAIT_LABEL).collect();
-                    self.open.push(Open { id, label, since: self.time(at).unwrap_or(at) });
+                    let command = self.shells.iter().any(|(of, _)| *of == id);
+                    self.open.push(Open { id, label, since: self.time(at).unwrap_or(at), command });
                     let over = self.open.len().saturating_sub(MAX_SUBS);
                     self.open.drain(..over);
                 }
@@ -2073,7 +2255,7 @@ impl Transcript {
                 first.map(|n| self.wakes.remove(n));
             }
             // It may come mid-reply: the turn goes on.
-            Event::Peer { name, text, msg } => self.aside(Entry::Peer { name, text, msg }),
+            Event::Peer { name, text, msg } => self.aside(Entry::Peer { name, text, msg, ours: false }),
             Event::Note { text } => self.aside(Entry::Note { note: NoteKind::Notification, text }),
             Event::DeniedBy { tool, by } => self.aside(Entry::Notice(Notice::DeniedBy { tool, by })),
             Event::ModelFallback { from, to } => {
@@ -2123,7 +2305,8 @@ impl Transcript {
             Event::TurnFinished { outcome } => {
                 self.settle();
                 self.end_calls(self.time(at));
-                (self.turn, self.cards) = (None, VecDeque::new());
+                self.turn_over();
+                self.cards = VecDeque::new();
                 self.rested = at;
                 self.wakes.iter_mut().for_each(|wake| wake.due = None);
                 let failed = match &outcome {
@@ -2141,9 +2324,9 @@ impl Transcript {
             Event::Error { kind, retrying } => {
                 if !retrying {
                     self.activity.failed(&kind);
-                    // Nothing more comes for the reply: whole as it stands (a held table row shows).
-                    self.settle();
                 }
+                // Nothing more comes for the reply: whole as it stands (a held table row shows). Tried again, it is another.
+                self.settle();
                 self.push(Entry::Notice(Notice::Error { kind, retrying }))
             }
             Event::Exited { code, signal, details } => {
@@ -2152,7 +2335,8 @@ impl Transcript {
                 self.end_calls(when);
                 // Asked before `live` ends: only one that slept has a wake to miss.
                 let slept = self.sleeping().is_some();
-                (self.turn, self.cards, self.live) = (None, VecDeque::new(), false);
+                self.turn_over();
+                (self.cards, self.live) = (VecDeque::new(), false);
                 self.open.clear();
                 self.wakes.clear();
                 self.stop_tasks(when);
@@ -2171,16 +2355,27 @@ impl Transcript {
                 self.push(Entry::Notice(Notice::Ended { code, signal, replied: self.replied, details, by_user }));
             }
             Event::Unknown { kind } => {
-                let seen = self.unread.iter().position(|(of, _)| *of == kind);
-                match seen.or((self.unread.len() >= MAX_KINDS).then_some(MAX_KINDS - 1)) {
-                    Some(at) => self.unread[at].1 += 1,
-                    None => self.unread.push((kind, 1)),
+                self.unread += 1;
+                // One row a kind since the user's last message: a chatty one must not push out the chat.
+                let rev = self.revision + 1;
+                let since = self.items.iter_mut().rev().take_while(|i| !matches!(i.entry, Entry::User { .. }));
+                let mut row = since.filter_map(|item| match &mut item.entry {
+                    Entry::Note { note: NoteKind::Unknown { times }, text } if text.text() == kind => {
+                        Some((&mut item.rev, times))
+                    }
+                    _ => None,
+                });
+                match row.next() {
+                    Some((at, times)) => {
+                        *times += 1;
+                        (*at, self.revision) = (rev, rev);
+                    }
+                    None => self.aside(Entry::Note { note: NoteKind::Unknown { times: 1 }, text: Text::new(&kind) }),
                 }
             }
             // Only a watched transcript is rebuilt; a live one is the stream's.
             Event::WatchFromStart if !self.live => {
-                let (watched, past, revision) = (!self.past, self.past, self.revision);
-                *self = Transcript { watched, past, revision, ..Transcript::default() }
+                *self = Transcript { watched: !self.past, past: self.past, ..self.anew() }
             }
             Event::WatchFromStart => {}
             // Its history played nothing: glances and holds start from here.
@@ -2189,7 +2384,11 @@ impl Transcript {
                 self.glances.clear();
                 self.activity.clear_holds();
             }
-            Event::Hook => self.activity.hook(at),
+            Event::Did { what } => self.note_did(what),
+            Event::Hook => {
+                self.activity.hook(at);
+                self.note_did("Hook ran".into());
+            }
             Event::Recorded { at } => {
                 self.recorded = Some(at);
                 // Any record with a time, a reply's too, is as far as a file's open calls count.
@@ -2201,6 +2400,12 @@ impl Transcript {
             }
             Event::UserText { text, images } => {
                 self.message_there(at);
+                // A round's (`call::told`): as it was drawn when sent.
+                let text = match crate::call::heard(text.text()) {
+                    Some(("", words)) => return self.push(told(words)),
+                    Some((message, _)) => Text::new(message),
+                    None => text,
+                };
                 // A comment's notes went to the agent after the words: never shown as the user's. An
                 // agent's message has none: a heading in it is its own words.
                 let whole = crate::drafts::from_agent(text.text());
@@ -2319,7 +2524,7 @@ impl Transcript {
             window: self.window,
             live: self.live,
             watched: self.watched,
-            not_understood: self.unread_lines(),
+            not_understood: self.unread,
         }
     }
 }
@@ -2459,7 +2664,10 @@ mod tests {
             'o' => call(n, Some("gone"), Call::Done),
             _ => Entry::Assistant { text: Text::new("said"), streaming: false },
         };
-        of.chars().enumerate().map(|(n, c)| Item { id: n as u64, rev: 0, born: 0, entry: entry((n, c)) }).collect()
+        of.chars()
+            .enumerate()
+            .map(|(n, c)| Item { id: n as u64, rev: 0, born: 0, there: None, part: false, entry: entry((n, c)) })
+            .collect()
     }
 
     fn grouped(of: &str) -> Vec<(std::ops::Range<usize>, usize)> {
@@ -2495,8 +2703,11 @@ mod tests {
             said,
             used(Read, 4, None),
         ];
-        let items: Vec<Item> =
-            entries.into_iter().enumerate().map(|(n, entry)| Item { id: n as u64, rev: 0, born: 0, entry }).collect();
+        let items: Vec<Item> = entries
+            .into_iter()
+            .enumerate()
+            .map(|(n, entry)| Item { id: n as u64, rev: 0, born: 0, there: None, part: false, entry })
+            .collect();
         let runs = uses(&items.iter().collect::<Vec<_>>());
         let drawn: Vec<_> = runs
             .iter()
@@ -2538,7 +2749,7 @@ mod tests {
 
     #[test]
     fn a_looks_picture_is_on_its_own_look_and_the_oldest_go_past_the_most() {
-        use crate::agent_mode::AppUse::{Look, Read};
+        use crate::agent_mode::AppUse::{Look, Press, Read, Scroll};
         let image = |n: u64| Pasted::new(&format!("{n:016x}"), "png").expect("a name");
         let mut t = Transcript::default();
         let used = |t: &mut Transcript, what, at, refused: Option<&str>| {
@@ -2546,18 +2757,19 @@ mod tests {
             t.app_used(Notice::AppUsed { what, app, pane: 3, refused, at, picture: None }, "looked", false, at);
         };
         used(&mut t, Look, 1, None);
-        used(&mut t, Read, 2, None);
+        used(&mut t, Scroll, 2, None);
         used(&mut t, Look, 3, None);
         used(&mut t, Look, 4, Some("off"));
-        // The second look's came first: each on its own; none for a read, a refusal or another pane.
+        // The second look's came first: each on its own; none for a scroll, a refusal or another pane.
         assert!(t.pictured(3, 3, image(3)) && t.pictured(3, 1, image(1)));
         assert!(![(3, 2), (3, 4), (4, 1), (3, 1)].into_iter().any(|(pane, at)| t.pictured(pane, at, image(9))));
         let ids: Vec<u64> = t.items().map(|item| item.id).collect();
         let runs = uses(&t.items().collect::<Vec<_>>());
         let looks: Vec<_> = runs[0].looks.iter().map(|look| (look.id, look.image.clone())).collect();
         assert_eq!(looks, [(ids[0], image(1)), (ids[2], image(3))]);
+        // What a read and an act left there too.
         for at in 10..10 + MAX_LOOKS as u64 {
-            used(&mut t, Look, at, None);
+            used(&mut t, [Read, Press][at as usize % 2], at, None);
             assert!(t.pictured(3, at, image(at)));
         }
         assert_eq!(t.images().count(), MAX_LOOKS);
@@ -3133,7 +3345,7 @@ mod tests {
     }
 
     /// An end says whether anything came back since the process started; lines not understood
-    /// are counted by kind, and the summary has their count alone.
+    /// are counted.
     #[test]
     fn an_end_says_if_it_replied_and_unread_lines_are_counted() {
         let mut t = Transcript::default();
@@ -3145,7 +3357,6 @@ mod tests {
         t.fold(Event::Exited { code: Some(0), signal: None, details: true }, 3);
         let ended = Notice::Ended { code: Some(0), signal: None, replied: false, details: true, by_user: false };
         assert_eq!(texts(&t).last(), Some(&format!("{ended:?}")));
-        assert_eq!(t.unread, [("made_up".to_string(), 2), ("system.other".to_string(), 1)]);
         assert_eq!(t.summary().not_understood, 3);
         // Started again, it replies: the next end says so.
         t.started(true);
@@ -3153,10 +3364,51 @@ mod tests {
         t.fold(Event::Exited { code: None, signal: Some(9), details: false }, 5);
         let ended = Notice::Ended { code: None, signal: Some(9), replied: true, details: false, by_user: false };
         assert_eq!(texts(&t).last(), Some(&format!("{ended:?}")));
-        for n in 0..MAX_KINDS + 3 {
-            t.fold(Event::Unknown { kind: format!("k{n}") }, 6);
+    }
+
+    /// A line no rule reads is a row where it first came; its kind again counts on that row until
+    /// the user's next message, and a reply that streams goes on under it.
+    #[test]
+    fn unknown_output_is_a_row_and_repeats_count_on_it() {
+        let mut t = Transcript::default();
+        t.send("go", 0);
+        t.fold(Event::TextDelta { text: text("he") }, 1);
+        for kind in ["beat", "beat", "other", "beat"] {
+            let before = t.revision;
+            t.fold(Event::Unknown { kind: kind.into() }, 2);
+            assert!(t.revision > before, "drawn again");
         }
-        assert_eq!((t.unread.len(), t.unread_lines()), (MAX_KINDS, 3 + MAX_KINDS + 3));
+        t.fold(Event::TextDelta { text: text("y") }, 3);
+        let row = |times, kind: &str| format!("note:{:?}:{kind}", NoteKind::Unknown { times });
+        assert_eq!(texts(&t)[1..], [row(3, "beat"), row(1, "other"), "live:hey".into()]);
+        assert_eq!(t.summary().not_understood, 4);
+        t.send("again", 4);
+        t.fold(Event::Unknown { kind: "beat".into() }, 5);
+        assert!(texts(&t).contains(&row(1, "beat")), "a new message, a new row");
+    }
+
+    /// What the runner did is counted by the user's message, apart from the items, and goes with them.
+    #[test]
+    fn what_the_runner_did_is_counted_by_message() {
+        let did = |what: &str| Event::Did { what: what.into() };
+        let mut t = Transcript::default();
+        t.send("go", 0);
+        for event in [did("Git state changed"), Event::Hook, did("Git state changed")] {
+            let before = t.revision;
+            t.fold(event, 1);
+            assert!(t.revision > before, "drawn again");
+        }
+        assert_eq!(t.items().len(), 1, "no item");
+        t.send("again", 2);
+        t.fold(did("Thought"), 3);
+        let kinds = |t: &Transcript| t.did().iter().map(|did| did.kinds.clone()).collect::<Vec<_>>();
+        let first = vec![("Git state changed".to_string(), 2), ("Hook ran".to_string(), 1)];
+        assert_eq!(kinds(&t), [first, vec![("Thought".to_string(), 1)]]);
+        // The second message is dropped too: the first's row went, its own stays.
+        for _ in 0..MAX_ITEMS {
+            t.fold(Event::Unknown { kind: format!("k{}", t.next) }, 4);
+        }
+        assert_eq!(kinds(&t), [vec![("Thought".to_string(), 1)]]);
     }
 
     /// A cut request is not allowed until opened in full; each is answered once; a second

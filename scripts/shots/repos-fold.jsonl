@@ -1,5 +1,5 @@
 # The Repos section's names: a chevron folds a repository (a count while folded); under the
-# pointer, + (a new worktree) and the trash (stop listing it); the field for a new worktree's branch.
+# pointer, + (a new task), the trash (stop listing it) and ⋯ (New worktree…: the field for its branch).
 {"cmd":"section","section":"repos"}
 {"until":"repos_bar.2"}
 {"cmd":"task_new","line":"Rework zoom and pan >canvas-app-3"}
@@ -11,6 +11,14 @@
 {"hover":"repo-fold:{ROOT}/repos/canvas-app","at":[0.3,0.5]}
 {"shot":"hover"}
 {"click":"repo-add:{ROOT}/repos/canvas-app"}
+{"settle":500}
+{"shot":"plus"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"hover":"repo-fold:{ROOT}/repos/canvas-app","at":[0.3,0.5]}
+{"click":"repo-menu:{ROOT}/repos/canvas-app"}
+{"settle":300}
+{"shot":"menu"}
+{"click":"row-menu:0"}
 {"until":"state.mark_input.type","is":"worktree"}
 {"shot":"new-worktree"}
 {"cmd":"key","keys":"f i x / p a n","as":"user"}

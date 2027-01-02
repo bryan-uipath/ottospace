@@ -1,0 +1,26 @@
+# Made-up work in a factory's city (`factories` flag): items on the belts, a floor for each one held, who is at work;
+# the backlog at its fullest, then in 2D.
+{"env": {"OTTOSPACE_FEATURES": "factories"}}
+{"tree": "repos/app", "files": 400}
+{"write": "home/factories/app.yml", "text": "version: 1\nname: app\nrepo: {ROOT}/repos/app\n\nlimits:\n  runs_at_once: 2\n  runs_per_day: 12\n  open_items: 30\n\nstations:\n  e2e:\n    routine: e2e-nightly\n    trust: internal\n    to: backlog\n\n  logs:\n    routine: e2e-nightly\n    trust: internal\n    to: backlog\n\n  backlog:\n    queue: priority\n    release: ask\n    to: fix\n\n  fix:\n    agent: fixer\n    worktree: new\n    unasked: true\n    timeout: 90m\n    attempts: 2\n    to: review\n\n  review:\n    agent: reviewer\n    access: read\n    worktree: fix\n    on: { approve: land, changes: fix }\n    rounds: 2\n\n  land:\n    gate: ready-to-land\n    release: ask\n", "first": true}
+{"cmd": "repo_add", "path": "{ROOT}/repos/app"}
+{"until": "repos_bar.0"}
+{"cmd": "close"}
+{"cmd": "open_file", "path": "{ROOT}/home/factories/app.yml"}
+{"until": "viewers.1.factory.stations", "is": 6}
+{"until": "viewers.1.factory.code", "is": true}
+{"settle":600}
+{"click":"factory-station:1:land","at":[5,0.5]}
+{"settle":500}
+{"click":"factory-demo:1"}
+{"until": "viewers.1.factory.demo", "is": true}
+{"sleep_ms":6500}
+{"shot":"found"}
+{"sleep_ms":11500}
+{"shot":"piled"}
+{"click":"factory-2d:1"}
+{"sleep_ms":900}
+{"shot":"piled-2d"}
+{"click":"factory-3d:1"}
+{"sleep_ms":9000}
+{"shot":"fixing"}

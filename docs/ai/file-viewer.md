@@ -26,8 +26,9 @@ A pane that shows a file; code and text are typed into in place. Owner-approved 
   stays at its line.
 - **Keys** (`vim::Keys`, reusable by the explorer): a count before a motion (`10j`, `3G`, `12gg`),
   `0` alone no count, capped at 99,999, Esc takes it back, any other key drops it. `vim::moved`
-  says where a motion goes. ⌃G or Edit: a diff's after, or drawn markdown's source, in a viewer beside, to
-  type into; not drawn where the viewer is typed into in place (`viewer_edit_shown`), nor on a picture, by its
+  says where a motion goes. Markdown opens as its source (`Viewer::new`). ⌃G: drawn in its place with
+  Preview (`viewer_preview_shown`, `viewer_turn`), and back with Edit, its text and undo kept (`Viewer::file`); a diff's after in a viewer
+  beside, to type into; not drawn where the viewer is typed into in place (`viewer_edit_shown`), nor on a picture, by its
   name (`viewer_editable`). A file no viewer takes: `Effect::EditFile`, the user's editor in a terminal
   beside, run as Open Settings runs it (`Terminal::edit`).
 - **Draws**: markdown by the conversation's renderer, shared (`conversation::Links` says whose
@@ -56,8 +57,8 @@ A pane that shows a file; code and text are typed into in place. Owner-approved 
   0.22 s (release, M-series; `syntax::tests::timings`); one that does not parse as its language
   can take over a second, and gets the lexer at 0.5 s.
   Markdown stays the renderer's; its fenced blocks (and a chat's) are coloured by the grammar
-  their info string names (`syntax::fence`, same caps), else the lexer. Markdown opened at a
-  line shows its source: the markdown grammar, with its paragraphs (the inline grammar), fences,
+  their info string names (`syntax::fence`, same caps), else the lexer. Markdown's
+  source: the markdown grammar, with its paragraphs (the inline grammar), fences,
   front matter and HTML's `<script>`/`<style>` each parsed as a layer over its ranges (the
   grammar's injections query; 3 deep at most). The file's own parse is the one budgeted up
   front; a language inside is parsed when its first line is drawn (each within the budget, else
@@ -153,5 +154,7 @@ blank lines.
   `o`, and `/` to a name (letters used to go to names); ↵ sends a file to
   `OpenFile { beside: explorer, reuse: true }`. `Model::explorer_selection` is the pane's fact a
   city behind it may follow (not built).
+  It makes, renames, trashes and takes in files (`explorer::Change`, `Effect::ExplorerChange`): the user's alone, through
+  the same link-refusing folders as a listing, never over one that is there.
 - **E, comments**: `V` in the viewer starts a line selection (a `Keys` motion extends it); a
   comment is kept by path and line range, never in the file.

@@ -2,7 +2,7 @@
 //! why it may not. The picker's agent is then the mediator. Design: `docs/ai/agents-call.md`.
 
 use super::Model;
-use super::rounds::{TOO_MANY, and};
+use super::rounds::TOO_MANY;
 use crate::agents::Permission;
 use crate::call;
 use crate::compose::Draft;
@@ -34,8 +34,13 @@ impl Model {
         draft.agents.len() > 1 && self.box_may_call()
     }
 
+    /// The box's line is a task's, not a routine's, an agent's or an app's.
+    pub(super) fn box_tasks(&self) -> bool {
+        !self.compose_routine && self.compose_agent.is_none() && !self.compose_applet
+    }
+
     fn box_may_call(&self) -> bool {
-        let task = self.quick.is_none() && !self.compose_routine && self.compose_agent.is_none();
+        let task = self.quick.is_none() && self.box_tasks();
         self.features.on(Feature::Calls) && task
     }
 
@@ -46,49 +51,7 @@ impl Model {
 
     /// The call the box's line makes, as the box says it.
     pub fn compose_call(&self) -> Option<BoxCall> {
-        let draft = self.compose_draft().filter(|draft| self.box_calls(draft) && !self.compose_theirs)?;
-        let names: Vec<&str> = draft.agents.iter().map(|(name, _)| name.as_str()).collect();
-        let mediator = draft.agent.as_deref().unwrap_or(self.default_agent());
-        let agents = names.len() + 1;
-        let sees = if draft.shared { "; they see each other's terminals and pages" } else { "" };
-        let shared = if draft.shared { " · shared" } else { "" };
-        let builds = if self.low_disk() { " · no builds" } else { "" };
-        let plans = self.compose_picked.permission == Some(Permission::Plan) && self.takes_mode(mediator);
-        let does = if plans { "plans the change for you to approve, then makes it" } else { "makes the change" };
-        Some(BoxCall {
-            steps: [
-                ("1 Apart", format!("{} each answer alone, in their own worktree{sees}", and(&names))),
-                ("2 Answer", format!("{mediator} {does} and gives you one answer")),
-            ],
-            cost: format!(
-                "{agents} agents · up to {agents} turns, not 1{shared}{builds}{}",
-                self.call_mode(&names, mediator)
-            ),
-        })
-    }
-
-    /// The mode the user picked, who starts in it and who has none: ` · bob in auto, acting unasked; codex keeps its
-    /// own rules`.
-    fn call_mode(&self, members: &[&str], mediator: &str) -> String {
-        let Some(mode) = self.compose_picked.permission else { return String::new() };
-        let mut all = members.to_vec();
-        let same =
-            |name: &&str| name.eq_ignore_ascii_case(mediator) && self.takes_mode(name) == self.takes_mode(mediator);
-        if !all.iter().any(same) {
-            all.push(mediator);
-        }
-        let (into, not): (Vec<&str>, Vec<&str>) = all.into_iter().partition(|name| self.takes_mode(name));
-        let how = freely(mode);
-        let not = match &not[..] {
-            [] => return format!(" · all in {}{how}", mode.label()),
-            [one] => format!("{one} keeps its own rules"),
-            more => format!("{} keep their own rules", and(more)),
-        };
-        // None of them takes it: said, never dropped.
-        if into.is_empty() {
-            return format!(" · {not}");
-        }
-        format!(" · {} in {}{how}; {not}", and(&into), mode.label())
+        self.box_read().compose_call()
     }
 
     /// The agents ↵ calls, each with its effort; none: the line calls nobody. `Err`: why it does not, the
@@ -282,17 +245,12 @@ mod tests {
     }
 
     #[test]
-    fn the_picked_mode_is_every_agents_whose_runner_has_modes() {
+    fn the_picked_mode_is_every_agents() {
         use Permission::{Auto, Plan};
         for (line, mode, says, are) in [
             ("@bob @alice >app fix it", "auto", " · all in auto, acting unasked", [Some(Auto); 3]),
             ("@bob @alice >app fix it", "plan", " · all in plan", [Some(Plan); 3]),
-            (
-                "@bob @cody >app fix it",
-                "auto",
-                " · bob and claude in auto, acting unasked; cody keeps its own rules",
-                [Some(Auto), Some(Auto), None],
-            ),
+            ("@bob @cody >app fix it", "auto", " · all in auto, acting unasked", [Some(Auto); 3]),
             ("@bob @alice >app fix it", "default mode", "not 1", [None; 3]),
         ] {
             let mut m = with_codex(line, mode);
@@ -301,30 +259,19 @@ mod tests {
             enter(&mut m);
             assert_eq!(modes(&m), are, "{line} {mode}");
         }
-        // The mediator on Codex: the picker is there for bob, and the mode is not the mediator's.
-        let mut m = with_codex("@bob @alice >app fix it", "accept edits");
+        // All of them on Codex.
+        let mut m = with_codex("@cody @codex >app fix it", "accept edits");
         m.update(Action::ComposePick { mark: '@', name: Some("codex".into()) });
         let cost = m.compose_call().unwrap().cost;
         assert!(
-            cost.ends_with(" · bob and alice in accept edits, editing unasked; codex keeps its own rules"),
-            "{cost}"
-        );
-        assert!(m.compose_pickers().contains(&'?'));
-        enter(&mut m);
-        assert_eq!(modes(&m), [None, Some(Permission::AcceptEdits), Some(Permission::AcceptEdits)]);
-        // None of them has modes: nothing to pick, and the pick made before is said to reach no one.
-        let mut m = with_codex("@cody @codex >app fix it", "auto");
-        m.update(Action::ComposePick { mark: '@', name: Some("codex".into()) });
-        let cost = m.compose_call().unwrap().cost;
-        assert!(
-            !m.compose_pickers().contains(&'?') && cost.ends_with(" · cody and codex keep their own rules"),
+            m.compose_pickers().contains(&'?') && cost.ends_with(" · all in accept edits, editing unasked"),
             "{cost}"
         );
         enter(&mut m);
-        assert_eq!(modes(&m), [None; 3]);
+        assert_eq!(modes(&m), [Some(Permission::AcceptEdits); 3]);
     }
 
-    /// The mediator picked again on a filed call: in the call's mode too, or said to have none.
+    /// The mediator picked again on a filed call: in the call's mode too.
     #[test]
     fn a_filed_calls_new_mediator_is_in_its_mode() {
         let mut m = with_codex("@cody @codex >app fix it", "plan");
@@ -340,24 +287,18 @@ mod tests {
             (m.tasks.get(1).unwrap().permission, effects)
         };
         assert_eq!(pick(&mut m, "alice"), (Some(Permission::Plan), vec![]));
-        let (mode, said) = pick(&mut m, "cody");
-        assert!(mode.is_none() && matches!(&said[..], [Effect::Notice { text }] if text.starts_with("cody has no")));
+        assert_eq!(pick(&mut m, "cody"), (Some(Permission::Plan), vec![]));
         assert_eq!(pick(&mut m, "bob"), (Some(Permission::Plan), vec![]));
         // One that acts unasked in it is said too.
         let mut m = with_codex("@bob @alice >app fix it", "auto");
         m.update(Action::ComposeSubmit { open: false });
         let said = Effect::Notice { text: "alice starts in auto, acting unasked".into() };
         assert_eq!(pick(&mut m, "alice"), (Some(Permission::Auto), vec![said]));
-        // Filed with none that has modes: the pick is the call's still.
-        let mut m = with_codex("@cody @codex >app fix it", "plan");
-        m.update(Action::ComposePick { mark: '@', name: Some("codex".into()) });
-        m.update(Action::ComposeSubmit { open: false });
-        assert_eq!(pick(&mut m, "bob").0, Some(Permission::Plan));
         // Handed to another agent once over, whatever mode the one before went on to: the call's.
         m.tasks.get_mut(1).unwrap().board.as_mut().unwrap().phase = Phase::Over;
-        m.tasks.set_permission(1, Some(Permission::Auto));
-        m.continue_with(1, "alice".into(), &mut Vec::new());
-        assert_eq!(m.tasks.get(1).unwrap().permission, Some(Permission::Plan));
+        m.tasks.set_permission(1, Some(Permission::Manual));
+        m.continue_with(1, "bob".into(), &mut Vec::new());
+        assert_eq!(m.tasks.get(1).unwrap().permission, Some(Permission::Auto));
     }
 
     /// An arm is of the call as filed: its mode, and that it has not begun. One written before those were kept holds.
@@ -421,42 +362,15 @@ mod tests {
 
     /// Filed for later, the mode is each member's as the box said it, and part of what was consented to.
     #[test]
-    fn a_filed_calls_mode_is_kept_and_reaches_no_agent_it_did_not() {
+    fn a_filed_calls_mode_is_kept() {
         let mut m = with_codex("@bob @cody >app fix it", "auto");
         m.update(Action::ComposeSubmit { open: false });
         let runs = crate::later::Runs::of(m.tasks.get(1).unwrap());
-        assert_eq!(runs.modes, [("bob".to_string(), Permission::Auto)]);
+        assert_eq!(runs.modes, ["bob", "cody"].map(|name| (name.to_string(), Permission::Auto)));
         let file = serde_json::to_string(m.tasks.get(1).unwrap().board.as_ref().unwrap()).unwrap();
         let mut call: call::Call = serde_json::from_str(&file).unwrap();
         call.restored(|_| true);
         assert_eq!(Some(&call), m.tasks.get(1).unwrap().board.as_ref());
-        // bob moved to Codex since, picked `plan`: out, and says why, never at work without it. So the mediator.
-        let mut m = with_codex("@bob @alice >app fix it", "plan");
-        m.update(Action::ComposeSubmit { open: false });
-        let codex = |name: &str| Saved::new(name.into(), Some("codex"), None, "x");
-        let alice = Saved::new("alice".into(), Some("claude"), None, "x");
-        system(&mut m, Action::SetSavedAgents { saved: vec![codex("bob"), alice.clone()], dir: None });
-        m.tasks.get_mut(1).unwrap().agent = Some("bob".into());
-        let host = crate::talk::Subject::Task(1);
-        m.update(Action::TaskTalk { id: 1 });
-        let why = m.talk_note().unwrap_or_default();
-        assert!(m.agent_start(&host).is_none() && why.starts_with("bob's runner has no plan mode now"), "{why}");
-        m.tasks.get_mut(1).unwrap().agent = Some("claude".into());
-        m.update(Action::TalkStart);
-        let call = m.tasks.get(1).unwrap().board.as_ref().unwrap();
-        assert_eq!(call.members[0].seat, Seat::Out("its runner has no plan mode now".into()));
-        assert_eq!(call.members[1].seat, Seat::Making);
-
-        let mut m = with_codex("@bob @cody >app fix it", "auto");
-        m.update(Action::ComposeSubmit { open: false });
-        // cody moved to Claude Code since: it asks, as the box said.
-        let saved = ["bob", "cody"].map(|name| Saved::new(name.into(), Some("claude"), None, "x")).to_vec();
-        system(&mut m, Action::SetSavedAgents { saved, dir: None });
-        m.update(Action::TaskTalk { id: 1 });
-        m.update(Action::TalkStart);
-        assert_eq!(modes(&m), [Some(Permission::Auto), Some(Permission::Auto), None]);
-        m.tasks.get_mut(1).unwrap().board.as_mut().unwrap().members[1].mode = Some(Permission::Auto);
-        assert_ne!(runs.modes, crate::later::Runs::of(m.tasks.get(1).unwrap()).modes);
     }
 
     #[test]

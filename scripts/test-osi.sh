@@ -10,7 +10,7 @@ target="aarch64-apple-darwin"
 zip="ottospace-$target-web.app.zip"
 
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+trap 'pkill -f "$work/home/.*/ottospace-worker run" || true; rm -rf "$work"' EXIT
 
 # Nothing from the caller's environment may point osi at a real directory.
 unset OTTOSPACE_HOME OSI_BIN_DIR OSI_APP_DIR OTTOSPACE_CHANNEL OTTOSPACE_VERSION
@@ -30,6 +30,9 @@ mkdir -p "$HOME" "$FAKE_GH_DIR"
 bin="$HOME/.local/bin"
 state="$HOME/.ottospace/install"
 app="$HOME/Applications/ottospace.app"
+worker="$app/Contents/Helpers/Taloplex Worker.app/Contents/MacOS/ottospace-worker"
+# Set: make_build's app has a worker inside ($work/worker, as both binaries).
+with_worker=""
 
 passed=0
 failed=0
@@ -84,6 +87,15 @@ make_build() {
   # A real Mach-O, so the signature check in osi has something to verify.
   cp /usr/bin/true "$stage/ottospace.app/Contents/MacOS/ottospace"
   printf '%s' "$id" >"$stage/ottospace.app/Contents/Resources/id"
+  if [ -n "$with_worker" ]; then
+    local inside="$stage/ottospace.app/Contents/Helpers/Taloplex Worker.app/Contents/MacOS"
+    mkdir -p "$inside"
+    cp "$work/worker" "$inside/ottospace-worker"
+    cp "$work/worker" "$inside/ottospace-worker-window"
+    printf '<plist version="1.0"><dict><key>CFBundleExecutable</key><string>ottospace-worker-window</string></dict></plist>' \
+      >"$inside/../Info.plist"
+    codesign --force --sign - "$inside/ottospace-worker" "$inside/../.." 2>/dev/null
+  fi
   codesign --force --sign - "$stage/ottospace.app" 2>/dev/null
   ditto -c -k --keepParent "$stage/ottospace.app" "$dir/$zip"
   printf 'version=0.1.0\ncommit=%s\ndate=2026-11-12T08:09:00Z\ntarget=%s\n' "$sha" "$target" >"$dir/BUILD$suffix"
@@ -197,23 +209,38 @@ check "the main build is installed" installed_is A
 check "state records the channel" state_has "channel=main"
 check "state records the commit" state_has "commit=$(commit a)"
 check "says it uses the terminal's permissions" says "terminal's Accessibility and Screen Recording"
-check "names the build in one line" says "Installed ottospace 0.1.0 (aaaaaaa) from main"
+check "names the build in one line" says "Installed Taloplex 0.1.0 (aaaaaaa) from main"
 check "a first install has no commits to list" says "first install of main"
 not_says() { ! says "$1"; }
 check "no download URL" not_says "file://"
 check "no command path when the bin directory is on PATH" eval "! PATH='$bin:$PATH' '$bin/osi' install main --force 2>&1 | grep -q '$bin'"
 check "the command runs the app's binary in place" "$bin/ottospace"
+check "taloplex runs it too" "$bin/taloplex"
+check "taloplex names osi in this bin" grep -qF "exec '$bin/osi'" "$bin/taloplex"
+printf '#!/bin/sh\necho "osi got $*"\n' >"$work/osi-stand-in"
+chmod 755 "$work/osi-stand-in"
+sed "s|exec '$bin/osi'|exec '$work/osi-stand-in'|" "$bin/taloplex" >"$work/taloplex"
+check "taloplex worker is osi's" [ "$(sh "$work/taloplex" worker status)" = "osi got worker status" ]
+check "taloplex-worker is osi worker" [ "$(sed "s|'$bin/osi'|'$work/osi-stand-in'|" "$bin/taloplex-worker" | sh -s status)" = "osi got worker status" ]
+check "taloplex update is osi's" [ "$(sh "$work/taloplex" update --check)" = "osi got update --check" ]
 check "recorded as web" state_has "kind=web"
 # From here on, the installed copy.
 osi="$bin/osi"
 
 echo "# current"
 run "$osi" current
-check "current names channel, version and commit" says "ottospace main  0.1.0  commit aaaaaaaaaaaa  2026-11-12T08:09:00Z"
+check "current names channel, version and commit" says "Taloplex main  0.1.0  commit aaaaaaaaaaaa  2026-11-12T08:09:00Z"
 
 echo "# update"
 run "$osi" update
 check "nothing newer: says up to date" says "Up to date"
+rm "$bin/taloplex"
+run "$osi" update --check
+rm "$bin/taloplex-worker"
+check "update --check writes no taloplex" [ ! -e "$bin/taloplex" ]
+run "$osi" update
+check "up to date after osi 9's install: taloplex is added" "$bin/taloplex"
+check "and taloplex-worker" [ -x "$bin/taloplex-worker" ]
 make_build "$main_dir" B "$(commit b)"
 run "$osi" update --check
 check "update --check reports the newer build" says "main is at bbbbbbbbbbbb; installed is aaaaaaaaaaaa"
@@ -259,6 +286,9 @@ make_compare() {
     printf ']}'
   } >"$f"
 }
+# A renamed repository's API answers 301, which curl -f takes for success: only its flags are checked, no network.
+lookup_flags() { sh -c "$(sed -n '/^lookup() {/,/^}/p' "$osi"); curl() { echo \"\$@\"; }; lookup https://x.test a"; }
+check "a lookup follows redirects, https only" eval "lookup_flags | grep -q -- '^-fsSL --proto =https '"
 make_build "$main_dir" C "$(commit c)"
 make_compare "$(commit b)" "$(commit c)" ahead 2 "First change" "Second change"
 run "$osi" install main
@@ -316,7 +346,7 @@ cur="$(sed -n 's/^OSI_VERSION=//p' "$root/scripts/osi")"
 chmod 750 "$bin/osi"
 run "$osi" --version
 check "osi --version names osi's version and the build" says "osi $cur"
-check "and the build installed" says "ottospace main  0.1.0  commit"
+check "and the build installed" says "Taloplex main  0.1.0  commit"
 make_build "$main_dir" O1 "$(commit 1)" $((cur + 1))
 run "$osi" install main
 check "a newer osi in the build replaces the installed one" osi_is $((cur + 1))
@@ -381,6 +411,33 @@ run "$osi" install main
 check "a changed BUILD file fails" [ "$status" != 0 ]
 check "the old binary is still installed" installed_is B
 make_build "$main_dir" B "$(commit b)"
+
+echo "# a taloplex that is not osi's"
+mv "$bin/taloplex" "$work/other"
+ln -s "$work/other" "$bin/taloplex"
+run "$osi" install main --force
+check "a link to another's is left alone" [ -L "$bin/taloplex" ]
+check "and says to run ottospace" says "osi did not install it: left as it is"
+rm "$bin/taloplex"
+run "$osi" install main --force
+check "with it gone, taloplex is back" "$bin/taloplex"
+printf 'mine\n' >"$bin/taloplex-worker"
+chflags uchg "$bin/taloplex"
+make_build "$main_dir" B2 "$(commit c)"
+run "$osi" update
+check "a locked taloplex does not stop the install" [ "$status" = 0 ]
+check "which is recorded" state_has "commit=$(commit c)"
+chflags nouchg "$bin/taloplex"
+check "a taloplex-worker that is not osi's is left alone" [ "$(cat "$bin/taloplex-worker")" = mine ]
+rm "$bin/taloplex-worker"
+make_build "$main_dir" B "$(commit b)"
+run "$osi" install main --force
+
+echo "# pull request from this repository, renamed"
+make_pr 30 "$(commit e)" bryan-uipath/taloplex false bryan-uipath
+publish_pr "$(commit e)" PR30
+run "$osi" install pr 30
+check "the new repository name is no fork" installed_is PR30
 
 echo "# pull request from this repository"
 make_pr 30 "$(commit e)" bryan-uipath/ottospace false bryan-uipath
@@ -541,7 +598,7 @@ printf '#!/bin/sh\necho %s\n' "$lite_program" >"$work/ps-lite"
 chmod 755 "$work/ps-lite"
 printf '%s\n%s\n' "$alive" "$lite_program" >"$HOME/.ottospace/running"
 run env OSI_PS="$work/ps-lite" "$osi" update
-check "the lite command running: says to start it again" says "ottospace is running the old build"
+check "the lite command running: says to start it again" says "Taloplex is running the old build"
 kill "$alive"
 wait "$alive" 2>/dev/null || true
 rm "$HOME/.ottospace/running"
@@ -577,7 +634,7 @@ run "$osi" update
 check "osi 4's web app is removed" [ ! -e "$web_app" ]
 check "and its command" [ ! -e "$bin/ottospace-web" ]
 check "and its record" [ ! -e "$state/web" ]
-check "and says so" says "the web build is now ottospace"
+check "and says so" says "the web build is now Taloplex"
 
 echo "# where a pull request's build comes from"
 make_pr 77 "$(commit 7)" bryan-uipath/ottospace false bryan-uipath
@@ -590,13 +647,117 @@ make_build "$main_dir" W6 "$(commit 6)"
 run sh "$root/install.sh"
 check "install.sh installs main over it" installed_is W6
 
+echo "# worker"
+# No worker inside W6.
+run "$osi" worker
+check "a build with no worker: refused" [ "$status" != 0 ]
+check "and says to update" says "osi update, then osi worker"
+# A program, not a script: osi finds the running worker by its command line. It answers from files in $HOME.
+cat >"$work/worker.c" <<'EOF'
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+static FILE *at(const char *name, const char *mode) {
+  char path[1024];
+  snprintf(path, sizeof path, "%s/%s", getenv("HOME"), name);
+  return fopen(path, mode);
+}
+static void show(const char *name) {
+  FILE *f = at(name, "r");
+  for (int c; f && (c = fgetc(f)) != EOF;) putchar(c);
+}
+int main(int argc, char **argv) {
+  if (strstr(argv[0], "-window")) {
+    FILE *f = at("window-path", "w");
+    fprintf(f, "%s", getenv("PATH"));
+    return fclose(f);
+  }
+  const char *cmd = argc > 1 ? argv[1] : "";
+  if (!strcmp(cmd, "run")) {
+    if (at("worker-breaks", "r")) return puts("no key"), 2;
+    return at(getenv("FAKE_LOCK") ? getenv("FAKE_LOCK") : ".ottospace/worker/lock", "w") ? sleep(60) : 1;
+  }
+  if (!strcmp(cmd, "status")) return show("worker-status"), at("worker-mute", "r") ? 2 : 0;
+  printf("worker got %s %s\n", cmd, argc > 2 ? argv[2] : "");
+  return 0;
+}
+EOF
+cc -o "$work/worker" "$work/worker.c"
+with_worker=1
+make_build "$main_dir" W7 "$(commit 7)"
+run "$osi" update
+check "the worker comes with an update" [ -x "$worker" ]
+mkdir -p "$HOME/.ottospace/worker"
+run env PATH="/caller/bin:$PATH" "$osi" worker
+check "osi worker opens its window" says "Opened the worker's window"
+for _ in $(seq 50); do [ -s "$HOME/window-path" ] && break; sleep 0.1; done
+check "with the caller's PATH" grep -q "^/caller/bin:" "$HOME/window-path"
+run "$osi" worker pair 192.0.2.10:7879
+check "its other commands are the worker's" says "worker got pair 192.0.2.10:7879"
+run "$osi" worker restart
+check "restart with none running: refused" says "the worker is not running"
+worker_pid() { pgrep -f "$HOME/Applications/.*/ottospace-worker run"; }
+FAKE_LOCK=other-lock "$worker" run &
+disown
+run "$osi" worker restart --force
+check "another home's worker is left alone" says "the worker is not running"
+kill "$(worker_pid)"
+"$worker" run &
+disown
+old="$(worker_pid)"
+for _ in $(seq 50); do [ -f "$HOME/.ottospace/worker/lock" ] && break; sleep 0.1; done
+make_build "$main_dir" W8 "$(commit 8)"
+run "$osi" update
+check "an update says the worker runs the old build" says "osi worker restart"
+printf 'main studio: connected\njob 7: running, lease 9 s left\njob 8: exited\n' >"$HOME/worker-status"
+run "$osi" worker restart
+check "restart with a task running: refused" says "1 task(s) run on it"
+check "and it goes on" [ "$(worker_pid)" = "$old" ]
+run "$osi" worker restart --force
+check "--force restarts it" says "Restarted the worker."
+now="$(worker_pid || true)"
+check "as another process" [ "${now:-$old}" != "$old" ]
+printf 'job 8: exited\n' >"$HOME/worker-status"
+run "$osi" worker restart
+check "restart with no task running" says "Restarted the worker."
+printf 'not running\n' >"$HOME/worker-status"
+run "$osi" worker restart
+check "restart of one whose socket is gone: refused" says "did not say what it runs"
+run env OSI_WORKER_WAIT=0 "$osi" worker restart --force
+check "one that does not answer is not called restarted" says "does not answer yet"
+echo >"$HOME/worker-status"
+touch "$HOME/worker-mute"
+run env OTTOSPACE_HOME= OSI_WORKER_WAIT=0 "$osi" worker restart --force
+check "nor one that refuses" says "does not answer yet"
+rm "$HOME/worker-mute"
+echo "not running" >"$HOME/worker-status"
+touch "$HOME/worker-breaks"
+run "$osi" worker restart --force
+check "one that exits: its log's last line" says "the worker did not start: no key"
+rm "$HOME/worker-breaks"
+"$worker" run &
+disown
+# Uninstalled from a build with no worker inside, as after a rollback to an older one.
+with_worker=""
+make_build "$main_dir" W9 "$(commit 9)"
+run "$osi" update
+agent="$HOME/Library/LaunchAgents/com.ottospace.worker.plist"
+mkdir -p "$(dirname "$agent")"
+plutil -create xml1 "$agent"
+plutil -insert ProgramArguments -json "[\"$worker\", \"run\"]" "$agent"
+
 echo "# uninstall"
 echo '{}' >"$HOME/.ottospace/settings.json"
 mkdir -p "$HOME/.ottospace/tasks"
 run "$osi" uninstall
 check "removes the command" [ ! -e "$bin/ottospace" ]
+check "and taloplex" [ ! -e "$bin/taloplex" ]
+check "and taloplex-worker" [ ! -e "$bin/taloplex-worker" ]
 check "removes osi" [ ! -e "$bin/osi" ]
 check "removes the app" [ ! -e "$app" ]
+check "stops the worker" eval '! worker_pid'
+check "and its start at login" [ ! -e "$agent" ]
 check "removes its state" [ ! -e "$state" ]
 check "removes ottospace Web.app" [ ! -e "$web_app" ]
 check "removes ottospace-web" [ ! -e "$bin/ottospace-web" ]
@@ -754,7 +915,7 @@ ours="$(cd -P "$HOME/Applications" && pwd)/ottospace.app/Contents/MacOS/ottospac
 printf '#!/bin/sh\necho %s\n' "$ours" >"$work/ps-ours"
 printf '#!/bin/sh\necho /bin/sleep\n' >"$work/ps-other"
 chmod 755 "$work/ps-ours" "$work/ps-other"
-running_line="ottospace is running the old build: quit it and start it again."
+running_line="Taloplex is running the old build: quit it and start it again."
 rm -f "$HOME/.ottospace/running"
 run env OSI_PS="$work/ps-ours" "$osi" install main --force
 check "no file (nothing running, or only \`ottospace ctl\`): not said" not_says "is running"
@@ -790,11 +951,11 @@ echo "# macOS version"
 make_build "$main_dir" M "$(commit f)"
 run env OSI_MACOS_VERSION=14.6.1 "$osi" install main --force
 check "macOS 14: install refused" [ "$status" != 0 ]
-check "and says found and required" says "ottospace needs macOS 15 or later; this Mac has 14.6.1."
+check "and says found and required" says "Taloplex needs macOS 15 or later; this Mac has 14.6.1."
 check "and keeps the installed build" installed_is P
 run env OSI_MACOS_VERSION=14.6.1 "$osi" update
 check "macOS 14: update refused" [ "$status" != 0 ]
-check "and says why" says "ottospace needs macOS 15 or later; this Mac has 14.6.1."
+check "and says why" says "Taloplex needs macOS 15 or later; this Mac has 14.6.1."
 check "and keeps the installed build" installed_is P
 run env OSI_MACOS_VERSION=14.6.1 "$osi" update --check
 check "macOS 14: update --check still reports" says "Run: osi update"

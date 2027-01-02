@@ -242,7 +242,7 @@ const REFUSED: &str = "GitHub refused it";
 
 /// gh's answer to `query`: its data, or why there is none. GitHub's own words are never said: they
 /// may quote the user's.
-fn ask(gh: &Path, query: &str, variables: Value) -> Result<Value, String> {
+pub(crate) fn ask(gh: &Path, query: &str, variables: Value) -> Result<Value, String> {
     let mut command = crate::prs::command(gh);
     command.args(["api", "graphql", "--hostname", "github.com", "--input", "-"]);
     let input = json!({ "query": query, "variables": variables }).to_string();
@@ -264,7 +264,7 @@ fn ask(gh: &Path, query: &str, variables: Value) -> Result<Value, String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use ottospace_core::model::pr_comments::Of;
     use ottospace_core::model::pr_post::Reply;
@@ -283,7 +283,7 @@ mod tests {
         let of = Of { root: "/r".into(), number: 7, slug: "o/r".into(), head: "abc".into() };
         let lines = [(Side::Left, 3), (Side::Right, 4)];
         let fresh = vec![Fresh { id: 1, path: "a.rs".into(), lines, text: "x".into(), words: WORDS.into() }];
-        Submission { of, fresh, replies: Vec::new(), stays: Vec::new() }
+        Submission::new(of, fresh, Vec::new())
     }
 
     /// Posts against a gh that answers each request with the next of `answers`: what came of it, and
@@ -297,7 +297,7 @@ mod tests {
         asking(name, answers, |gh| post(gh, review, left.as_ref()))
     }
 
-    fn asking<T>(name: &str, answers: &[&str], run: impl FnOnce(&Path) -> T) -> (T, Vec<Value>) {
+    pub(crate) fn asking<T>(name: &str, answers: &[&str], run: impl FnOnce(&Path) -> T) -> (T, Vec<Value>) {
         let dir = Dir(std::env::temp_dir().join(format!("ottospace-review-post-{name}-{}", std::process::id())));
         std::fs::create_dir_all(&dir.0).unwrap();
         for (n, answer) in answers.iter().enumerate() {

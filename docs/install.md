@@ -7,13 +7,13 @@ Short version: [README](../README.md#get-started).
 Apple Silicon, macOS 15 or later (`osi` refuses to install on an older macOS):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/bryan-uipath/ottospace/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/bryan-uipath/taloplex/main/install.sh | sh
 ```
 
 This installs, with no `sudo`:
 
 - `osi`, the ottospace installer, in `~/.local/bin`.
-- The latest build of `main`, with web panes (Chromium inside, ~400 MB): `ottospace.app` in
+- The latest build of `main`, with web panes (Chromium and bun inside, ~550 MB): `ottospace.app` in
   `~/Applications`, and the command `ottospace` in `~/.local/bin`, which runs the app's binary in
   place (Chromium must sit beside it). There is no tagged release yet.
 
@@ -34,6 +34,7 @@ osi --version         # osi's version, and the build it installed
 osi update            # install the channel's newer build, if there is one (waits like install)
 osi update --check    # only say whether there is one
 osi rollback          # put the previous build back; again to undo
+osi worker            # make this Mac a worker another Mac's Taloplex runs tasks on (below)
 osi uninstall         # remove ottospace and osi; settings and tasks are kept
 osi self-update       # replace osi with the one on main
 ```
@@ -74,7 +75,30 @@ Gatekeeper refuses to open the app; `osi` uses `curl`, which sets no such flag. 
 replace an `ottospace.app` it did not install (one you built, say) without
 `--force`.
 
-By hand: download [the DMG](https://github.com/bryan-uipath/ottospace/releases/download/main-latest/ottospace-aarch64-apple-darwin-web.dmg) (`main-latest`), open it and drag
+## Another Mac as a worker
+
+With Taloplex on both Macs, one can run tasks the other sends it (experimental):
+
+1. On the Mac that sends them: turn on the `workers` flag; in Machines, check the network both share, Copy the
+   address under it, then Pair a worker….
+2. On the other: `taloplex-worker` (or `osi worker`) opens its window. Type that address, Pair, and type the code it shows on the first Mac.
+   When both show the same six digits: Allow there, then Pair here.
+3. Add folder… in the window grants a folder tasks may work in. The worker starts at each login from then on.
+
+While it runs and the Mac is plugged in, the Mac does not sleep, so tasks can reach it; the screen still turns off and
+locks. Turn that off in the window, or with `osi worker keep-awake off`. On battery, it sleeps as usual.
+
+With Taloplex running on that Mac too, its Curtain shows what the worker runs: list the granted folder in its Repos, and
+its city comes up as tasks work in it.
+
+The worker is inside the app, so `osi update` brings a new one; a running one moves to it with `osi worker restart`
+(refused while tasks run on it; `--force` ends them). Over SSH, with no window: `osi worker pair <address>`, and
+`ottospace-worker`'s other commands the same way (`osi worker status`). `osi uninstall` stops it and its start at login;
+its key stays in your login Keychain (`ottospace-worker`), and its pairings in `~/.ottospace/worker`.
+
+## By hand
+
+Download [the DMG](https://github.com/bryan-uipath/taloplex/releases/download/main-latest/ottospace-aarch64-apple-darwin-web.dmg) (`main-latest`), open it and drag
 ottospace to Applications. Its window says the rest: macOS blocks the first open; choose
 System Settings › Privacy & Security › Open Anyway.
 

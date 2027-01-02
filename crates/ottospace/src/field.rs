@@ -15,6 +15,7 @@ use gpui::{
 };
 use ottospace_core::clip::Verb;
 use ottospace_core::edit::{self, Edit, Key};
+use ottospace_core::inline_input::InlineInput;
 use ottospace_core::{Action, theme};
 
 use crate::Workspace;
@@ -165,13 +166,6 @@ impl Workspace {
         if self.paste_files(window, cx) {
             return true;
         }
-        // One copied in Finder goes into a new app's line, by its path.
-        if matches!(self.model.field(), Some(("applet", _)))
-            && let Some(file) = self.clipboard.files().first()
-        {
-            self.edit(Edit::Paste(file.to_string_lossy().into_owned()), window, cx);
-            return true;
-        }
         // An image and no text (a screenshot copied): attached to the message being written.
         let writing = self.model.field().is_some_and(|(of, _)| matches!(of, "compose" | "talk"));
         if writing && self.clipboard.text(cx).is_none() && self.paste_image(window, cx) {
@@ -191,8 +185,8 @@ impl Workspace {
             "bug" => self.bug_field.clone(),
             // The picker and the palette are never open together.
             "picker" | "palette" => self.picker_field.clone(),
-            "mark" | "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design"
-            | "applet" => self.mark_field.clone(),
+            "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design" | "name"
+            | "packet" | "board" | "file" => self.inline_field.clone(),
             "inspector" => self.inspector_field.clone(),
             "slot" => self.slot_field.clone(),
             // Drawn beside the composer: each its own.
@@ -225,21 +219,8 @@ impl Workspace {
 
     /// A field opened, closed or lost the keyboard: a drag begun before is over.
     pub fn field_changed_hands(&mut self) {
-        for of in [
-            "compose",
-            "note",
-            "picker",
-            "mark",
-            "workbook",
-            "tab",
-            "worktree",
-            "address",
-            "comment",
-            "design",
-            "applet",
-            "inspector",
-            "slot",
-        ] {
+        // Every name typed in place draws in one field: `tab` stands for them.
+        for of in ["compose", "note", "picker", "tab", "inspector", "slot"] {
             self.drawn_of(of).borrow_mut().selecting = false;
         }
         // The new-task box closed: its panel is nowhere, and nothing is pointed at.
@@ -248,28 +229,71 @@ impl Workspace {
         }
     }
 
-    /// True if a mark's name is being typed and `position` is in its field: a click there
+    /// While a name is typed it takes every key: its text, ⌫, ↵ and Esc.
+    pub(crate) fn inline_key(&mut self, event: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) {
+        let key = &event.keystroke;
+        // A comment's ⇥: who sees it; ⌃G: a bigger field, or back.
+        let tall = key.key == "g" && key.modifiers.control;
+        if (key.key == "tab" || tall)
+            && let Some(InlineInput::Comment { pane, .. }) = self.model.inline_input
+            && let Some(typed) = self.model.typed_comment(pane)
+        {
+            cx.stop_propagation();
+            use ottospace_core::model::threads::ThreadAct;
+            let next = self.model.seen_next(pane, typed.id, typed.to, typed.pr);
+            let act = if tall { ThreadAct::Tall } else { next };
+            self.dispatch(Action::Thread { pane, thread: typed.id, act }, self.input, window, cx);
+            return cx.notify();
+        }
+        // The box's name: ⇥ and ⇧⇥ go to its next picker, as from the line.
+        if key.key == "tab" && matches!(self.model.inline_input, Some(InlineInput::Name { .. })) {
+            cx.stop_propagation();
+            let delta = if key.modifiers.shift { -1 } else { 1 };
+            self.dispatch(Action::ComposePickerStep { delta }, self.input, window, cx);
+            return cx.notify();
+        }
+        // A name is a text field: it edits as the others do, and what types text is left to
+        // the input method.
+        if !matches!(key.key.as_str(), "escape" | "enter") {
+            if self.field_key(event, window, cx) {
+                cx.stop_propagation();
+            }
+            return;
+        }
+        cx.stop_propagation();
+        let action = match key.key.as_str() {
+            "escape" => Action::InlineCancel,
+            "enter"
+                if key.modifiers.shift
+                    && matches!(
+                        self.model.inline_input,
+                        Some(InlineInput::Comment { .. } | InlineInput::Board { .. })
+                    ) =>
+            {
+                Action::FieldEdit { edit: Edit::Insert("\n".into()) }
+            }
+            "enter" if !event.is_held => Action::InlineSubmit,
+            _ => return,
+        };
+        self.dispatch(action, self.input, window, cx);
+        // The key that ended the wait is still down: its repeats are for nothing else. A held ↵
+        // after a rename must not run what sits at the shell's prompt.
+        self.sneak_spent = self.model.inline_input.is_none();
+        // From a moved page's window its address is still to be sent.
+        if self.stage_window(window) {
+            let ws = cx.entity();
+            cx.defer(move |cx| ws.update(cx, |ws, _| ws.sneak_spent = ws.model.inline_input.is_none()));
+        }
+    }
+
+    /// True if a name is being typed and `position` is in its field: a click there
     /// places the cursor, and does not end the typing.
-    pub fn in_mark_name(&self, position: gpui::Point<Pixels>) -> bool {
-        let renaming = self.model.field().is_some_and(|(of, _)| {
-            matches!(
-                of,
-                "mark"
-                    | "workbook"
-                    | "tab"
-                    | "task"
-                    | "worktree"
-                    | "project"
-                    | "address"
-                    | "comment"
-                    | "design"
-                    | "applet"
-            )
-        });
+    pub fn in_inline_field(&self, position: gpui::Point<Pixels>) -> bool {
+        let renaming = Rc::ptr_eq(&self.drawn(), &self.inline_field);
         // A comment's: who sees it, under its field.
         let typed = self.marks.borrow().get(&crate::Mark::ThreadTyped).is_some_and(|at| at.contains(&position));
         (typed && self.model.edits_comment())
-            || renaming && (typed || self.drawn_of("mark").borrow().bounds.contains(&position))
+            || renaming && (typed || self.inline_field.borrow().bounds.contains(&position))
     }
 
     /// The Edit menu's Cut, Select All, Undo and Redo, and their keys when no handler took them.
@@ -351,11 +375,21 @@ impl Workspace {
         self.render_field_of(of, placeholder, cx)
     }
 
-    /// The field `of` (`compose`, `note`, `picker`, `apps` or `mark`), whether or not it has the keyboard.
+    /// The field `of` (as `Model::field_of`), whether or not it has the keyboard.
     pub fn render_field_of(
         &self,
         of: &'static str,
         placeholder: &'static str,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        self.render_field_saying(of, placeholder.into(), cx)
+    }
+
+    /// As `render_field_of`, its placeholder any text.
+    pub fn render_field_saying(
+        &self,
+        of: &'static str,
+        placeholder: SharedString,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let field = self.model.field_of(of).cloned().unwrap_or_default();
@@ -372,9 +406,9 @@ impl Workspace {
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     this.drawn_of(of).borrow_mut().pointer_y = event.position.y;
                     this.field_press(event.position.x, event.click_count, event.modifiers.shift, window, cx);
-                    // A mark's name sits in its row: the row's click would go to the mark, and
-                    // the section's take the keyboard back. Either ends the rename.
-                    if this.in_mark_name(event.position) {
+                    // A name sits in its row: the row's click would open it, and the section's
+                    // take the keyboard back. Either ends the rename.
+                    if this.in_inline_field(event.position) {
                         cx.stop_propagation();
                     }
                 }),
@@ -389,11 +423,11 @@ impl Workspace {
                 selection: field.selection(),
                 cursor: field.cursor(),
                 marked: field.marked(),
-                placeholder: placeholder.into(),
+                placeholder,
                 accent: theme::accent(self.model.mode()),
                 // The new-task box has several rows.
                 rows: match of {
-                    "btw" => ROWS,
+                    "btw" | "board" => ROWS,
                     "comment" => crate::viewer::comment_rows(&self.model)[1],
                     "compose" => ROWS,
                     _ => 1,

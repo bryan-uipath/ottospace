@@ -53,7 +53,7 @@ impl Model {
         };
         let Some(app) = self.listen.apps.iter().find(|app| app.pid == pid) else { return Vec::new() };
         let heard = (app.bundle.as_deref(), app.name.as_str());
-        let of_app = |kind: &Kind| matches!(kind, Kind::App { bundle, name, .. } if crate::marks::same_app((bundle.as_deref(), name), heard));
+        let of_app = |kind: &Kind| matches!(kind, Kind::App { bundle, name, .. } if crate::records::same_app((bundle.as_deref(), name), heard));
         self.panes.iter().filter(|pane| of_app(&pane.kind)).map(|pane| pane.id).collect()
     }
 

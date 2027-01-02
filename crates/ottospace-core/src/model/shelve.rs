@@ -176,7 +176,9 @@ mod tests {
             modified: 1,
             front: Default::default(),
         }];
-        m.update(Action::SetProjects { on: true, listed, areas: vec![], ideas: None }.sent_by(Origin::System));
+        m.update(
+            Action::SetProjects { unread: false, on: true, listed, areas: vec![], ideas: None }.sent_by(Origin::System),
+        );
         m.update(Action::ToggleSection { section: Section::Projects });
         m
     }
@@ -244,7 +246,10 @@ mod tests {
         assert_eq!(m.update(Action::QuitConfirm), [Effect::NoteTrash { path: SYNC.into() }]);
         // Gone meanwhile: the question goes too.
         choose(&mut m, 1);
-        m.update(Action::SetProjects { on: true, listed: vec![], areas: vec![], ideas: None }.sent_by(Origin::System));
+        m.update(
+            Action::SetProjects { unread: false, on: true, listed: vec![], areas: vec![], ideas: None }
+                .sent_by(Origin::System),
+        );
         assert!(m.confirm.is_none());
     }
 
@@ -381,7 +386,9 @@ mod tests {
             let idea = Project { path: IDEA.into(), note: Some(IDEA.into()), ..project(title) };
             let listed = vec![Project { path: SYNC.into(), note: None, ..project("Sync") }];
             let ideas = Some(("/n/raw/ideas".into(), vec![idea]));
-            m.update(Action::SetProjects { on: true, listed, areas: vec![], ideas }.sent_by(Origin::System));
+            m.update(
+                Action::SetProjects { unread: false, on: true, listed, areas: vec![], ideas }.sent_by(Origin::System),
+            );
             promote(&mut m).into_iter().find_map(|e| match e {
                 Effect::IdeaPromote { name, .. } => Some(name),
                 _ => None,

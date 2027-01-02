@@ -1,4 +1,4 @@
-//! Copies the app's renderer (`city_gpu.rs`, `city_text.rs`) and swaps the few lines a browser
+//! Copies the app's renderer (`boxes_gpu.rs`, `city_gpu.rs`, `city_text.rs`) and swaps the few lines a browser
 //! cannot run. Each swap must still match, so a change to the renderer fails here, not on the page.
 use std::{env, fs, path::Path};
 
@@ -19,7 +19,7 @@ fn main() {
         fs::write(Path::new(&out).join(name), text).unwrap();
     };
     copy(
-        "city_gpu.rs",
+        "boxes_gpu.rs",
         &[
             ("std::time::Instant", "web_time::Instant"),
             ("wgpu::TextureFormat::Bgra8Unorm", "wgpu::TextureFormat::Rgba8Unorm"),
@@ -40,6 +40,7 @@ fn main() {
             ("wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(layer)", "{ let _ = layer; unreachable!() }"),
         ],
     );
+    copy("city_gpu.rs", &[]);
     copy(
         "city_text.rs",
         &[(

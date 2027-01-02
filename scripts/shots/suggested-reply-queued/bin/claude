@@ -1,0 +1,5 @@
+#!/bin/sh
+# The agents crate's stand-in; started once `busy-on` is there, its turn never ends.
+export FAKE_SESSIONS="{ROOT}/sessions/claude"
+[ -e "{ROOT}/busy-on" ] && export FAKE_FIXTURES="{ROOT}/busy"
+exec "{REPO}/crates/ottospace-agents/tests/fakes/claude" "$@"

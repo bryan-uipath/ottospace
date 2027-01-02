@@ -12,7 +12,7 @@ pub const MAX_PER_TASK: usize = 16;
 pub const MAX_SUMMARY: usize = 280;
 /// A file's size, as copied.
 pub const MAX_BYTES: u64 = 50 * 1024 * 1024;
-pub const SHELLS_ALONE: &str = "kept evidence is read by ottospace alone";
+pub const SHELLS_ALONE: &str = "kept evidence is read by Taloplex alone";
 pub const USERS_ALONE: &str = "only the user opens a piece of evidence";
 /// The call's tool, as each runner's transcript names it (`station::tool_label` of
 /// `mcp__ottospace_task__task_evidence`): drawn as a proof row.
@@ -103,6 +103,35 @@ pub struct Proof {
     /// `snippet` only: its lines, drawn under the shelf's tiles.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    /// A machine's: what its replies may call it by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub there: Option<There>,
+}
+
+/// Where a machine's piece is on it: its path as its agent gave it, and in its worktree `root` (`there`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct There {
+    pub said: String,
+    pub path: String,
+    pub root: String,
+}
+
+/// `path`, as an agent on a machine wrote it, in its worktree `root`: `./out/a.png`, `/w/out/a.png` and
+/// `C:\w\out\a.png` are `out/a.png`. `None`: elsewhere.
+pub fn there(path: &str, root: &str) -> Option<String> {
+    let drive = |path: &str| path.as_bytes().get(1) == Some(&b':');
+    let path = if drive(root) { path.replace('\\', "/") } else { path.to_string() };
+    let path = path.strip_prefix("file://").unwrap_or(&path);
+    // `file:///C:/w`.
+    let path = path.strip_prefix('/').filter(|path| drive(root) && drive(path)).unwrap_or(path);
+    // Windows: `c:/W` is `C:/w`.
+    let is_root = |at: &str| at == root || (drive(root) && at.eq_ignore_ascii_case(root));
+    let inner = match path.get(..root.len()).filter(|at| is_root(at)) {
+        Some(_) => path[root.len()..].strip_prefix('/')?,
+        None if path.starts_with('/') || (drive(root) && drive(path)) => return None,
+        None => path,
+    };
+    crate::links::normal(&format!("/{inner}")).map(|path| path[1..].to_string())
 }
 
 /// Whether a proof still speaks for the checkout as it is.
@@ -439,6 +468,24 @@ impl Evidence {
         self.list.iter().filter(move |p| p.task == task)
     }
 
+    /// The piece of `task`'s that `raw`, a picture's destination in its agent's reply on a machine, names: the last
+    /// up to `newest`, the newest as the reply was made; else the first after it, unless one let go may be meant.
+    pub fn called(&self, task: TaskId, raw: &str, newest: u32) -> Option<&Proof> {
+        let raw = crate::links::decode(raw)?;
+        let called = |at: &There| at.said == raw || there(&raw, &at.root).as_ref() == Some(&at.path);
+        let all = || self.of(task).filter(|p| p.there.as_ref().is_some_and(called));
+        let whole = self.of(task).any(|p| p.n == 1);
+        // One an older worker sent without its path.
+        let maybe = self.of(task).any(|p| p.n <= newest && p.there.is_none() && raw.ends_with(&p.name));
+        let after = || all().min_by_key(|p| p.n).filter(|_| whole && !maybe);
+        all().filter(|p| p.n <= newest).max_by_key(|p| p.n).or_else(after)
+    }
+
+    /// The number of `task`'s newest piece; 0: none.
+    pub fn newest(&self, task: TaskId) -> u32 {
+        self.of(task).map(|p| p.n).max().unwrap_or(0)
+    }
+
     /// Task `task`'s pieces, each with its status as last checked; `None` before a check.
     pub fn statuses(&self, task: TaskId) -> Option<Vec<(&Proof, Status)>> {
         let (_, c) = self.checked.iter().find(|(t, _)| *t == task)?;
@@ -448,7 +495,7 @@ impl Evidence {
     /// Adds `proof` as its task's next; the oldest past
     /// `MAX_PER_TASK` goes. Returns the copies of those that went.
     pub fn add(&mut self, mut proof: Proof) -> Vec<String> {
-        proof.n = self.of(proof.task).map(|p| p.n).max().unwrap_or(0) + 1;
+        proof.n = self.newest(proof.task) + 1;
         let task = proof.task;
         self.list.push(proof);
         let mut gone = Vec::new();
@@ -481,6 +528,7 @@ pub(crate) mod tests {
             role: None,
             verdict: None,
             text: None,
+            there: None,
         }
     }
 
@@ -536,7 +584,7 @@ pub(crate) mod tests {
         assert!(allowed("/tmp/shot.png", &roots, &denied));
         assert!(!allowed("/code/apple/shot.png", &roots, &denied), "a sibling is not inside");
         assert!(!allowed("/code/app", &roots, &denied), "the root itself is no file in it");
-        assert!(!allowed("/tmp/home/evidence/2/1.png", &roots, &denied), "ottospace's own folder");
+        assert!(!allowed("/tmp/home/evidence/2/1.png", &roots, &denied), "Taloplex's own folder");
         assert!(!allowed("/etc/passwd", &roots, &denied));
         assert!(!allowed("/x", &[String::new()], &[]), "an empty root holds nothing");
     }
@@ -731,5 +779,51 @@ pub(crate) mod tests {
         assert_eq!(named(&pieces, &[1, 3], &[]), [(3, Some(1))], "the before named, one tile");
         assert_eq!(named(&pieces, &[1, 2], &[]), [(3, Some(1)), (2, None)], "both befores drawn");
         assert_eq!(named(&pieces, &[4, 9], &[]), [(4, None)], "a number not kept, left out");
+    }
+
+    /// A reply names a machine's picture by the path it was attached by, however each wrote it: exactly that one.
+    #[test]
+    fn a_machines_piece_is_called_by_its_path_there() {
+        let at = |n, path: &str, root: &str| Proof {
+            n,
+            there: Some(There { said: path.into(), path: there(path, root).unwrap(), root: root.into() }),
+            ..piece(n, Kind::Screenshot, "menu", None)
+        };
+        let all = [
+            at(1, "./out/a.png", "/w"),
+            at(2, "/w/b.png", "/w"),
+            at(3, "out/../out/a.png", "/w"),
+            at(4, "my shot.png", "/w"),
+        ];
+        let mut all = Evidence { list: all.into(), ..Default::default() };
+        // Given through a link to its worktree.
+        if let Some(at) = &mut all.list[1].there {
+            at.said = "/tmp/w/b.png".into();
+        }
+        let task = all.list[0].task;
+        let then = |newest| all.called(task, "out/a.png", newest).map(|p| p.n);
+        assert_eq!([0, 1, 2, 3].map(then), [1, 1, 1, 3].map(Some), "as its reply was made, else the first after");
+        let mut older = all.clone();
+        (older.list[0].there, older.list[0].name) = (None, "a.png".into());
+        assert!(older.called(task, "out/a.png", 1).is_none(), "it may be the older worker's");
+        let let_go = Evidence { list: all.list[2..].into(), ..Default::default() };
+        assert!(let_go.called(task, "out/a.png", 1).is_none(), "the one it showed is gone: no later one");
+        let called = |raw: &str| all.called(task, raw, 9).map(|p| p.n);
+        assert_eq!(called("/tmp/w/b.png"), Some(2));
+        for raw in ["out/a.png", "./out/a.png", "/w/out/a.png", "file:///w/out/a.png"] {
+            assert_eq!(called(raw), Some(3), "{raw}: the newest");
+        }
+        assert_eq!((called("b.png"), called("my%20shot.png")), (Some(2), Some(4)));
+        for raw in ["a.png", "/w/a.png", "/w2/b.png", "x/b.png", "/b.png", "../b.png", "https://example.com/b.png", ""]
+        {
+            assert_eq!(called(raw), None, "{raw}");
+        }
+        let windows = "C:/w/job";
+        for path in
+            ["out/a.png", "out\\a.png", "C:\\w\\job\\out\\a.png", "c:/W/job/out/a.png", "file:///C:/w/job/out/a.png"]
+        {
+            assert_eq!(there(path, windows).as_deref(), Some("out/a.png"), "{path}");
+        }
+        assert_eq!((there("D:/a.png", windows), there("C:/w/jobs/a.png", windows)), (None, None));
     }
 }

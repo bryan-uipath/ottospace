@@ -44,7 +44,6 @@ impl Model {
 mod tests {
     use crate::features::Features;
     use crate::layout::Dir;
-    use crate::marks::MarkOf;
     use crate::model::{Action, Axis, Kind, Model, PaneId};
     use crate::talk::Subject;
     use crate::tasks::State;
@@ -129,21 +128,6 @@ mod tests {
         assert!(inspectors(&m).is_empty(), "kept behind");
         m.update(Action::InspectorFilter { on: true });
         assert!(m.inspector.as_ref().is_some_and(|i| !i.filtering));
-    }
-
-    /// Its pane is marked from no path: the inspector is opened on its app's pane again (seed 231).
-    #[test]
-    fn with_tabs_in_panes_the_inspectors_pane_is_not_marked() {
-        let mut m = Model::default();
-        m.update(Action::SetFeatures { features: Features::all() });
-        m.update(Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None });
-        let pane = m.focused.unwrap_or_default();
-        m.update(Action::InspectorOpen { pane, app: "Chat".into() });
-        let shown = inspectors(&m).first().map(|(id, _)| *id);
-        assert!(m.mark_refusal(MarkOf::Pane(shown)).is_some());
-        m.update(Action::MarkAdd { of: MarkOf::Pane(shown), name: None, key: None, uid: "u".into(), cwds: Vec::new() });
-        m.update(Action::MarkToggle { of: MarkOf::Pane(shown), uid: "v".into(), cwds: Vec::new() });
-        assert!(m.marks.list.is_empty());
     }
 
     /// A conversation opened with the inspector's pane focused stacks over it (seed 124). The

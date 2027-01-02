@@ -12,7 +12,7 @@ use crate::rules::{self, Facts, Rule, Selector};
 /// client's.
 pub const USERS_ALONE: &str = "a slot is the user's: only they make, change, fill or clear one";
 /// What a look found, and that a window went, only ottospace reports.
-pub const SHELLS_ALONE: &str = "only ottospace reports windows";
+pub const SHELLS_ALONE: &str = "only Taloplex reports windows";
 /// A client does not take a slot out of the user's layout, nor move it to a hidden tab.
 pub const SLOT_PANE: &str = "a slot is the user's: a client does not close, move or swap its pane";
 

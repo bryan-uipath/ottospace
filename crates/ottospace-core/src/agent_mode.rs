@@ -13,7 +13,7 @@ use crate::tasks::TaskId;
 /// Why a level, or the menu, set by anyone but the user is refused.
 pub const USERS_ALONE: &str = "only the user lets a task see an app";
 /// Why a client's record of an app's use is refused.
-pub const SHELLS_ALONE: &str = "only ottospace records what a task did in an app";
+pub const SHELLS_ALONE: &str = "only Taloplex records what a task did in an app";
 /// ⌘⌃V, the palette or a level with focus on no app pane.
 pub const FOCUS_APP: &str = "focus an app, web or terminal pane to set what tasks may do there";
 /// What See and act grants on an app's window.
@@ -28,10 +28,10 @@ pub const ACT_OPENER_MENU: &str = "Now only for the agent that opened it; choose
 pub const TERMINAL_SEE_ONLY: &str = "type into a terminal you opened (terminal_open), or ask the user to run it there";
 /// A request with no pass: no task asked.
 pub const NO_PASS: &str =
-    "only a task's agent reads an app pane: run it from the agent ottospace started for the task (its pass)";
+    "only a task's agent reads an app pane: run it from the agent Taloplex started for the task (its pass)";
 /// A `workspace` request with no task's pass and no pane in a workspace: nothing to answer for.
 pub const NO_WORKSPACE: &str =
-    "no workspace: ask from the agent ottospace started for a task (its pass), or name a pane (`$OTTOSPACE_PANE`)";
+    "no workspace: ask from the agent Taloplex started for a task (its pass), or name a pane (`$OTTOSPACE_PANE`)";
 /// The least time between two reads (or two looks) of one pane.
 pub const EVERY_MS: u64 = 1_000;
 /// Most reads (or looks) of one pane that wait their turn, a second each: one more is refused.
@@ -113,8 +113,12 @@ pub enum AppUse {
     Look,
     /// At See and act, on a web page: a click on a node of its tree (`web_click`).
     Click,
+    /// The pointer moved onto a node and left there (a `hover` step of `web_steps`).
+    Hover,
     /// Text typed into a field (`web_type`).
     Type,
+    /// An option of a native `<select>` chosen (a `select` step of `web_steps`).
+    Select,
     /// A key pressed: Enter, Tab, Escape, an arrow (`web_key`).
     Key,
     /// Scrolled (`web_scroll`).
@@ -138,12 +142,20 @@ pub enum AppUse {
 }
 
 impl AppUse {
+    /// Its row shows a picture: a look's, or what it left there.
+    pub fn pictured(self) -> bool {
+        use AppUse::{Click, Hover, Key, Look, Press, Read, Select, Set, Type};
+        matches!(self, Look | Read | Press | Set | Click | Hover | Type | Select | Key)
+    }
+
     pub fn verb(self) -> &'static str {
         match self {
             AppUse::Read => "read",
             AppUse::Look => "looked at",
             AppUse::Click => "clicked in",
+            AppUse::Hover => "pointed in",
             AppUse::Type => "typed in",
+            AppUse::Select => "chose an option in",
             AppUse::Key => "pressed a key in",
             AppUse::Scroll => "scrolled",
             AppUse::Go => "sent to an address",
@@ -187,13 +199,15 @@ impl AppUse {
 
 /// A web page's name in a task's record of its uses: its address may carry a token.
 pub const WEB_PAGE: &str = "a web page";
+/// The pane of a use of a window in none (`window_read`, `window_look`): no pane has this id.
+pub const NO_PANE: crate::model::PaneId = 0;
 /// An app's with no name.
 pub const NO_NAME: &str = "an app";
 
 /// The key of an app pane's record in `layout.json` that keeps a level the user picked.
 pub const KEY: &str = "agent_mode";
 
-/// A level the user picked, as `layout.json` and a tab mark keep it. An older record's `task` is ignored.
+/// A level the user picked, as `layout.json` keeps it. An older record's `task` is ignored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Kept {
     pub level: Level,
@@ -263,9 +277,12 @@ pub const NO_PASS_TERMINAL: &str = "only a task's agent has terminals of its own
 /// Why a `TerminalOpen` is refused from the system: it is a task's agent's request, on the socket.
 pub const AGENTS_TERMINAL: &str = "terminal_open is a task's agent's request";
 
-/// Why `terminal_open` waits: the user's next key would go to the new shell.
+/// Why an `AppHost` is refused from the system: it is a task's agent's request, on the socket.
+pub const AGENTS_APP: &str = "open_app in a task's workspace is its agent's request";
+
+/// Why `terminal_open` and `open_app` wait: the user's next key would go to the new pane.
 pub const TAKES_KEYS: &str =
-    "the user is in your workspace with no pane open: a terminal would take their keyboard. Try again later";
+    "the user is in your workspace with no pane open: a new pane would take their keyboard. Try again later";
 
 /// The most terminals a task's agent keeps open by `terminal_open`: one more is refused.
 pub const TERMINALS_MOST: usize = 5;
@@ -524,6 +541,8 @@ pub struct AppTarget {
     /// Child indices from the window, as the reader counted them.
     pub path: Vec<usize>,
     pub role: String,
+    /// What the app calls it, on one line: its title, else its description.
+    pub name: String,
     /// Its frame in its window, as read.
     pub at: crate::ax::Frame,
     /// A text field whose value is set (`app_set`); else a control pressed (`app_press`).
@@ -559,7 +578,9 @@ pub fn app_refs(root: &mut crate::ax::Node, window: crate::ax::Frame, first: u64
             let reference = first + out.len() as u64;
             node.reference = Some(reference);
             let at = crate::ax::Frame { x: f.x - window.x, y: f.y - window.y, ..f };
-            out.push(AppTarget { reference, path: path.clone(), role: node.role.clone(), at, field });
+            let name = [&node.title, &node.description].into_iter().flatten().map(|s| crate::capture::plain(s, 60));
+            let name = name.into_iter().find(|name| !name.is_empty()).unwrap_or_default();
+            out.push(AppTarget { reference, path: path.clone(), role: node.role.clone(), name, at, field });
         }
         for (i, child) in node.children.iter_mut().enumerate() {
             path.push(i);
@@ -572,20 +593,31 @@ pub fn app_refs(root: &mut crate::ax::Node, window: crate::ax::Frame, first: u64
     out
 }
 
-/// The control `reference` names in the task's last read of `pane` (`last`: none read yet), if
+/// Where a `ref` came from: a pane's `app_read`, or a desktop window's `window_read`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ReadOf {
+    Pane(PaneId),
+    Window(u32),
+}
+
+/// The control `reference` names in the task's last read of `of` (`last`: none read yet), if
 /// `what` (`Press` or `Set`) fits it; a value at most `MAX_SET` characters.
 pub fn app_target<'a>(
     last: Option<&'a [AppTarget]>,
-    pane: PaneId,
+    of: ReadOf,
     reference: u64,
     what: AppUse,
     value: Option<&str>,
 ) -> Result<&'a AppTarget, String> {
-    let last = last.ok_or_else(|| format!("app_read pane {pane} first: a ref comes from your last read of it"))?;
+    let (read, set, of) = match of {
+        ReadOf::Pane(pane) => ("app_read", "app_set", format!("pane {pane}")),
+        ReadOf::Window(id) => ("window_read", "window_set", format!("window {id}")),
+    };
+    let last = last.ok_or_else(|| format!("{read} {of} first: a ref comes from your last read of it"))?;
     let target = (last.iter().find(|t| t.reference == reference))
-        .ok_or_else(|| format!("no ref {reference} in your last read of pane {pane}: app_read it again"))?;
+        .ok_or_else(|| format!("no ref {reference} in your last read of {of}: {read} it again"))?;
     match (what, target.field) {
-        (AppUse::Press, true) => Err(format!("ref {reference} is a text field: app_set it")),
+        (AppUse::Press, true) => Err(format!("ref {reference} is a text field: {set} it")),
         (AppUse::Set, false) => Err(format!("ref {reference} is not a text field whose value can be set")),
         (AppUse::Set, true) if value.is_some_and(|v| v.chars().count() > MAX_SET) => {
             Err(format!("at most {MAX_SET} characters at once"))
@@ -638,14 +670,27 @@ mod tests {
         assert_eq!(again.iter().map(|t| t.reference).collect::<Vec<_>>(), vec![3, 4]);
         // A ref is the task's last read's, for what fits it.
         let last = Some(refs.as_slice());
-        assert_eq!(app_target(last, 4, 1, AppUse::Press, None).map(|t| t.path.clone()), Ok(vec![1, 0]));
-        assert!(app_target(last, 4, 2, AppUse::Press, None).is_err_and(|why| why.contains("app_set it")));
-        assert!(app_target(last, 4, 1, AppUse::Set, Some("hi")).is_err_and(|why| why.contains("not a text field")));
-        assert_eq!(app_target(last, 4, 2, AppUse::Set, Some("hi")).map(|t| t.reference), Ok(2));
+        assert_eq!(app_target(last, ReadOf::Pane(4), 1, AppUse::Press, None).map(|t| t.path.clone()), Ok(vec![1, 0]));
+        assert!(app_target(last, ReadOf::Pane(4), 2, AppUse::Press, None).is_err_and(|why| why.contains("app_set it")));
+        assert!(
+            app_target(last, ReadOf::Pane(4), 1, AppUse::Set, Some("hi"))
+                .is_err_and(|why| why.contains("not a text field"))
+        );
+        assert_eq!(app_target(last, ReadOf::Pane(4), 2, AppUse::Set, Some("hi")).map(|t| t.reference), Ok(2));
         let long = "a".repeat(MAX_SET + 1);
-        assert!(app_target(last, 4, 2, AppUse::Set, Some(&long)).is_err_and(|why| why.contains("at most")));
-        assert!(app_target(last, 4, 9, AppUse::Press, None).is_err_and(|why| why.contains("app_read it again")));
-        assert!(app_target(None, 4, 1, AppUse::Press, None).is_err_and(|why| why.contains("app_read pane 4 first")));
+        assert!(
+            app_target(last, ReadOf::Pane(4), 2, AppUse::Set, Some(&long)).is_err_and(|why| why.contains("at most"))
+        );
+        assert!(
+            app_target(last, ReadOf::Pane(4), 9, AppUse::Press, None)
+                .is_err_and(|why| why.contains("app_read it again"))
+        );
+        assert!(
+            app_target(None, ReadOf::Pane(4), 1, AppUse::Press, None)
+                .is_err_and(|why| why.contains("app_read pane 4 first"))
+        );
+        let window = app_target(None, ReadOf::Window(7), 1, AppUse::Press, None);
+        assert!(window.is_err_and(|why| why.contains("window_read window 7 first")));
     }
 
     #[test]

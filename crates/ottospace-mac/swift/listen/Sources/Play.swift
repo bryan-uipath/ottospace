@@ -17,16 +17,23 @@ final class Player {
     /// Opus packets made and not yet taken; the sound is at its end.
     var packets: [Data] = []
     var ended = false
+    /// The widest and longest video converted: pixels, and seconds (a day).
+    static let widest: CGFloat = 16384
+    static let longest: Double = 86400
 
     /// nil: no video track macOS decodes, or one Chromium decodes itself.
     init?(url: URL, most: Int) {
-        let asset = AVURLAsset(url: url)
+        // A movie may name other files for its media: none is read.
+        let alone = AVAssetReferenceRestrictions.forbidAll.rawValue
+        let asset = AVURLAsset(url: url, options: [AVURLAssetReferenceRestrictionsKey: alone])
         guard let track = Player.first(asset, .video), let reader = try? AVAssetReader(asset: asset) else { return nil }
         let codec = (track.formatDescriptions as? [CMFormatDescription])?.first.map { CMFormatDescriptionGetMediaSubType($0) }
         let own: [FourCharCode] = [kCMVideoCodecType_VP9, kCMVideoCodecType_AV1]
         guard let codec, !own.contains(codec) else { return nil }
         // A phone's video is kept on its side, with a turn to draw it by.
         let turned = CGRect(origin: .zero, size: track.naturalSize).applying(track.preferredTransform)
+        // What the file says of itself may be anything; a number too large for an Int ends the app.
+        guard (1...Player.widest).contains(turned.width), (1...Player.widest).contains(turned.height) else { return nil }
         let scale = min(1, Double(most) / max(turned.width, turned.height, 1))
         width = max(2, Int(turned.width * scale) & ~1)
         height = max(2, Int(turned.height * scale) & ~1)
@@ -71,7 +78,7 @@ final class Player {
             }
         }
         (self.reader, self.sound, self.opus, self.seconds) = (reader, sound, opus, asset.duration.seconds)
-        guard seconds.isFinite, reader.startReading() else { return nil }
+        guard (0...Player.longest).contains(seconds), reader.startReading() else { return nil }
     }
 
     /// The asset's first track of `kind`, waited for (called off the main thread).
@@ -89,9 +96,10 @@ final class Player {
     /// The next frame, held until the one after, and its time in ms; nil at the end.
     func next() -> (CVPixelBuffer, Int64)? {
         while let sample = video.copyNextSampleBuffer() {
-            guard let image = CMSampleBufferGetImageBuffer(sample) else { continue }
+            let at = CMSampleBufferGetPresentationTimeStamp(sample).seconds
+            guard let image = CMSampleBufferGetImageBuffer(sample), (0...Player.longest).contains(at) else { continue }
             frame = image
-            return (image, Int64((CMSampleBufferGetPresentationTimeStamp(sample).seconds * 1000).rounded()))
+            return (image, Int64((at * 1000).rounded()))
         }
         return nil
     }
@@ -100,7 +108,9 @@ final class Player {
     func packet() -> Data? {
         guard let sound, let opus else { return nil }
         while packets.isEmpty && !ended {
-            if let sample = sound.copyNextSampleBuffer() {
+            if opus.gap > 0 {
+                packets = opus.quiet()
+            } else if let sample = sound.copyNextSampleBuffer() {
                 packets = opus.add(sample)
             } else {
                 packets = opus.end()
@@ -126,6 +136,9 @@ final class Opus {
     /// Samples not yet a whole packet's, and the frames taken so far.
     var rest: [Float] = []
     var taken = 0
+    /// Frames of silence due before `held`, the sound after them.
+    var gap = 0
+    var held: [Float] = []
 
     init?() {
         var opus = AudioStreamBasicDescription(
@@ -140,18 +153,31 @@ final class Opus {
 
     func add(_ sample: CMSampleBuffer) -> [Data] {
         guard let block = CMSampleBufferGetDataBuffer(sample) else { return [] }
-        // Sound that starts late, or a gap in it: silence, so it stays with the picture.
-        let at = CMSampleBufferGetPresentationTimeStamp(sample).seconds
-        let late = at.isFinite ? Int(at * 48000) - taken : 0
-        if late > Opus.span / 2 {
-            rest.append(contentsOf: repeatElement(0, count: late * 2))
-            taken += late
-        }
         var samples = [Float](repeating: 0, count: CMBlockBufferGetDataLength(block) / 4)
         let size = samples.count * 4
         guard CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: size, destination: &samples) == noErr else { return [] }
-        rest.append(contentsOf: samples)
+        // Sound that starts late, or a gap in it: silence, so it stays with the picture.
+        let at = CMSampleBufferGetPresentationTimeStamp(sample).seconds
+        let late = (0...Player.longest).contains(at) ? Int(at * 48000) - taken : 0
         taken += samples.count / 2
+        if late > Opus.span / 2 {
+            (gap, held) = (late, samples)
+            taken += late
+            return []
+        }
+        rest.append(contentsOf: samples)
+        return whole()
+    }
+
+    /// A second of the silence due at most: a long gap is never held whole.
+    func quiet() -> [Data] {
+        let frames = min(gap, 48000)
+        rest.append(contentsOf: repeatElement(0, count: frames * 2))
+        gap -= frames
+        if gap == 0 {
+            rest.append(contentsOf: held)
+            held = []
+        }
         return whole()
     }
 

@@ -1,4 +1,4 @@
-// `otto`: what an app's page may ask of ottospace (docs/ai/apps/api.md). Runs before the page's own
+// `taloplex`: what an app's page may ask of ottospace (docs/ai/apps/api.md). Runs before the page's own
 // scripts. An ask is a marked console line; the answer comes by `__otto`, run in the page.
 (() => {
   "use strict";
@@ -6,9 +6,10 @@
   // This document's own: an answer to the one before a reload is not for it.
   const token = [...bytes].map(b => b.toString(16).padStart(2, "0")).join("");
   const asked = new Map(), waiting = [], heard = new Set();
-  // Which load of it in Design this is; none: the app as it is kept.
-  const load = window.__ottoLoad, view = "__ottoView";
+  // Whether it is loaded in Design, and which document this is.
+  const load = window.__ottoLoad, doc = window.__ottoDoc, view = "__ottoView";
   let last = 0;
+  // Its words are the first name's: an app of then may match them.
   const failed = code => Object.assign(new Error("otto: " + code), { code });
   // At most 64 on their way: the app drops lines past its queue.
   const next = () => {
@@ -20,11 +21,16 @@
   };
   // Each line sent is answered: one the app could not read (half an emoji in a key, a value past
   // 1 MB) is refused here.
+  // Those refusals are for Taloplex's log too, which never sees the call.
+  const unsent = (op, code) => {
+    if (["get", "set", "fetch", "open"].includes(op)) ask("unsent", op, code).catch(() => {});
+    return failed(code);
+  };
   const ask = (op, key, value) => new Promise((yes, no) => {
-    if (!["ready", "broke", "parts"].includes(op) && !(typeof key === "string" && key.length <= 200 && key.isWellFormed())) return no(failed("bad_input"));
-    if (value !== undefined && new TextEncoder().encode(value).length > 1 << 20) return no(failed("too_big"));
+    if (!["ready", "broke", "error", "parts", "fetch", "open"].includes(op) && !(typeof key === "string" && key.length <= 200 && key.isWellFormed())) return no(unsent(op, "bad_input"));
+    if (value !== undefined && new TextEncoder().encode(value).length > 1 << 20) return no(unsent(op, "too_big"));
     const id = ++last;
-    waiting.push({ id, line: JSON.stringify({ token, load, id, op, key, value }), done: { yes, no } });
+    waiting.push({ id, line: JSON.stringify({ token, doc, id, op, key, value }), done: { yes, no } });
     next();
   });
   const fixed = (name, value) => Object.defineProperty(window, name, { value });
@@ -42,11 +48,52 @@
     style.textContent = css;
     heard.forEach(fn => fn());
   });
+  // Every error, for Taloplex's log (its kind and place) and the app's own file of them (its words). One is on its way at
+  // a time: a page in a loop holds the rest back, the same ones counted, past 20 others their number alone.
+  const above = window.__ottoAbove;
+  const held = new Map();
+  let telling = false, lost = 0;
+  const send = () => {
+    const [first] = held;
+    telling = !!first;
+    if (!first) return;
+    held.delete(first[0]);
+    const value = JSON.stringify({ ...first[1], lost });
+    lost = 0;
+    ask("error", undefined, value).catch(() => {}).finally(send);
+  };
+  const tell = (kind, of, at = 0, col = 0) => {
+    // What a page throws may be anything, one that throws as it is read too.
+    try {
+      // Lines as the app's file has them, less what is put before it.
+      let line = Math.max(0, at - above);
+      const stack = String(of?.stack ?? "").slice(0, 4000).replace(/\(?ottospace:[^\s)]*?:(\d+):(\d+)\)?/g, (_, l, c) => {
+        if (l <= above) return "taloplex";
+        if (!line) [line, col] = [l - above, +c];
+        return `line ${l - above}:${c}`;
+      });
+      const word = of => typeof of === "string" ? of.slice(0, 40).toWellFormed() : undefined;
+      let text = stack;
+      // `Object.create(null)` has no words, and is an error all the same.
+      try { text ||= String(of?.message ?? of); } catch { text = "no words"; }
+      text = text.slice(0, 4000).toWellFormed();
+      const said = { kind, name: word(of?.name), code: word(of?.code), line, col: line && col, text };
+      const key = JSON.stringify(said), had = held.get(key);
+      if (had) had.times++;
+      else if (held.size < 20) held.set(key, { ...said, times: 1 });
+      else lost++;
+      if (!telling) send();
+    } catch {}
+  };
+  addEventListener("error", e => e instanceof ErrorEvent ? tell("error", e.error ?? e.message, e.lineno, e.colno) : tell("load", `${e.target?.localName} ${e.target?.src ?? e.target?.href ?? ""}`), true);
+  addEventListener("unhandledrejection", e => tell("rejection", e.reason));
+  addEventListener("securitypolicyviolation", e => tell("refused", `${e.effectiveDirective} ${e.blockedURI}`, e.lineNumber, e.columnNumber));
   // In Design an error or a refused load means the draft does not work.
   if (load) {
     const broke = why => ask("broke", undefined, String(why).slice(0, 500).toWellFormed()).catch(() => {});
     addEventListener("error", e => broke(e.message || "a part of the page did not load"), true);
-    addEventListener("unhandledrejection", e => broke(e.reason?.message ?? e.reason));
+    // The user's Block or ×, or a host that is down, is no fault of the draft.
+    addEventListener("unhandledrejection", e => ["not_approved", "unavailable"].includes(e.reason?.code) || broke(e.reason?.message ?? e.reason));
     addEventListener("securitypolicyviolation", e => broke(`refused: ${e.effectiveDirective} ${e.blockedURI}`));
   }
   // An element's place in the page, for the next version of it: its id, else its steps down from the body.
@@ -131,7 +178,24 @@
     }
     scrollTo(...page);
   };
-  fixed("otto", Object.freeze({
+  // A link opens as `open` does: the page itself goes nowhere. After the app's own handlers, which may prevent it.
+  addEventListener("click", e => {
+    const at = e.isTrusted && e.composedPath().find(at => at instanceof HTMLAnchorElement && at.protocol === "https:");
+    // As it is clicked: a handler may use the element for another page.
+    const url = at && at.href;
+    if (url) setTimeout(() => e.defaultPrevented || ask("open", undefined, url).catch(() => {}));
+  }, true);
+  // Four at a time, as Taloplex makes them: the rest wait here, not refused as busy.
+  let out = 0;
+  const line = [];
+  const turn = async made => {
+    if (out >= 4) await new Promise(go => line.push(go));
+    else out++;
+    try { return await made(); } finally { line.length ? line.shift()() : out--; }
+  };
+  // Not `fixed`: an app of before may have a `taloplex` of its own.
+  // Its types, which a test holds it to: `ottospace-core/assets/api.ts`.
+  window.taloplex = Object.freeze(/** @satisfies {import("./api").App} */ ({
     ready: async () => {
       if (load && !drew) resume();
       drew = true;
@@ -139,11 +203,26 @@
       if (load) await new Promise(done => setTimeout(done));
       return ask("ready");
     },
-    store: Object.freeze({
+    store: Object.freeze(/** @satisfies {import("./api").Store} */ ({
       get: key => ask("get", key),
       // Its JSON, kept as written. `undefined` takes the key out, as `null`.
-      set: async (key, value) => ask("set", key, JSON.stringify(value) ?? "null"),
-    }),
+      set: async (key, value) => {
+        let json;
+        // One that holds itself has none.
+        try { json = JSON.stringify(value) ?? "null"; } catch { throw unsent("set", "bad_input"); }
+        return ask("set", key, json);
+      },
+    })),
+    // The network, by Taloplex: only a host in `uses` of `app.json` the user allowed.
+    fetch: async (url, { method = "GET", headers = {}, body } = {}) => {
+      const asks = { url: String(url), method: String(method).toUpperCase(), headers: Object.entries(headers).map(([k, v]) => [k, String(v)]), body };
+      if (body !== undefined && typeof body !== "string") throw unsent("fetch", "bad_input");
+      return turn(() => ask("fetch", undefined, JSON.stringify(asks)));
+    },
+    // A page of a site in `links` of `app.json` the user allowed: beside, or with ⌘ in their browser. Once for each click.
+    open: async url => ask("open", undefined, String(url).toWellFormed()),
+    // A line in Taloplex's log: a word, and numbers, yes or no by word. Past its few an hour it is counted, not refused.
+    log: async (name, fields = {}) => ask("log", name, JSON.stringify(fields)),
     theme: Object.freeze({
       // As the colours given last say.
       get kind() { return document.getElementById("otto-theme").textContent.startsWith(":root{color-scheme:light") ? "light" : "dark"; },
@@ -155,4 +234,6 @@
       return () => heard.delete(fn);
     },
   }));
+  // Its name before: apps written with it still run.
+  fixed("otto", window.taloplex);
 })();

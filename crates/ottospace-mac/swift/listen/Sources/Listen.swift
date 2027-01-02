@@ -148,7 +148,7 @@ public func ottospace_listen_install(
                 // A process up for hours can be told "done" yet still read `.supported`, while a new
                 // one reads `.installed` (seen Dec 3 and 14): only a restart clears it. Text: `speech::UNREACHABLE`.
                 if await AssetInventory.status(forModules: [module]) != .installed, await settled(module) != 0 {
-                    return say("ottospace cannot reach macOS's speech service: quit and reopen ottospace") {
+                    return say("Taloplex cannot reach macOS's speech service: quit and reopen Taloplex") {
                         done(context, false, $0)
                     }
                 }

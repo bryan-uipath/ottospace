@@ -52,8 +52,8 @@ read and posted, with back-and-forth navigation.
 - **The owner, 2026-12-23:** to design: a review mode. Files marked complete collapse (as on GitHub); a progress bar of
   the files reviewed, the brief one of the things to read; after the first read, a tour of the key changes, and comments
   that ask an agent about them, not posted (yet). To build on: the review list (`review/plan.md`), whose tick is the
-  user's own (built: a box they tick and clear; opening ticks nothing); threads for the agent; the city's tour. Built: Space, the bar, the meter, the brief (the pull request's description; none without one) as the first page. Built too: comments (the agent first on a Review's pages, a note, `gp`), and the tour (`gt`, `]t` / `[t`, esc). Mockup: [review-mockup.html](review-mockup.html): one page at a time (the owner, 2026-12-23: no single long page), the brief first, Space reads it and turns to the next unread, a meter of the changes in the file seen so far
-  (the owner, 2026-12-23; a change on show and still for a moment; never blocks), a one-page view maybe later, a comment asks the agent first, ⇥ makes it a note only the user sees (the owner, 2026-12-23), then one for the pull request;
+  user's own (built: a box they tick and clear; opening ticks nothing); threads for the agent; the city's tour. Built: Space, the bar, the meter, the brief (the pull request's description; none without one) as the first page. Built too: comments (the pull request first on another's, else the agent; a note, `gp`), and the tour (`gt`, `]t` / `[t`, esc). Mockup: [review-mockup.html](review-mockup.html): one page at a time (the owner, 2026-12-23: no single long page), the brief first, Space reads it and turns to the next unread, a meter of the changes in the file seen so far
+  (the owner, 2026-12-23; a change on show and still for a moment; never blocks), a one-page view maybe later, a comment asks the agent first (another's pull request itself: 2026-12-28), ⇥ makes it a note only the user sees (the owner, 2026-12-23), then one for the pull request;
   `gp` writes an answer or a note up for the pull request.
 - **The owner, 2026-12-22:** scrolling never moves the caret, vim's keys on or not (a terminal editor's
   limit, not ours): out of sight, a glow at the edge says which way it is.
@@ -86,8 +86,8 @@ read and posted, with back-and-forth navigation.
 - **Vim audit, 2026-12-24** (the owner's ask): each key, and 4000 made-up runs of the keys we have, through vim 9.1
   and through the model. Of the runs 3899 end with the same text and caret.
   - Added since: `*` `#`, `zz` `zt` `zb`, `H M L`, `ge` `gE`, `_` `-` `g_`, ⌃D / ⌃U / ⌃F / ⌃B where the view cannot go; `gu` `gU` `g~`,
-    Visual's `u` `U`, `gv`; ⌃O ⌃I `''`, marks, `gi`; a count before `i a I A o O`, and `R`. `d*`: not yet. A case operator over nothing (`gU0` at a line's start) does nothing; vim's takes a letter.
-  - Missing, most used first: `( )`, `[{` `]}`, ⌃E / ⌃Y, ⌃A / ⌃X,
+    Visual's `u` `U`, `gv`; ⌃O ⌃I `''`, marks, `gi`; a count before `i a I A o O`, and `R`; ⌃A / ⌃X (`nrformats=bin,hex`; not `g⌃A`). `d*`: not yet. A case operator over nothing (`gU0` at a line's start) does nothing; vim's takes a letter.
+  - Missing, most used first: `( )`, `[{` `]}`, ⌃E / ⌃Y,
     `gJ`, `O` in a block, named registers, macros, `:` (`:w`, `:s`), `is` `it`, `=` `gq`.
   - Not as vim: ⌃F keeps the caret's row; after `o`, Esc, `u` the caret is at
     the line's end; `di(` in `()` leaves the caret before it; `>` guesses the indent from the text (one odd line can change it); a
@@ -186,8 +186,9 @@ read and posted, with back-and-forth navigation.
 
 ## Not building
 
-LSP, plugins, full vim (macros, registers, ex ranges), autosave, auto-merge, a
-Neovim backend, a separate review inbox.
+Plugins, full vim (macros, registers, ex ranges), autosave, auto-merge, a
+Neovim backend, a separate review inbox. (LSP was here; since 2026-12-28 it is
+[planned](../language-support/plan.md).)
 
 ## Unmeasured
 

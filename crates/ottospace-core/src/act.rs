@@ -9,7 +9,7 @@ use crate::seal::ease_out;
 use crate::tasks::TaskId;
 
 /// Who may say an act started or ended.
-pub(crate) const SHELLS_ALONE: &str = "only ottospace shows an agent's act";
+pub(crate) const SHELLS_ALONE: &str = "only Taloplex shows an agent's act";
 
 /// The glide from where the cursor was to the target, the mark's stay once the act ended, how
 /// long the cursor then waits there for the task's next use of the pane, and its fade, in ms.
@@ -200,14 +200,16 @@ pub(crate) fn aimable(target: Option<Rect>) -> Option<Rect> {
 pub(crate) fn words(kind: AppUse) -> &'static str {
     match kind {
         AppUse::Click => "clicked",
+        AppUse::Hover => "pointed",
         AppUse::Type => "typed",
+        AppUse::Select => "chose an option",
         AppUse::Key => "pressed a key",
         AppUse::Scroll => "scrolled",
         AppUse::Go => "went to an address",
         AppUse::Read => "read",
         AppUse::Look => "looked",
         AppUse::Press => "pressed",
-        AppUse::Set => "set a field",
+        AppUse::Set => "filled in a field",
         AppUse::Console => "read the console",
         AppUse::Wait => "waited",
         AppUse::Open => "opened",
@@ -231,7 +233,7 @@ impl Act {
     }
 
     /// When the cursor starts to fade: `LINGER_MS` after its mark went or the task's last use.
-    fn leaves(&self) -> Option<u64> {
+    pub(crate) fn leaves(&self) -> Option<u64> {
         Some(self.marked_until()?.max(self.used).saturating_add(LINGER_MS))
     }
 
@@ -270,19 +272,24 @@ impl Act {
         self.said.as_ref().filter(|(_, at)| now < at.saturating_add(STATUS_MS)).map(|(text, _)| text.as_str())
     }
 
-    /// What it did, its tag's second line: `clicked`, `typed “Lisbon”`, `click failed`.
-    pub fn doing(&self) -> String {
+    /// What it did in `place` (`pane`, `window`), its tag's second line: `clicked`, `typed “Lisbon”`,
+    /// `click failed`.
+    pub fn doing(&self, place: &str) -> String {
+        let whole = format!("{} this {place}", words(self.kind));
+        let looked = format!("looked at this {place}");
         let (did, name) = match self.kind {
             AppUse::Click if self.right => ("right-clicked", "right-click"),
             AppUse::Click => (words(self.kind), "click"),
+            AppUse::Hover => (words(self.kind), "hover"),
             AppUse::Type => (words(self.kind), "typing"),
+            AppUse::Select => ("chose", "choosing"),
             AppUse::Key => (words(self.kind), "key press"),
             AppUse::Scroll => (words(self.kind), "scroll"),
             AppUse::Go => (words(self.kind), "going there"),
             AppUse::Press => (words(self.kind), "press"),
             AppUse::Set => ("filled in", "filling in"),
-            AppUse::Read => ("read this pane", "read"),
-            AppUse::Look => ("looked at this pane", "look"),
+            AppUse::Read => (whole.as_str(), "read"),
+            AppUse::Look => (looked.as_str(), "look"),
             AppUse::Wait => ("waiting", "wait"),
             other => (words(other), words(other)),
         };
@@ -352,7 +359,7 @@ impl Act {
             (_, _, kind) if kind.whole() => Mark::Whole,
             (_, None, AppUse::Go) => Mark::Address,
             (_, None, _) => Mark::Words,
-            (_, Some(_), AppUse::Type | AppUse::Set) => Mark::Wash,
+            (_, Some(_), AppUse::Type | AppUse::Select | AppUse::Set) => Mark::Wash,
             (_, Some(_), AppUse::Key) => Mark::KeyCap,
             (_, Some(_), _) => Mark::Ring,
         }
@@ -529,11 +536,11 @@ mod tests {
     fn its_second_line_is_what_it_just_did() {
         let set = Act { typed: Some("Lisbon".into()), ..act(AppUse::Set, Some(BOX)) };
         let right = Act { right: true, ..act(AppUse::Click, Some(BOX)) };
-        assert_eq!((set.doing(), right.doing()), ("filled in “Lisbon”".into(), "right-clicked".into()));
+        assert_eq!((set.doing("pane"), right.doing("pane")), ("filled in “Lisbon”".into(), "right-clicked".into()));
         let mut click = act(AppUse::Click, Some(BOX));
-        assert_eq!(click.doing(), "clicked");
+        assert_eq!(click.doing("pane"), "clicked");
         click.end(false, 1_010);
-        assert_eq!(click.doing(), "click failed");
+        assert_eq!(click.doing("pane"), "click failed");
     }
 
     #[test]

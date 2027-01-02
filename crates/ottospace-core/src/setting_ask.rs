@@ -78,6 +78,11 @@ pub(crate) fn wrong(key: &str, value: &str) -> Option<String> {
     if !PROPOSABLE.contains(&key) {
         return Some(format!("{} is the user's alone: no proposal sets it", crate::capture::plain(key, 64)));
     }
+    unfit(key, value)
+}
+
+/// Why `value` (JSON text) is not one a card can show and the file takes for `key`.
+pub(crate) fn unfit(key: &str, value: &str) -> Option<String> {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(value) else { return Some("value: JSON".into()) };
     let shown = value.to_string();
     if shown.chars().count() > MAX_VALUE || crate::capture::plain(&shown, MAX_VALUE) != shown {

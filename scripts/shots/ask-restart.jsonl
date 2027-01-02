@@ -1,0 +1,8 @@
+# A to-do that waited for Send as ottospace quit, its files as that run left them: started again, its row in
+# Needs you (`list`), then its task (`task`).
+{"section":"tasks"}
+{"settle":1500}
+{"shot":"list"}
+{"click":"task:1"}
+{"settle":1000}
+{"shot":"task"}

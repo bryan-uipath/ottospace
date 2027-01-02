@@ -89,7 +89,7 @@ impl Workspace {
             .when(kept, |button| button.bg(rgb(theme::SELECTED)))
             .hover(|s| s.bg(rgb(theme::BORDER)))
             .child(svg().path("icons/pin.svg").size(px(12.)).text_color(rgb(ink)))
-            .children(self.rail_mark("keep".into()))
+            .child(self.rail_mark("keep".into()))
             .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.into()))))
             .on_click(cx.listener(move |this, _, window, cx| this.rail_step(Step::Keep { on: !kept }, window, cx)))
     }
@@ -140,7 +140,7 @@ impl Workspace {
             .cursor_pointer()
             .when(place.shown, |row| row.bg(rgb(theme::SELECTED)))
             .hover(|s| s.bg(rgb(theme::BORDER)))
-            .children(self.rail_mark(format!("place-{at}")))
+            .child(self.rail_mark(format!("place-{at}")))
             .child(self.activity_dot(place.dot))
             .child(cut_text(place.name.clone()))
             .children(place.repo.clone().map(|repo| cut_text(repo).text_xs().text_color(rgb(theme::MUTED))))

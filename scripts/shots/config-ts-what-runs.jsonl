@@ -1,0 +1,16 @@
+# What Runs… (`config_ts` flag): the commands and status items of a made-up `config.ts`, one failed, one that waits, and what comes with Taloplex. Real runs, by the app's own bun.
+{"env":{"OTTOSPACE_FEATURES":"config_ts"}}
+{"cmd":"split","kind":"empty"}
+{"until":"config_ts.items.0.failed","is":true}
+{"until":"config_ts.items.1.read","is":true}
+{"cmd":"key","keys":"cmd-shift-p","as":"user"}
+{"keys_typed":"what runs"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"until":"state.palette","exists":true}
+{"settle":400}
+{"shot":"list"}
+{"keys_typed":"spend"}
+{"settle":300}
+{"cmd":"key","keys":"enter","as":"user"}
+{"settle":1200}
+{"shot":"source"}

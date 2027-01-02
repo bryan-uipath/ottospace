@@ -2,6 +2,8 @@
 //! last read them (`prs`, the Repos section's read). Only what the model holds: nothing is read
 //! for a device.
 
+use std::cell::LazyCell;
+
 use serde::Serialize;
 
 use super::Model;
@@ -29,10 +31,13 @@ pub struct PrRow {
     pub draft: bool,
     pub branch: Option<String>,
     pub base: Option<String>,
-    /// Null where its checks were not read (merged, closed).
+    /// Null where its checks were not read (merged, closed, an older one of no checkout).
     pub checks: Option<CheckState>,
     /// The checkout its branch is, as `GET tasks` names it in `repos`.
     pub worktree: Option<String>,
+    /// That checkout's folder: `config.ts`'s alone, a device gets no path.
+    #[serde(skip)]
+    pub folder: Option<String>,
     /// The task working in that checkout, as its Repos row's badge picks it.
     pub task: Option<TaskId>,
     /// Only a plain `https://github.com/<owner>/<repo>/pull/<n>` (`prs::openable`).
@@ -62,6 +67,9 @@ const TITLE: usize = 200;
 impl Model {
     /// Each listed repository's pull requests, in the Repos section's order.
     pub fn remote_prs(&self) -> Vec<RepoPrs> {
+        // Once for all, and only for one with a checkout: a feed's every look builds this.
+        let placed = LazyCell::new(|| self.placed());
+        let task = |path: &str| self.task_in(path, &placed);
         let repo = |repo: &crate::repos::Repo| {
             let Some((_, open, branches)) = self.prs.iter().find(|(of, ..)| *of == repo.path) else {
                 return RepoPrs { name: repo.name.clone(), read: false, prs: Vec::new() };
@@ -71,15 +79,18 @@ impl Model {
             // Each checkout's open one, picked once: a feed's every look builds this.
             let picked: Vec<(u32, &Branch)> =
                 now.iter().filter_map(|b| prs::pick(open, b).map(|pr| (pr.number, *b))).collect();
-            let of_open = |pr: &Pr| picked.iter().find(|(number, _)| *number == pr.number).map(|(_, b)| *b);
-            let mut rows: Vec<PrRow> = open.iter().map(|pr| self.remote_pr(pr, of_open(pr))).collect();
-            // A branch's read gives states alone: an open one it finds past the open list (over
-            // gh's 100) is left out, its draft and checks unread.
+            // Of two at it, the one of its name: the other may be made from it.
+            let of_open = |pr: &Pr| {
+                let mut of = picked.iter().filter(|(number, _)| *number == pr.number).map(|(_, b)| *b);
+                of.clone().find(|b| prs::ours(pr, b)).or_else(|| of.next())
+            };
+            let mut rows: Vec<PrRow> = open.iter().map(|pr| self.remote_pr(pr, of_open(pr), &task)).collect();
+            // A branch's read gives states alone: an open one it finds past the open list is left out.
             let shut = |pr: &&Pr| matches!(pr.state.as_deref(), Some("MERGED" | "CLOSED"));
             let mut shut: Vec<PrRow> = (now.iter())
                 .flat_map(|b| b.prs.iter().flatten().filter(|pr| prs::ours(pr, b)).map(move |pr| (pr, *b)))
                 .filter(|(pr, _)| shut(pr) && !open.iter().any(|o| o.number == pr.number))
-                .map(|(pr, b)| self.remote_pr(pr, Some(b)))
+                .map(|(pr, b)| self.remote_pr(pr, Some(b), &task))
                 .collect();
             shut.sort_by_key(|row| std::cmp::Reverse(row.number));
             shut.dedup_by_key(|row| row.number);
@@ -90,7 +101,7 @@ impl Model {
     }
 
     /// `pr` as a device reads it, `branch` the checkout it is of.
-    fn remote_pr(&self, pr: &Pr, branch: Option<&Branch>) -> PrRow {
+    fn remote_pr(&self, pr: &Pr, branch: Option<&Branch>, task: &dyn Fn(&str) -> Option<TaskId>) -> PrRow {
         let path = branch.map(|b| b.path.as_str());
         let worktree = path.and_then(|path| self.repo_names().find(|(_, p)| *p == path)).map(|(n, _)| n.to_string());
         let state = match pr.state.as_deref() {
@@ -99,12 +110,13 @@ impl Model {
             _ => PrState::Open,
         };
         // A merged or closed one comes from its branch's read: its state, no title or checks.
-        let checks = pr.status_check_rollup.as_ref().map(|_| match pr.summary().checks {
-            Checks::Passing => CheckState::Passing,
-            Checks::Failing => CheckState::Failing,
-            Checks::Running => CheckState::Pending,
-            Checks::None => CheckState::None,
-        });
+        let checks = match pr.summary().checks {
+            Checks::NotRead => None,
+            Checks::Passing => Some(CheckState::Passing),
+            Checks::Failing => Some(CheckState::Failing),
+            Checks::Running => Some(CheckState::Pending),
+            Checks::None => Some(CheckState::None),
+        };
         // Other people's text, a fork's branch name too: cleaned, one line, cut.
         let shown = |text: &Option<String>| text.as_deref().map(|t| prs::shown(t, TITLE));
         PrRow {
@@ -115,9 +127,10 @@ impl Model {
             draft: pr.is_draft,
             branch: shown(&pr.head_ref_name),
             base: shown(&pr.base_ref_name),
-            checks: checks.or((state == PrState::Open).then_some(CheckState::None)),
+            checks,
             worktree,
-            task: path.and_then(|path| self.repo_task(path)),
+            folder: path.map(str::to_string),
+            task: path.and_then(task),
             url: pr.link().map(str::to_string),
         }
     }
@@ -272,10 +285,20 @@ mod tests {
         assert_ne!(topic(&m), read);
     }
 
+    /// The phone's page looks a pull request's checks up by the words `GET prs` gives.
+    #[test]
+    fn the_phones_page_knows_each_word_for_checks() {
+        let page = include_str!("../../../ottospace-remote/src/page/app.js");
+        for state in [CheckState::Passing, CheckState::Failing, CheckState::Pending] {
+            let word = serde_json::to_value(state).unwrap();
+            assert!(page.contains(&format!("['{}', ['Checks ", word.as_str().unwrap())), "{word}");
+        }
+    }
+
     #[test]
     fn an_open_one_only_its_branch_read_found_is_left_out_and_a_forks_names_are_cleaned() {
         let mut m = listed();
-        // Past the open list (over gh's 100): the branch's read has its state alone.
+        // Past the open list: the branch's read has its state alone.
         let past = Pr { state: Some("OPEN".into()), ..pr(2, "old", "o") };
         let forked = Pr { base_ref_name: Some("ma\u{1b}[31min".into()), ..pr(8, "fix/\u{202e}gnp\nx", "mallory") };
         let branches = vec![branch("/code/app-old", "old", Some(vec![past]))];

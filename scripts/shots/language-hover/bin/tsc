@@ -1,0 +1,136 @@
+#!/usr/bin/perl
+# A made-up TypeScript server, for the picture and `a_word_is_explained_by_the_users_language_server`:
+# it says what `hover.json` beside it holds for the word asked about, else only its name, where one is defined and used, in its file and those beside it,
+# finds a `string` given a number wrong, and offers what the file declares, its fields, a `switch`'s cases as a snippet, and what the files beside it export, which an `import` line is added for.
+use strict;
+use warnings;
+use JSON::PP;
+use File::Basename;
+
+binmode STDIN;
+binmode STDOUT;
+$| = 1;
+my %says = ();
+if (open(my $file, '<', dirname($0) . '/hover.json')) {
+    local $/;
+    %says = %{decode_json(<$file>)};
+}
+my %texts;
+
+sub answer {
+    my ($id, $result) = @_;
+    my $body = encode_json({jsonrpc => '2.0', id => $id, result => $result});
+    print 'Content-Length: ' . length($body) . "\r\n\r\n$body";
+}
+
+# The first `const`, `function` or `type` of that name in the folder of `$file`.
+sub defined_at {
+    my ($file, $word) = @_;
+    my $dir = dirname($file) =~ s{^file://}{}r;
+    for my $path (glob "$dir/*.ts") {
+        open(my $lines, '<', $path) or next;
+        while (<$lines>) {
+            next unless /\b(?:const|function|type) (?=$word\b)/;
+            my $start = {line => $. - 1, character => $+[0]};
+            return {uri => "file://$path", range => {start => $start, end => $start}};
+        }
+    }
+    return undef;
+}
+
+while (defined(my $header = <STDIN>)) {
+    my ($length) = $header =~ /^Content-Length: (\d+)/i or next;
+    <STDIN>;
+    read(STDIN, my $body, $length);
+    my $message = decode_json($body);
+    my ($method, $id, $params) = @$message{qw(method id params)};
+    my $file = $params->{textDocument}{uri};
+    if ($method eq 'initialize') {
+        answer($id, {capabilities => {textDocumentSync => 1, hoverProvider => JSON::PP::true, definitionProvider => JSON::PP::true, referencesProvider => JSON::PP::true, documentHighlightProvider => JSON::PP::true, completionProvider => {}}});
+    } elsif ($method eq 'textDocument/didOpen') {
+        $texts{$file} = $params->{textDocument}{text};
+    } elsif ($method eq 'textDocument/didChange') {
+        $texts{$file} = $params->{contentChanges}[0]{text};
+    } elsif ($method eq 'textDocument/diagnostic') {
+        # A `string` that is given a number, and a `const` nothing else names.
+        my ($n, @items) = (0);
+        for my $line (split /\n/, $texts{$file}, -1) {
+            my $at = sub { {start => {line => $n, character => $_[0]}, end => {line => $n, character => $_[1]}} };
+            if ($line =~ /\bconst (\w+): string = \d/) {
+                push @items, {range => $at->($-[1], $+[1]), severity => 1, code => 2322, message => "Type 'number' is not assignable to type 'string'."};
+            }
+            while ($line =~ /^\s*const (\w+)/g) {
+                my ($name, @on) = ($1, $-[1], $+[1]);
+                next if 1 < (() = $texts{$file} =~ /\b$name\b/g);
+                push @items, {range => $at->(@on), severity => 4, code => 6133, message => "'$name' is declared but its value is never read."};
+            }
+            $n++;
+        }
+        answer($id, {kind => 'full', items => \@items});
+    } elsif ($method eq 'textDocument/completion') {
+        my (@items, %seen);
+        while ($texts{$file} =~ /\b(?:(const|function|type) (\w+)|(\w+)(?=\??: ))/g) {
+            my ($kind, $name) = defined $1 ? ({const => 6, function => 3, type => 7}->{$1}, $2) : (5, $3);
+            push @items, {label => $name, kind => $kind} unless $seen{$name}++;
+        }
+        # A `switch`'s cases, one for each of the file's `type A = "a" | "b";`.
+        if ($texts{$file} =~ /\bswitch \(/ && $texts{$file} =~ /^type \w+ = (".*");$/m) {
+            my ($n, @cases) = (0, split / \| /, $1);
+            my $text = join("\n", map { $n++; "case $_:\$$n" } @cases);
+            push @items, {label => "case $cases[0]: ...", kind => 15, insertText => $text, insertTextFormat => 2};
+        }
+        my $dir = dirname($file) =~ s{^file://}{}r;
+        for my $path (glob "$dir/*.ts") {
+            open(my $lines, '<', $path) or next;
+            my $from = './' . basename($path, '.ts');
+            while (<$lines>) {
+                next unless /^export (?:async )?(const|function|type) (\w+)/ && !$seen{$2}++;
+                push @items, {label => $2, kind => {const => 6, function => 3, type => 7}->{$1}, sortText => '16', labelDetails => {description => $from}, data => {autoImport => {name => $2}, source => $from}};
+            }
+        }
+        answer($id, {isIncomplete => JSON::PP::false, items => \@items});
+    } elsif ($method eq 'completionItem/resolve') {
+        my $top = {line => 0, character => 0};
+        my $line = qq(import { $params->{label} } from "$params->{data}{source}";\n);
+        answer($id, {%$params, additionalTextEdits => [{range => {start => $top, end => $top}, newText => $line}]});
+    } elsif ($method =~ /^textDocument\/(hover|definition|references|documentHighlight)$/) {
+        my $asked = $1;
+        my $line = (split /\n/, $texts{$file}, -1)[$params->{position}{line}];
+        my $at = $params->{position}{character};
+        my $word;
+        while ($line =~ /(\w+)/g) {
+            $word = $1 if $-[0] <= $at && $at < $+[0];
+        }
+        if ($asked eq 'documentHighlight') {
+            my ($n, @uses) = (0);
+            for my $text (defined $word ? split /\n/, $texts{$file}, -1 : ()) {
+                while ($text =~ /\b\Q$word\E\b/g) {
+                    push @uses, {range => {start => {line => $n, character => $-[0]}, end => {line => $n, character => $+[0]}}};
+                }
+                $n++;
+            }
+            answer($id, \@uses);
+            next;
+        }
+        if ($asked eq 'references') {
+            my ($dir, @uses) = (dirname($file) =~ s{^file://}{}r);
+            for my $path (defined $word ? glob "$dir/*.ts" : ()) {
+                open(my $lines, '<', $path) or next;
+                while (my $text = <$lines>) {
+                    while ($text =~ /\b\Q$word\E\b/g) {
+                        push @uses, {uri => "file://$path", range => {start => {line => $. - 1, character => $-[0]}, end => {line => $. - 1, character => $+[0]}}};
+                    }
+                }
+                close($lines);
+            }
+            answer($id, \@uses);
+            next;
+        }
+        if ($asked eq 'definition') {
+            answer($id, defined $word ? defined_at($file, $word) : undef);
+            next;
+        }
+        my $text = defined $word ? $says{$word} // "```typescript\nconst $word\n```" : undef;
+        answer($id, defined $text ? {contents => {kind => 'markdown', value => $text}} : undef);
+    }
+}

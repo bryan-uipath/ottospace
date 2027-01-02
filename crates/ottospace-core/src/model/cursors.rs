@@ -400,12 +400,11 @@ impl Model {
         on.map(|at| at.start.max(row.start)..at.end.min(row.end)).collect()
     }
 
-    /// True if `key` is ⌃N, or ⌃X on what ⌃N found, where viewer `id` types nothing by it. Over `V`'s lines
-    /// they do nothing.
+    /// True if `key` is ⌃N, or ⌃X on what ⌃N found (else it is vim's), where viewer `id` types nothing by it.
+    /// Over `V`'s lines ⌃N does nothing.
     pub(super) fn next_takes(&self, id: PaneId, key: &str) -> bool {
         let mode = self.viewer_mode(id);
-        let skips = || mode == Some(Mode::VisualLine) || self.cursor_word(id).is_some();
-        nexts(key) && !mode.is_some_and(Mode::types) && (key == "ctrl-n" || skips())
+        nexts(key) && !mode.is_some_and(Mode::types) && (key == "ctrl-n" || self.cursor_word(id).is_some())
     }
 
     /// ⌃N in viewer `id`: the word at each cursor, one with none gone; again (or on a selection), one more cursor at
@@ -735,7 +734,10 @@ impl Model {
             command => (command.clone(), None),
         };
         let yanks = matches!(does, Command::Operate { op: Op::Yank, .. });
-        if matches!(does, Command::Operate { .. } | Command::Small { small: Small::Join | Small::Toggle, .. }) {
+        if matches!(
+            does,
+            Command::Operate { .. } | Command::Small { small: Small::Join | Small::Toggle | Small::Add { .. }, .. }
+        ) {
             let seen = self.vim_seen(id, does.clone());
             self.cursors_take(id, yanks, |m| m.vim_takes_at(id, &seen, extent));
         }
@@ -1251,7 +1253,7 @@ mod tests {
         let (mut m, id) = at("a\nb\nc\nd\n", &[[2, 0]]);
         m.update(Action::ViewerComment { pane: id, line: 2 });
         m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("why".into()) });
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         let kept = |m: &Model| m.diff_comments.iter().map(|c| (c.rows, c.outdated)).collect::<Vec<_>>();
         assert_eq!(kept(&m), [([2, 2], false)]);
         click(&mut m, id, [0, 0], Pointer::Down { clicks: 1, shift: false });
@@ -1351,7 +1353,41 @@ mod tests {
         assert_eq!(m.viewer_nexts(id, 0..TEXT.len()), [13..17], "to come back to");
         keys(&mut m, "escape escape");
         assert_eq!((cursors(&m, id), m.viewer_goes_next(id)), (1, false));
-        assert!(!m.viewer_takes("ctrl-x"), "nothing to skip");
+        assert!(!m.next_takes(id, "ctrl-x"), "nothing to skip");
+    }
+
+    #[test]
+    fn ctrl_a_and_ctrl_x_count_at_each_cursor_and_one_number_once() {
+        let (mut m, id) = at("a 1\nb 9\n", &[[0, 0], [1, 0]]);
+        keys(&mut m, "ctrl-a");
+        assert_eq!(shown(&m, id), "a ¦2\nb 1|0\n");
+        keys(&mut m, "2 .");
+        assert_eq!(shown(&m, id), "a ¦4\nb 1|2\n");
+        keys(&mut m, "u u");
+        assert_eq!(shown(&m, id), "¦a 1\n|b 9\n");
+        // Two before the same number.
+        let (mut m, id) = at("ab 5 7\n", &[[0, 0], [0, 1]]);
+        keys(&mut m, "3 ctrl-x");
+        assert_eq!(shown(&m, id).replace(['|', '¦'], ""), "ab 2 7\n");
+        let (mut m, id) = at("1 5\u{301}\n", &[[0, 0], [0, 2]]);
+        keys(&mut m, "ctrl-a");
+        assert_eq!(shown(&m, id), "¦2 |6\u{301}\n");
+        // Beside one another, whichever is the main one.
+        for cursors in [[[0, 0], [0, 2]], [[0, 2], [0, 0]]] {
+            let (mut m, id) = at("1-1\n", &cursors);
+            keys(&mut m, "ctrl-a");
+            assert_eq!(shown(&m, id).replace('¦', "|"), "|2|0\n");
+            keys(&mut m, "u");
+            assert_eq!(shown(&m, id).replace(['|', '¦'], ""), "1-1\n");
+        }
+        // A block's column.
+        let (mut m, id) = at("1 1\n1 1\n", &[[0, 2]]);
+        keys(&mut m, "ctrl-v j ctrl-a");
+        assert_eq!(shown(&m, id).replace(['|', '¦'], ""), "1 2\n1 2\n");
+        // What ⌃N found: ⌃A counts there, ⌃X skips.
+        let (mut m, id) = at("5 5 5\n", &[[0, 0]]);
+        keys(&mut m, "ctrl-n ctrl-n ctrl-x ctrl-a");
+        assert_eq!(shown(&m, id).replace(['|', '¦'], ""), "6 5 6\n");
     }
 
     #[test]
@@ -1426,7 +1462,7 @@ mod tests {
             keys(&mut m, "ctrl-n");
             assert_eq!(m.viewer_nexts(id, 0..16), [11..15]);
             keys(&mut m, again);
-            assert!(!m.viewer_takes("ctrl-x") && !m.viewer_goes_next(id), "{again}");
+            assert!(!m.next_takes(id, "ctrl-x") && !m.viewer_goes_next(id), "{again}");
             keys(&mut m, "ctrl-n");
             assert_eq!(spans(&m, id), [(0, 4), (5, 9)], "the user's own: within words");
         }
@@ -1444,7 +1480,7 @@ mod tests {
         let (mut m, id) = at("foo\n\nbar\n", &[[0, 0], [2, 1], [1, 0]]);
         keys(&mut m, "ctrl-n");
         assert_eq!(spans(&m, id), [(0, 3), (5, 8)]);
-        // Over `V`'s lines both keys are the editor's, and do nothing.
+        // Over `V`'s lines both keys are the editor's, and make no cursor.
         let (mut m, id) = at("a\na\n", &[[0, 0]]);
         keys(&mut m, "V");
         assert!(m.viewer_takes("ctrl-x") && m.viewer_takes("ctrl-n"));

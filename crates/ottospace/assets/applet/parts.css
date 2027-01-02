@@ -1,0 +1,93 @@
+/* How an app looks until it says otherwise: plain HTML as the shell's own controls (`crates/ottospace/src/ui`), then a few
+   classes. Its head (`web::app_head`) puts it in a layer, so any rule of the app's own wins. No `min-height` on plain HTML:
+   an app's smaller `height` would lose to it. Colours and sizes are `applets::css`'s and `applets::sizes`'. */
+/* A `Secondary` button; `taloplex-primary`, `taloplex-ghost` and `taloplex-danger` are its other kinds. */
+button, input, select, textarea, ::file-selector-button { box-sizing: border-box; margin: 0; font-family: inherit; font-size: var(--taloplex-text-xs); line-height: 1.25; color: var(--taloplex-text); }
+:where(button, input:is([type=button], [type=submit], [type=reset])), ::file-selector-button {
+  padding: max(0px, (var(--taloplex-control) - 2px - 1lh) / 2) var(--taloplex-space-1-5); border: 1px solid var(--taloplex-border-strong);
+  border-radius: var(--taloplex-radius-sm); background: var(--taloplex-raised); cursor: pointer;
+}
+.taloplex-ghost, .taloplex-danger { border-color: transparent; background: none; }
+:where(:is(button, input:is([type=button], [type=submit], [type=reset])):enabled):hover { background: var(--taloplex-selected); }
+:where(:is(button, input:is([type=button], [type=submit], [type=reset])):enabled):active { background: var(--taloplex-border-strong); }
+.taloplex-primary { border-color: transparent; background: var(--taloplex-accent); color: var(--taloplex-on-accent); font-weight: 600; }
+.taloplex-primary:enabled:hover { opacity: .9; }
+.taloplex-primary:enabled:active { opacity: .8; }
+::file-selector-button { margin-inline-end: var(--taloplex-space-2); }
+.taloplex-ghost { color: var(--taloplex-muted); }
+.taloplex-ghost:enabled:is(:hover, :active) { color: var(--taloplex-text); }
+.taloplex-danger { color: var(--taloplex-danger); }
+
+:where(input:not([type=button], [type=submit], [type=reset], [type=checkbox], [type=radio], [type=range], [type=color], [type=file], [type=image]), select, textarea) {
+  padding: max(0px, (var(--taloplex-control) + var(--taloplex-space-1) - 2px - 1lh) / 2) var(--taloplex-space-2);
+  border: 1px solid var(--taloplex-border-strong); border-radius: var(--taloplex-radius-md); background-color: var(--taloplex-ground);
+}
+/* Chromium adds a pixel over and under a `select`'s words. */
+select { padding-block: max(0px, (var(--taloplex-control) + var(--taloplex-space-1) - 4px - 1lh) / 2); }
+textarea { padding: var(--taloplex-space-1-5) var(--taloplex-space-2); }
+::placeholder { color: var(--taloplex-muted); }
+:root { accent-color: var(--taloplex-text); }
+:where(input:is([type=checkbox], [type=radio])) { width: 14px; height: 14px; }
+
+h1, h2, h3, h4 { margin: 0 0 var(--taloplex-space-2); font-size: var(--taloplex-text-sm); font-weight: 600; line-height: 1.3; }
+h1 { font-size: 18px; }
+h2 { font-size: 16px; }
+a { color: var(--taloplex-accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+/* Not over a table's own attributes (`align="right"`, `cellpadding`), which lose to any rule, a layer's too. */
+table { font-size: var(--taloplex-text-xs); }
+table:not([cellspacing]) { border-collapse: collapse; }
+:where(table:not([cellpadding]) > * > tr > *) { padding: var(--taloplex-space-1-5) var(--taloplex-space-2); }
+th, td { border-bottom: 1px solid var(--taloplex-border); }
+th { color: var(--taloplex-muted); font-weight: 400; }
+th:not([align]) { text-align: inherit; }
+
+/* The keys are on it. */
+:focus-visible { outline: 2px solid var(--taloplex-focus); outline-offset: -2px; }
+:is(a, input:is([type=checkbox], [type=radio], [type=range])):focus-visible { outline-offset: 1px; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { border: 1px solid transparent; border-radius: 4px; background: var(--taloplex-border-strong) padding-box; }
+::-webkit-scrollbar-thumb:hover { border-width: 0; background-color: var(--taloplex-thumb-hover); }
+::-webkit-scrollbar-thumb:active { border-width: 0; background-color: var(--taloplex-thumb-held); }
+
+/* A list's row: what it is, then one fact at its right in `small`. Only one that does something (a `button`, an `a`) lights. */
+.taloplex-row, .taloplex-section { box-sizing: border-box; display: flex; align-items: center; width: 100%; min-height: calc(var(--taloplex-control) + var(--taloplex-space-1-5)); padding: 0 var(--taloplex-space-2); border: 1px solid transparent; border-radius: var(--taloplex-radius-md); background: none; text-align: start; }
+.taloplex-row { gap: var(--taloplex-space-2); font-size: var(--taloplex-text-row); color: var(--taloplex-text); text-decoration: none; }
+.taloplex-row > small { flex: none; margin-inline-start: auto; font-size: var(--taloplex-text-xs); color: var(--taloplex-muted); }
+:is(button:enabled, a).taloplex-row:is(:hover, :active), .taloplex-row:is([aria-selected=true], [aria-current]:not([aria-current=false])) { background: var(--taloplex-selected); text-decoration: none; }
+:is(.taloplex-row, .taloplex-section):focus-visible { outline-width: 1px; outline-offset: -1px; background: var(--taloplex-selected); }
+/* A group's heading, its count in `small`; a `summary` folds its `details`. */
+.taloplex-section { gap: var(--taloplex-space-1-5); margin: 0; font-size: var(--taloplex-text-xs); font-weight: 400; color: var(--taloplex-muted); }
+.taloplex-section > small { font-size: inherit; color: var(--taloplex-muted); }
+.taloplex-section > small::before { content: "· "; }
+summary.taloplex-section { cursor: pointer; }
+summary.taloplex-section::before { content: ""; width: 8px; height: 8px; background: var(--taloplex-muted); clip-path: polygon(25% 10%, 75% 50%, 25% 90%); }
+details[open] > summary.taloplex-section::before { rotate: 90deg; }
+summary.taloplex-section:is(:hover, :focus-visible) { background: var(--taloplex-selected); color: var(--taloplex-text); }
+
+.taloplex-chip { box-sizing: border-box; display: inline-block; max-width: 260px; height: var(--taloplex-control); padding: 0 var(--taloplex-space-2); overflow: hidden; border-radius: calc(var(--taloplex-control) / 2); background: var(--taloplex-selected); font-size: var(--taloplex-text-xs); line-height: var(--taloplex-control); white-space: nowrap; text-overflow: ellipsis; vertical-align: middle; }
+/* Its left edge says how it stands: `border-left-color`. */
+.taloplex-notice { display: flex; align-items: center; gap: var(--taloplex-space-2); padding: var(--taloplex-space-1-5) var(--taloplex-space-3); border: 1px solid var(--taloplex-border-strong); border-left: 3px solid var(--taloplex-accent); border-radius: var(--taloplex-radius-md); background: var(--taloplex-raised); font-size: var(--taloplex-text-xs); }
+/* Buttons, one chosen: a dialog's `segments`. */
+.taloplex-tabs { display: inline-flex; gap: var(--taloplex-space-0-5); padding: var(--taloplex-space-0-5); border: 1px solid var(--taloplex-border); border-radius: 7px; background: var(--taloplex-well); }
+.taloplex-tabs > button { padding-inline: 9px; border-color: transparent; border-radius: 5px; background: none; color: var(--taloplex-muted); }
+.taloplex-tabs > button:enabled:hover { color: var(--taloplex-text); }
+.taloplex-tabs > button:is([aria-selected=true], [aria-pressed=true], [aria-current]:not([aria-current=false])) { border-color: var(--taloplex-border-strong); background: var(--taloplex-selected); color: var(--taloplex-text); }
+.taloplex-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--taloplex-space-2); padding: var(--taloplex-space-2) var(--taloplex-space-3); border-bottom: 1px solid var(--taloplex-border); }
+/* Nothing to show: one short line, and one action. */
+.taloplex-empty { display: flex; flex-direction: column; align-items: center; gap: var(--taloplex-space-3); padding: calc(var(--taloplex-space-4) * 2) var(--taloplex-space-4); font-size: var(--taloplex-text-row); color: var(--taloplex-muted); text-align: center; }
+.taloplex-empty > * { margin: 0; }
+.taloplex-empty > :is(h1, h2, h3) { color: var(--taloplex-text); }
+/* A number in `b`, its label in `span`, its change in `small`. */
+.taloplex-stat { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 0 var(--taloplex-space-1-5); font-size: var(--taloplex-text-xs); color: var(--taloplex-muted); }
+.taloplex-stat > b { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--taloplex-text); }
+.taloplex-stat > small { font-size: inherit; }
+.taloplex-stat > span { grid-area: 2 / 1 / auto / -1; }
+/* An `svg` with a `viewBox`, `preserveAspectRatio="none"` (it fills its box) and a `polyline`. */
+.taloplex-spark { display: block; width: 100%; height: 24px; overflow: visible; fill: none; stroke: var(--taloplex-accent); stroke-width: 1.5; }
+.taloplex-spark > * { vector-effect: non-scaling-stroke; }
+
+:is(button, input, select, textarea):disabled { opacity: .4; cursor: default; }
+/* The rows and bars above are `flex`: still hidden when asked. */
+[hidden]:where(:not([hidden=until-found])) { display: none; }

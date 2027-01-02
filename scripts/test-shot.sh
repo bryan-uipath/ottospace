@@ -116,6 +116,8 @@ check "and it runs" [ "$status" = 0 ]
 run env OTTOSPACE_FEATURES=whisper "$shot" first-run --bin "$bin" --out "$work/flags"
 check "OTTOSPACE_FEATURES wins" says "flags: from OTTOSPACE_FEATURES"
 check "the instance's flags, its alone" says "  flags: whisper"
+run env OTTOSPACE_FEATURES=whisper,side_rail "$shot" changes --bin "$bin" --out "$work/flags"
+check "one a scenario turns off is off" says "  flags: whisper"
 run "$shot" first-run --no-my-flags --bin "$bin" --out "$work/flags"
 check "--no-my-flags: none" says "flags: none of yours (--no-my-flags)"
 check "the instance's flags: none" says "  flags: none"

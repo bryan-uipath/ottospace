@@ -99,13 +99,13 @@ impl Spent {
 
     fn model_stops(&mut self, at: Option<u64>) {
         if let (Some(from), Some(at)) = (self.model_from.take(), at) {
-            self.model += at.saturating_sub(from);
+            self.model = self.model.saturating_add(at.saturating_sub(from));
         }
     }
 
     fn busy_stops(&mut self, at: Option<u64>) {
         if let (Some(from), Some(at)) = (self.busy_from.take(), at) {
-            self.busy += at.saturating_sub(from);
+            self.busy = self.busy.saturating_add(at.saturating_sub(from));
         }
     }
 
@@ -130,7 +130,8 @@ impl Spent {
         }
         if let (Some(from), Some(at)) = (self.wait_from.take(), at) {
             let waited = at.saturating_sub(from);
-            self.account(Station::You).ms += waited;
+            let account = self.account(Station::You);
+            account.ms = account.ms.saturating_add(waited);
             // Each call moved on by the part of the wait it ran through (one started during it, from its start).
             for (_, _, since) in &mut self.running {
                 *since = since.saturating_add(at.saturating_sub(from.max(*since)));
@@ -197,7 +198,8 @@ impl Spent {
         // Ended while a prompt waits: its time stopped when the prompt came.
         let to = if self.waiting { self.wait_from.or(at) } else { at };
         if let Some(to) = to {
-            self.account(station).ms += to.saturating_sub(since);
+            let account = self.account(station);
+            account.ms = account.ms.saturating_add(to.saturating_sub(since));
         }
         if self.running.is_empty() && !self.waiting {
             self.busy_stops(at);
@@ -213,7 +215,8 @@ impl Spent {
         self.busy_stops(at);
         for (_, station, since) in std::mem::take(&mut self.running) {
             if let Some(at) = at {
-                self.account(station).ms += at.saturating_sub(since);
+                let account = self.account(station);
+                account.ms = account.ms.saturating_add(at.saturating_sub(since));
             }
         }
         self.model_stops(at);
@@ -232,7 +235,7 @@ impl Spent {
         let upto = wait.unwrap_or(now);
         for (_, station, since) in &self.running {
             if let Some(a) = accounts.iter_mut().find(|a| a.station == *station) {
-                a.ms += upto.saturating_sub(*since);
+                a.ms = a.ms.saturating_add(upto.saturating_sub(*since));
             }
         }
         let waited = wait.map_or(0, |from| now.saturating_sub(from));
@@ -240,7 +243,7 @@ impl Spent {
             accounts.push(Account { station: Station::You, calls: 0, ms: 0, labels: Vec::new() });
         }
         if let Some(you) = accounts.iter_mut().find(|a| a.station == Station::You) {
-            you.ms += waited;
+            you.ms = you.ms.saturating_add(waited);
         }
         let model = self.model + self.model_from.map_or(0, |from| now.saturating_sub(from));
         let busy = self.busy + self.busy_from.map_or(0, |from| now.saturating_sub(from));

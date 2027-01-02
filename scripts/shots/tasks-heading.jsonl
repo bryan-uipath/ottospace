@@ -1,0 +1,16 @@
+# A Tasks heading, as every section's: hovered, then list mode on it (↑ from the first task).
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"Review the zoom fix #canvas p1"}
+{"cmd":"task_new","line":"Socket guide for agents #docs"}
+{"cmd":"task_new","line":"Minimap spike #canvas"}
+{"cmd":"task_set_state","id":1,"state":"needs_you"}
+{"cmd":"task_set_state","id":2,"state":"running"}
+{"cmd":"section","section":"tasks","as":"user"}
+{"settle":600}
+{"hover":"task-heading:running"}
+{"settle":300}
+{"shot":"hover"}
+{"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
+{"cmd":"key","keys":"k","as":"user"}
+{"settle":300}
+{"shot":"selected"}

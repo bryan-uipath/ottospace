@@ -1,0 +1,39 @@
+# The whole stack's commits by pull request, in the code view (`side_rail` flag); then with one not pushed, of none of
+# them. Made-up content.
+{"env":{"OTTOSPACE_GH":"{ROOT}/gh","OTTOSPACE_FEATURES":"side_rail,review,changes","OTTOSPACE_E2E_WINDOW":"1512x900"}}
+{"tree":"repos/notes","files":40}
+{"write": "repos/notes/src/lib.rs", "text": "pub mod store;\n"}
+{"write": "repos/notes/README.md", "text": "# Notes\n"}
+{"commit": "repos/notes", "remote": "git@github.com:o/notes.git"}
+{"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub struct Store {\n    next: u32,\n}\n"}
+{"commit": "repos/notes", "branch": "store", "message": "Add the store"}
+{"write": "repos/notes/README.md", "text": "# Notes\n\nA made-up store.\n"}
+{"commit": "repos/notes", "message": "Say what it is"}
+{"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub struct Store {\n    pub next: u32,\n}\n\nimpl Store {\n    pub fn new() -> Self {\n        Store { next: 1 }\n    }\n}\n"}
+{"commit": "repos/notes", "branch": "store-new", "message": "Make a new store"}
+{"write": "repos/notes/src/store_test.rs", "text": "use super::store::Store;\n\n#[test]\nfn a_store_starts_at_one() {\n    assert_eq!(Store::new().next, 1);\n}\n"}
+{"commit": "repos/notes", "message": "Test that it starts at one"}
+{"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub struct Store {\n    pub next: u32,\n}\n\nimpl Store {\n    pub fn new() -> Self {\n        Store { next: 1 }\n    }\n\n    pub fn take(&mut self) -> u32 {\n        self.next += 1;\n        self.next - 1\n    }\n}\n"}
+{"commit": "repos/notes", "branch": "feature-store-take", "message": "Take the next number"}
+{"cmd": "displays_set", "displays": [{"uid": "built-in", "frame": [0, 0, 1512, 982], "scale": 2}], "main": "built-in"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/notes"}
+{"until": "repos_bar.0"}
+{"cmd": "open_repo", "path": "{ROOT}/repos/notes"}
+{"until":"code_button.added","exists":true}
+{"settle": 3000}
+{"click": "top:code"}
+{"until":"code_button.on","is":true}
+{"until": "city.picture"}
+{"until":"rail_review.commits","is":1}
+{"click": "side-rail:stack:whole"}
+{"until":"rail_review.stack.whole","is":true}
+{"until":"rail_review.commits","is":5}
+{"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}
+{"settle": 4000}
+{"shot": "whole"}
+{"write":"repos/notes/src/draft.rs","text":"//! Made up, not pushed.\n"}
+{"commit":"repos/notes","message":"Try a draft"}
+{"until":"rail_review.commits","is":6}
+{"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
+{"settle":2500}
+{"shot":"unpushed"}

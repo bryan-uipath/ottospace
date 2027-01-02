@@ -1,0 +1,33 @@
+# Machines (`workers` flag), Add repo…: a pick closes the list, the machine's row says how far the clone is,
+# its command and git's last line; two more wait their turn, one taken off by its ×.
+{"write": "repos/web/README.md", "text": "Made up\n"}
+{"commit": "repos/web", "remote": "git@github.com:octo/web.git"}
+{"write": "repos/app/README.md", "text": "Made up\n"}
+{"commit": "repos/app", "remote": "https://github.com/octo/app.git"}
+{"write": "repos/api/README.md", "text": "Made up\n"}
+{"commit": "repos/api", "remote": "git@github.com:octo/api.git"}
+{"cmd": "split", "kind": "empty"}
+{"section": "machines"}
+{"until": "machines.workers", "len": 1}
+{"settle": 1500}
+{"click": "host-list:0"}
+{"until": "machines.hosts.providers.0.list", "len": 4}
+{"click": "machine:0"}
+{"settle": 300}
+{"hover": "host-clone:0"}
+{"click": "host-clone:0"}
+{"settle": 600}
+{"cmd": "key", "keys": "o c t o / w e b enter", "as": "user"}
+{"settle": 600}
+{"shot": "picked"}
+{"hover": "host-clone:0"}
+{"click": "host-clone:0"}
+{"settle": 300}
+{"cmd": "key", "keys": "o c t o / a p p enter", "as": "user"}
+{"settle": 300}
+{"hover": "host-clone:0"}
+{"click": "host-clone:0"}
+{"settle": 300}
+{"cmd": "key", "keys": "o c t o / a p i enter", "as": "user"}
+{"settle": 600}
+{"shot": "queued"}

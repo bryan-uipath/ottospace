@@ -3,6 +3,7 @@
 //! this runs. The keys' grammar and motions: `crate::vim_edit`. Design: `docs/ai/editor/plan.md`.
 
 use super::editing::Run;
+use super::language::Step;
 use super::vim_repeat::Extent;
 use super::{Effect, Model, PaneId};
 use crate::caret::{self, Caret};
@@ -44,7 +45,7 @@ impl Model {
             Mode::Normal if key == "escape" => typed,
             // ⌘ shortcuts and pages stay the viewer's, mid-count or mid-search too.
             Mode::Normal if key == "ctrl-r" => true,
-            _ if matches!(key, "ctrl-o" | "ctrl-i" | "ctrl-v") => true,
+            _ if matches!(key, "ctrl-o" | "ctrl-i" | "ctrl-v" | "ctrl-a" | "ctrl-x") => true,
             _ => !modified && !matches!(key, "pageup" | "pagedown"),
         }
     }
@@ -178,6 +179,10 @@ impl Model {
             }
             (seen, _) => seen,
         };
+        let visual = self.viewer(id).and_then(|view| view.vim.as_ref()).is_some_and(|vim| vim.mode.visual());
+        if !visual && matches!(command, Command::Jump { back: true, .. }) && self.language_return(false, effects) {
+            return;
+        }
         let Some((view, doc)) = self.view_doc(id) else { return };
         let aside = view.cursors.aside;
         let (Some(was), Some(vim)) = (view.caret.clone(), view.vim.as_mut()) else { return };
@@ -276,6 +281,23 @@ impl Model {
                 return;
             }
             Command::Crumbs => return self.crumbs_ask(id, effects),
+            Command::Hover | Command::Definition | Command::References => {
+                let key = match command {
+                    Command::Hover => "cmd-y",
+                    Command::Definition => "f12",
+                    _ => "shift-f12",
+                };
+                if let Some(step) = self.language_key(key) {
+                    self.language_step(step, effects);
+                }
+                return;
+            }
+            Command::Problem { delta } => {
+                if self.language_key("f8").is_some() {
+                    self.language_step(Step::Problem { delta }, effects);
+                }
+                return;
+            }
             Command::CommentStep { forward, count } => {
                 let step = self.comment_step(id, forward, count.unwrap_or(1));
                 effects.extend(step);
@@ -317,7 +339,12 @@ impl Model {
             Command::Jump { .. } if visual => return,
             Command::Jump { back, count } => {
                 let to = vim.places.jump(place(buffer, was.head), back, count.unwrap_or(1).max(1) as usize);
-                let Some(to) = to else { return };
+                let Some(to) = to else {
+                    if back {
+                        self.language_return(true, effects);
+                    }
+                    return;
+                };
                 Caret::at(vim_edit::normal_at(buffer, byte(buffer, to)))
             }
             Command::Reselect => {
@@ -390,7 +417,7 @@ impl Model {
         }
     }
 
-    /// `r`, `~` or `J` in viewer `id`.
+    /// `r`, `~`, `J`, ⌃A or ⌃X in viewer `id`.
     fn vim_small(&mut self, id: PaneId, small: Small, count: Option<u32>, effects: &mut Vec<Effect>) {
         let mut selected = self.vim_selected(id, false).map(|region| region.range);
         let taken = self.viewers.get_mut(&id).and_then(|view| view.cursors.taken.take());
@@ -400,6 +427,12 @@ impl Model {
         match taken {
             Some(None) => return,
             Some(Some((span, _))) if selected.is_some() => selected = Some(span.selection()),
+            // That number alone: another's change beside it may have joined them (`1-1`).
+            Some(Some((span, _))) if let Small::Add { less } = small => {
+                let within = span.selection();
+                let changes = vim_change::add(&doc.buffer, within.clone(), within.start, count.max(1) as usize, less);
+                return self.viewer_changes(id, changes.unwrap_or_default(), effects);
+            }
             Some(Some((span, lines))) => {
                 let [first, last] = span.lines(&doc.buffer);
                 let text = doc.buffer.text().get(span.selection()).unwrap_or_default();
@@ -426,7 +459,7 @@ impl Model {
         })
     }
 
-    /// What `command` takes at viewer `id`'s caret, nothing changed: an operator, `~` or `J`; with
+    /// What `command` takes at viewer `id`'s caret, nothing changed: an operator, `~`, `J`, ⌃A or ⌃X; with
     /// `extent`, over as much text as Visual's was.
     pub(super) fn vim_takes_at(&mut self, id: PaneId, command: &Command, extent: Option<Extent>) -> Option<Region> {
         if let Some(extent) = extent {
@@ -750,9 +783,12 @@ mod tests {
     fn gm_comments_on_the_carets_line_or_visuals_and_bracket_n_goes_between() {
         let (mut m, id) = opened(TEXT, true);
         let comment = |m: &mut Model, words: &str| {
-            assert!(matches!(m.mark_input, Some(crate::marks::MarkInput::Comment { .. })), "{words}: its field");
+            assert!(
+                matches!(m.inline_input, Some(crate::inline_input::InlineInput::Comment { .. })),
+                "{words}: its field"
+            );
             m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert(words.into()) });
-            m.update(Action::MarkSubmit);
+            m.update(Action::InlineSubmit);
         };
         keys(&mut m, &["j", "V", "j", "g", "m"]);
         assert_eq!(m.viewer_mode(id), Some(Mode::Normal), "Visual ends as it takes its lines");
@@ -791,7 +827,7 @@ mod tests {
         m.update(Action::ViewerScrolled { pane: id, top: 0, most: 50, page: 10 }.sent_by(Origin::System));
         let kept = |m: &mut Model| {
             m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("why".into()) });
-            m.update(Action::MarkSubmit);
+            m.update(Action::InlineSubmit);
         };
         // A comment on more lines than the view has.
         keys(&mut m, &["2", "1", "G", "V", "2", "0", "j", "g", "m"]);
@@ -801,7 +837,7 @@ mod tests {
             assert_eq!(m.viewers[&id].top, 19, "from {from}: line 20 a row clear of the edge");
         }
         keys(&mut m, &["5", "5", "G", "V", "cmd-down", "g", "m"]);
-        assert!(m.mark_input.is_some(), "the caret on the empty row after the last break");
+        assert!(m.inline_input.is_some(), "the caret on the empty row after the last break");
         kept(&mut m);
         assert_eq!(m.viewer_comments(id).last().map(|c| c.rows), Some([54, 59]));
     }
@@ -1132,6 +1168,70 @@ mod tests {
         }
     }
 
+    /// As `/usr/bin/vim` 9.1 leaves each (`nrformats=bin,hex`).
+    #[test]
+    fn ctrl_a_and_ctrl_x_count_as_vims_do() {
+        for (from, pressed, to) in [
+            ("|a 5 b\n", "ctrl-a", "a |6 b\n"),
+            ("a 5 |b 7\n", "ctrl-x", "a 5 b |6\n"),
+            ("a|b 1\n", "3 ctrl-a", "ab |4\n"),
+            ("12|34 5\n", "ctrl-a", "123|5 5\n"),
+            ("1.|5\n", "ctrl-a", "1.|6\n"),
+            ("|é 9\n", "ctrl-a", "é 1|0\n"),
+            ("5 |a\n", "ctrl-a", "5 |a\n"),
+            // Signs, and leading zeros.
+            ("|0\n", "ctrl-x", "-|1\n"),
+            ("|-1\n", "ctrl-a ctrl-a", "|1\n"),
+            ("x-|1\n", "ctrl-a", "x|0\n"),
+            ("|007\n", "ctrl-a", "00|8\n"),
+            ("|007\n", "8 ctrl-x", "-00|1\n"),
+            ("|100\n", "ctrl-x", "9|9\n"),
+            // Hex and binary.
+            ("0x|0f\n", "ctrl-a", "0x1|0\n"),
+            ("|0x00ff\n", "ctrl-a", "0x010|0\n"),
+            ("|0xaF\n", "ctrl-x", "0xA|E\n"),
+            ("|0xFa\n", "ctrl-x", "0xf|9\n"),
+            ("|0x0\n", "ctrl-x", "0xfffffffffffffff|f\n"),
+            ("|-0x1\n", "ctrl-a", "-0x|2\n"),
+            ("|0b101\n", "ctrl-a", "0b11|0\n"),
+            ("0b10|2\n", "ctrl-a", "0b1|12\n"),
+            ("|0X9\n", "ctrl-a", "0X|A\n"),
+            ("10x1|f\n", "ctrl-x", "10x1|e\n"),
+            ("10|x9\n", "ctrl-a", "10x|a\n"),
+            ("1|0x9\n", "ctrl-a", "1|1x9\n"),
+            ("10x zz |5\n", "ctrl-a", "10x zz |6\n"),
+            ("10x|g 5\n", "ctrl-a", "10xg |6\n"),
+            ("|0Xa9\n", "ctrl-a", "0Xa|a\n"),
+            ("|0xG1\n", "ctrl-a", "|1xG1\n"),
+            // What a digit is one character with stays.
+            ("a |5\u{fe0f}\u{20e3} b\n", "ctrl-a", "a |6\u{fe0f}\u{20e3} b\n"),
+            ("|\u{600}5\n", "ctrl-a", "|\u{600}6\n"),
+            // Again, and back.
+            ("|1 2 3\n", "ctrl-a w .", "2 |3 3\n"),
+            ("|1\n", "5 ctrl-a . 2 .", "1|3\n"),
+            ("|1\n", "ctrl-a u", "|1\n"),
+            // Visual: each line's first, what is selected of it.
+            ("|a 1 2\nb\nc 9 1\n", "V j j ctrl-a", "|a 2 2\nb\nc 10 1\n"),
+            ("a| 1 2\nb 3\nc 9 1\n", "v j j ctrl-x", "a| 0 2\nb 2\nc 9 1\n"),
+            ("|-5\n", "l v ctrl-a", "-|6\n"),
+            ("|123\n", "v l ctrl-a", "|133\n"),
+            ("|1\n1\n1\n", "V j ctrl-a j j .", "2\n2\n|2\n"),
+            ("|1\n1\n1\n1\n", "V j 3 ctrl-a 3 G 2 .", "4\n4\n|4\n4\n"),
+            // None of them: an operator's or `g`'s.
+            ("|1\n", "d ctrl-a", "|1\n"),
+            ("|1\n", "g ctrl-a", "|1\n"),
+        ] {
+            assert_eq!(after(from, pressed).0, to, "{from:?} {pressed}");
+        }
+        // More digits than it counts in: left alone.
+        let long = format!("|{}\n", "9".repeat(60));
+        assert_eq!(after(&long, "ctrl-a").0, long);
+        // Typing, they are not vim's.
+        let (mut m, _) = opened("1\n", true);
+        keys(&mut m, &["i"]);
+        assert!(!m.viewer_takes("ctrl-a") && !m.viewer_takes("ctrl-x"));
+    }
+
     #[test]
     fn dot_types_what_the_keys_did_and_u_takes_it_back_whole() {
         let input = |text: &str, over, mark, at| Action::ViewerInput {
@@ -1176,7 +1276,7 @@ mod tests {
         let (mut m, id) = opened("a\nb\nc\n", true);
         keys(&mut m, &["j", "g", "m"]);
         m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("why".into()) });
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         keys(&mut m, &["escape", "g", "g", ">", "G"]);
         assert_eq!(m.viewer_comments(id).iter().map(|c| (c.rows, c.outdated)).collect::<Vec<_>>(), [([1, 1], false)]);
         // Many lines at once are quick too.
@@ -1192,7 +1292,7 @@ mod tests {
         let (mut m, id) = opened(&"a\n".repeat(300), true);
         keys(&mut m, &["1", "5", "0", "G", "g", "m"]);
         m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("why".into()) });
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         let on = |m: &Model| m.viewer_comments(id).iter().map(|c| (c.rows, c.outdated)).collect::<Vec<_>>();
         keys(&mut m, &["escape", "j", ">", "G"]);
         keys(&mut m, &["g", "g", ">", "G"]);
@@ -1307,7 +1407,7 @@ mod tests {
         let (mut m, id) = opened("ab cd ef\n", true);
         keys(&mut m, &["g", "m"]);
         m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("why".into()) });
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         assert!(m.focused_thread(id).is_some());
         // The caret stays on its byte; the `x` after is the text's, not the thread's Close.
         keys(&mut m, &["d", "w", "x"]);
@@ -1678,7 +1778,7 @@ mod tests {
         let (mut m, id) = opened("one\ntwo\nthree\nfour\n", true);
         keys(&mut m, &["3", "G", "V", "j", "g", "m"]);
         m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("why".into()) });
-        m.update(Action::MarkSubmit);
+        m.update(Action::InlineSubmit);
         assert_eq!((m.focused_thread(id).is_some(), at(&m, id)), (true, (14, 14)));
         keys(&mut m, &["'", "'"]);
         assert_eq!(at(&m, id), (0, 0));

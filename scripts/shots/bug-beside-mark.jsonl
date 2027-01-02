@@ -1,0 +1,41 @@
+# As bug-beside, the second display's picture chosen and marked: in its own shape, with its own marks.
+{"env":{"OTTOSPACE_FEATURES":"side_rail,review,changes","OTTOSPACE_E2E_WINDOW":"1512x900"}}
+{"tree": "repos/app", "files": 150}
+{"write": "repos/app/m3/part1/hall.rs", "text": "//! Made up: seats of a small theatre.\n\nuse crate::clock::now_ms;\nuse crate::ledger::{note, Entry};\nuse crate::price::quote;\n\n/// The seats, by row and number.\npub struct Hall {\n    seats: Vec<Seat>,\n}\n\nimpl Hall {\n    /// Holds a free seat.\n    pub fn hold_seat(&mut self, row: u8, number: u8) -> bool {\n        let Some(seat) = self.seat_at(row, number) else { return false };\n        seat.until = 300;\n        true\n    }\n\n    fn seat_at(&mut self, row: u8, number: u8) -> Option<&mut Seat> {\n        self.seats.iter_mut().find(|seat| (seat.row, seat.number) == (row, number))\n    }\n}\n\npub struct Seat {\n    row: u8,\n    number: u8,\n    until: u64,\n}\n"}
+{"write": "repos/app/m5/core/clock.rs", "text": "//! Made up.\n\npub fn now_ms() -> u64 {\n    0\n}\n"}
+{"write": "repos/app/m5/core/ledger.rs", "text": "//! Made up.\n\npub enum Entry {\n    Held(u8, u8, u32),\n}\n\nimpl Entry {\n    pub fn held(row: u8, number: u8, price: u32) -> Self {\n        Entry::Held(row, number, price)\n    }\n}\n\npub fn note(_: Entry) {}\n"}
+{"write": "repos/app/m2/part2/price.rs", "text": "//! Made up.\n\npub fn quote(row: u8) -> u32 {\n    u32::from(row) * 100\n}\n"}
+{"write": "repos/app/m1/core/web.rs", "text": "//! Made up.\n\nuse crate::hall::Hall;\n\npub fn checkout(hall: &mut Hall, row: u8) {\n    if hall.hold_seat(row, 1) {\n        println!(\"held\");\n    }\n}\n"}
+{"commit": "repos/app"}
+{"write": "repos/app/m1/core/web.rs", "text": "//! Made up.\n\nuse crate::hall::Hall;\n\npub fn checkout(hall: &mut Hall, row: u8) {\n    if hall.hold_seat(row, 1) {\n        println!(\"held\");\n    }\n}\n\npub fn hold_cart(hall: &mut Hall, row: u8) {\n    if hall.hold_seat(row, 1) {\n        println!(\"held\");\n    }\n}\n"}
+{"commit": "repos/app", "branch": "feature", "from": "main"}
+{"write": "repos/app/m3/part1/hall.rs", "text": "//! Made up: seats of a small theatre.\n\nuse crate::clock::now_ms;\nuse crate::ledger::{note, Entry};\nuse crate::price::quote;\n\n/// The seats, by row and number.\npub struct Hall {\n    seats: Vec<Seat>,\n}\n\nimpl Hall {\n    /// Holds a free seat.\n    pub fn hold_seat(&mut self, row: u8, number: u8) -> bool {\n        let now = now_ms();\n        let Some(seat) = self.seat_at(row, number) else { return false };\n        if seat.until > now {\n            return false;\n        }\n        seat.until = now + 300_000;\n        note(Entry::held(row, number, quote(row)));\n        true\n    }\n\n    fn seat_at(&mut self, row: u8, number: u8) -> Option<&mut Seat> {\n        let of = |seat: &&mut Seat| seat.row == row && seat.number == number;\n        self.seats.iter_mut().find(of)\n    }\n}\n\npub struct Seat {\n    row: u8,\n    number: u8,\n    until: u64,\n}\n"}
+{"commit": "repos/app", "message": "Price a seat by its row"}
+{"write": "repos/app/m3/part1/aisle.rs", "text": "//! Made up: the way to a seat.\n\npub struct Aisle {\n    pub row: u8,\n}\n\nimpl Aisle {\n    pub fn steps(&self) -> u32 {\n        u32::from(self.row) * 2\n    }\n}\n"}
+{"write": "repos/app/m2/part2/price.rs", "text": "//! Made up.\n\n/// The front rows cost more.\npub fn quote(row: u8) -> u32 {\n    u32::from(30 - row.min(20)) * 100\n}\n"}
+{"commit": "repos/app", "message": "Show the way to a seat, and what the front rows cost by how near they are"}
+{"write":"home/settings.json","text":"{\"repos\": [\"{ROOT}/repos/app\"], \"restore_layout\": false, \"developer\": {\"ottospace_repo\": \"{ROOT}/repos/app\"}}\n"}
+{"until":"bug.icon","is":true}
+{"cmd":"displays_set","displays":[{"uid":"built-in","frame":[0,0,1512,982],"scale":2},{"uid":"right","frame":[1512,0,1920,1080],"scale":1}],"main":"built-in"}
+{"cmd":"repo_add","path":"{ROOT}/repos/app"}
+{"until":"repos_bar.0"}
+{"cmd":"open_repo","path":"{ROOT}/repos/app"}
+{"cmd":"side_rail","at":[3431,500],"now":1000}
+{"cmd":"side_rail","at":[3431,500],"now":1200}
+{"click":"side-rail:code"}
+{"until":"side_rail.code","is":true}
+{"until":"city.picture"}
+{"until":"rail_review.commits","is":3}
+{"click":"side-rail:file-1"}
+{"until":"rail_review.drawn","is":true}
+{"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
+{"settle":4000}
+{"cmd":"bug_start"}
+{"until":"bug.report"}
+{"settle":1000}
+{"click":{"rect":"bug.controls.bug:beside"}}
+{"until":"bug.report.on_beside","is":true}
+{"cmd":"drag","from":[500,400],"to":[900,560],"as":"user"}
+{"cmd":"key","keys":"t h i s space d i f f space i s space c u t","as":"user"}
+{"settle":500}
+{"shot":"marked"}

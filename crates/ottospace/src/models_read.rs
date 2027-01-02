@@ -49,8 +49,12 @@ impl Workspace {
 /// `runner`'s models, as its CLI lists them, each with its effort levels. `None`: not started, or
 /// no answer in time.
 fn read(runner: RunnerId, command: Option<&str>) -> Option<Vec<ottospace_core::agents::Found>> {
-    let ask = ottospace_agents::models_ask(runner);
-    let mut run = if std::env::var_os("OTTOSPACE_E2E").is_some() {
+    ask(ottospace_agents::models_ask(runner), command)
+}
+
+/// What `runner`'s CLI answers to `ask`, with no turn. `None`: as `read`.
+pub(crate) fn ask<T>(ask: ottospace_agents::CliAsk<T>, command: Option<&str>) -> Option<Vec<T>> {
+    let run = if std::env::var_os("OTTOSPACE_E2E").is_some() {
         // Never the user's CLI: the stand-in, given the CLI's arguments.
         let mut stand_in = Command::new(std::env::var_os("OTTOSPACE_MODELS")?);
         stand_in.args(&ask.argv.args);
@@ -60,12 +64,18 @@ fn read(runner: RunnerId, command: Option<&str>) -> Option<Vec<ottospace_core::a
         let (script, argv, path) = crate::talk::shell_run(ask.argv.program, &ask.argv.args, command).ok()?;
         let (shell, flags) = crate::terminal::script_shell();
         let mut shell = Command::new(shell);
-        shell.args([flags, script, "ottospace-models"]).args(&argv).envs(path);
+        shell.args([flags, script, "ottospace-ask"]).args(&argv).envs(path);
         if std::env::var_os("ANTHROPIC_API_KEY").is_some_and(|key| key.is_empty()) {
             shell.env_remove("ANTHROPIC_API_KEY");
         }
         shell
     };
+    listen(run, &ask.lines, ask.read)
+}
+
+/// The first answer `read` finds in the lines `run` prints, given `lines`; `run` and all it started then
+/// ended. `None`: not started, or none in time.
+pub(crate) fn listen<T>(mut run: Command, lines: &[String], read: impl Fn(&str) -> Option<T>) -> Option<T> {
     // From an empty folder: no repository's settings load.
     let empty = crate::dictate_card::Fresh::new("ottospace-models").ok()?;
     run.current_dir(&empty.0);
@@ -74,15 +84,15 @@ fn read(runner: RunnerId, command: Option<&str>) -> Option<Vec<ottospace_core::a
     let group = child.id() as libc::pid_t;
     let (mut stdin, stdout) = (child.stdin.take()?, child.stdout.take()?);
     // A stand-in that answers and ends at once: a write it never reads is no failure.
-    let _ = ask.lines.iter().try_for_each(|line| writeln!(stdin, "{line}"));
+    let _ = lines.iter().try_for_each(|line| writeln!(stdin, "{line}"));
     let (send, lines) = std::sync::mpsc::channel();
     std::thread::spawn(move || BufReader::new(stdout).lines().map_while(Result::ok).try_for_each(|l| send.send(l)));
     let started = Instant::now();
     let mut found = None;
     while let Some(left) = TIMEOUT.checked_sub(started.elapsed()) {
         let Ok(line) = lines.recv_timeout(left) else { break };
-        if let Some(models) = (ask.read)(&line) {
-            found = Some(models);
+        found = read(&line);
+        if found.is_some() {
             break;
         }
     }

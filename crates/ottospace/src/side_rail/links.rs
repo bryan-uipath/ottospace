@@ -120,7 +120,7 @@ impl Workspace {
         let waits = picked.links.is_none().then_some(if picked.missed { "not found" } else { "…" });
         let line = line.cursor_pointer().hover(|s| s.bg(rgb(theme::BORDER))).child(name);
         let line = line.children(found.into_iter().flatten()).children(waits);
-        let line = line.children(self.rail_mark("function".into())).tooltip(|_, cx| {
+        let line = line.child(self.rail_mark("function".into())).tooltip(|_, cx| {
             gpui::AnyView::from(cx.new(|_| crate::Tooltip("List who calls it, and what it uses".into())))
         });
         Some(line.on_click(cx.listener(|this, _, window, cx| this.rail_step(Step::Callers { on: true }, window, cx))))
@@ -144,7 +144,7 @@ impl Workspace {
         let close = close.flex().items_center().justify_center().cursor_pointer().hover(|s| s.bg(rgb(theme::BORDER)));
         let close = close
             .child(svg().path("icons/dismiss.svg").size(px(11.)).text_color(rgb(theme::MUTED)))
-            .children(self.rail_mark("function-close".into()))
+            .child(self.rail_mark("function-close".into()))
             .tooltip(|_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip("Back to the files".into()))))
             .on_click(cx.listener(|this, _, window, cx| this.rail_step(Step::Callers { on: false }, window, cx)));
         let head = div().flex_none().h(px(34.)).px_3().flex().items_center().gap_2().text_sm();
@@ -156,7 +156,7 @@ impl Workspace {
         let option = |id: &'static str, label: &str, count: Option<usize>, to: Show| {
             let label = count.map_or_else(|| label.to_string(), |n| format!("{label} {n}"));
             dialog::segment(id, label, None, show == to, ui::State::Rest)
-                .children(self.rail_mark(id.into()))
+                .child(self.rail_mark(id.into()))
                 .on_click(cx.listener(move |this, _, window, cx| this.rail_step(Step::Links { show: to }, window, cx)))
         };
         let options = [

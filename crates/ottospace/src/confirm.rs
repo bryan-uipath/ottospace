@@ -2,8 +2,11 @@
 //! the other questions the dialog asks (dismiss, unlist, close, delete a worktree).
 
 use gpui::{Context, Keystroke, SharedString, Window, div, prelude::*, px};
+use ottospace_core::factories::Station;
 use ottospace_core::keys::Mods;
+use ottospace_core::model::pr_post::counted;
 use ottospace_core::model::{Confirm, Look, Owner, Running, quit};
+use ottospace_core::routine_board::Stage;
 use ottospace_core::{Action, Effect, Kind, Origin, theme};
 
 use crate::look::rgb;
@@ -93,6 +96,13 @@ impl Workspace {
         // Fn counts as a modifier the core has no name for: with it no key is a yes.
         let mods = Mods { shift: m.shift || m.function, ..crate::mods(m) };
         match () {
+            _ if let Some(less) = confirm.less()
+                && origin == Origin::User
+                && key.key == "enter"
+                && mods == (Mods { cmd: true, shift: true, ..Mods::default() }) =>
+            {
+                Some(less.action)
+            }
             _ if confirm.deliberate() => Confirm::answer_delete(&key.key, mods, origin),
             _ => Confirm::answer(&key.key, mods, origin),
         }
@@ -120,11 +130,11 @@ impl Workspace {
         (0..rows).filter_map(|at| marks.get(&crate::Mark::QuitRow(at)).copied().map(crate::rect)).collect()
     }
 
-    /// Where the question's buttons are drawn: its way out, its yes, its ×. Empty: no question.
+    /// Where the question's buttons are drawn: its way out, its yes, its ×, its yes to less. Empty: no question.
     pub fn confirm_buttons(&self) -> Vec<[f32; 4]> {
         let marks = self.marks.borrow();
         let drawn = |at| marks.get(&crate::Mark::ConfirmButton(at)).copied().map(crate::rect);
-        if self.model.confirm.is_none() { Vec::new() } else { (0..3).filter_map(drawn).collect() }
+        if self.model.confirm.is_none() { Vec::new() } else { (0..4).filter_map(drawn).collect() }
     }
 
     /// The question, centred over the workspace (`ui::dialog`): its title, one sentence, what it
@@ -178,6 +188,25 @@ impl Workspace {
             let file = routine.map(|r| crate::routines::short(&r.file, &crate::config::user_home()));
             let body = file.map(|file| muted().font_family(crate::terminal::font_family()).child(file));
             (format!("Delete {label}?"), "Its file moves to the Trash: put it back from there to restore it.", body)
+        } else if let Some((name, notes)) = &confirm.board {
+            // "Delete all 3 notes?": the routine they are for, and how many of them no run handled.
+            let board = self.model.routines.board_of(name);
+            let left = board.iter().filter(|note| notes.contains(&note.id));
+            let (all, open) =
+                left.fold((0, 0), |(all, open), note| (all + 1, open + usize::from(note.stage != Stage::Handled)));
+            let routine = self.model.routines.listed.iter().find(|r| r.name == *name);
+            let label = routine.map_or(name.as_str(), |r| r.label());
+            let title = if all == 1 { "Delete this note?".into() } else { format!("Delete all {all} notes?") };
+            let body = muted().child(format!("{label} · {open} not handled yet"));
+            (title, "Gone for good: no run is given those not handled yet.", Some(body))
+        } else if let Some(id) = confirm.audit {
+            // "Delete this task's record?": whose.
+            let says = "Its steps and their pictures go for good, those in the conversation too. Its words stay.";
+            (
+                confirm.title(),
+                says,
+                Some(muted().child(self.model.tasks.get(id).map_or(String::new(), |task| task.title.clone()))),
+            )
         } else if let Some(path) = &confirm.note {
             // "Delete <name>?": its place in the notes, and the open tasks that keep its name.
             let name = path.rsplit('/').next().unwrap_or(path);
@@ -193,19 +222,94 @@ impl Workspace {
                 .children(open.map(|open| div().child(open)));
             let says = "It moves to the Trash, with all it holds: put it back from there to restore it.";
             (format!("Delete {name}?"), says, Some(body))
-        } else if let Some(review) = &confirm.review {
-            // "Submit review to PR #7?": each comment's place and first line, at most 8.
+        } else if let Some(id) = &confirm.applet {
+            // "Delete <app>?": its file, and that a draft goes with it.
+            let draft = self.model.applets.listed.iter().any(|app| app.id == *id && app.about.draft);
+            let body = muted()
+                .child(div().font_family(crate::terminal::font_family()).child(self.applet_file(id)))
+                .children(draft.then(|| div().child("It has a draft you have not kept")));
+            let says = "It moves to the Trash, with its versions and what it keeps. Its panes close.";
+            (format!("Delete {}?", self.model.applets.name(id)), says, Some(body))
+        } else if confirm.config_ts.is_some() {
+            // "Turn on config.ts?": its file, that it changed since it was on, and what each yes is to.
+            let changed = self.model.config_ts_status() == ottospace_core::model::config_ts::Status::Changed;
+            let body = muted()
+                .child(div().font_family(crate::terminal::font_family()).child("~/.ottospace/config.ts"))
+                .children(changed.then(|| div().child("It changed since you turned it on")))
+                .child("Reload on save: each save runs at once, so any agent or program that can edit the file can run code as you.")
+                .child("This version only: once the file changes, it is off until you turn it on again.")
+                .child("Status bar items and lists of tags also run by themselves: on a timer while they are on show, items also as the Mac's load changes, and lists as Taloplex starts. A tagged task's list may send its agent more as it starts.")
+                .child("Services run all the time, with the window hidden or the screen locked. They can read your tasks and what is said in them, and send it anywhere.");
+            let says = "It runs as you, with your files and network, and can read your windows' titles.";
+            (confirm.title(), says, Some(body))
+        } else if confirm.config_ts_items.is_some() {
+            // "Let these run by themselves?": each item of the status bar that waits, and how often.
+            let item = |own: &ottospace_core::model::own_status::OwnStatus| {
+                div().child(format!("{}, {}", own.title, own.when()))
+            };
+            let body = muted().children(self.model.items_waiting().into_iter().map(item));
+            let says = if confirm.config_ts_items.as_ref().is_some_and(|ids| ids.len() == 1) {
+                "A status bar item of your config.ts. It runs as you, by itself, while the bar is on show."
+            } else {
+                "Status bar items of your config.ts. They run as you, by themselves, while the bar is on show."
+            };
+            (confirm.title(), says, Some(body))
+        } else if let Some((file, _)) = &confirm.factory {
+            // "Turn on <factory>?": which of its agents ask nothing, and what changed since it was on.
+            let factory = self.model.factories.listed.iter().find(|factory| factory.file == *file);
+            let unasked = |station: &&Station| station.agent().is_some_and(|agent| agent.unasked);
+            let unasked = factory.into_iter().flat_map(|factory| factory.stations.iter().filter(unasked));
+            let mut unasked: Vec<&str> = unasked.map(|station| station.id.as_str()).collect();
+            unasked.extend(factory.into_iter().flat_map(|factory| self.model.factory_routines_unasked(factory)));
+            let changed = factory.and_then(|factory| self.model.factory_changed(factory));
+            // The queues that send by themselves, and how much a day.
+            let sends = factory.map(|factory| factory.releases()).unwrap_or_default();
+            let most = factory.and_then(|factory| factory.limits.runs_per_day);
+            let most = most.map_or("no daily limit".to_string(), |most| format!("at most {most} a day"));
+            let warn = |said: String| div().text_color(rgb(theme::WARNING)).child(said);
+            let body = muted()
+                .child(
+                    div()
+                        .font_family(crate::terminal::font_family())
+                        .child(crate::routines::short(file, &crate::config::user_home())),
+                )
+                .children(changed.map(|what| warn(format!("Changed since you turned it on: {what}"))))
+                .children((!sends.is_empty()).then(|| warn(format!("By itself: {}, {most}", sends.join(", ")))))
+                .children(
+                    (!unasked.is_empty()).then(|| warn(format!("Without permission prompts: {}", unasked.join(", ")))),
+                );
+            let name = factory.map_or("this factory", |factory| &factory.name);
+            // From a queue of its own accord, not only on from an agent.
+            let auto = factory.is_some_and(|factory| factory.auto_queues().next().is_some());
+            let says = match auto {
+                false => {
+                    "What its routines find waits in its queue. You send each packet on from there. If its file or an agent changes, it is off until you turn it on again."
+                }
+                true => {
+                    "What its routines find goes to its agents by itself; what others wrote waits for you. If its file or an agent changes, it is off until you turn it on again."
+                }
+            };
+            (format!("Turn on {name}?"), says, Some(body))
+        } else if !confirm.review.is_empty() {
+            // "Submit review to PR #7?": each comment's place and first line, those of several pull requests
+            // under each one's number.
             let line = |at: String, words: &str| {
                 let words = words.lines().next().unwrap_or_default().to_string();
                 div().flex().gap_2().child(div().flex_none().child(at)).child(crate::cut_text(words))
             };
             let name = |path: &str| path.rsplit('/').next().unwrap_or(path).to_string();
-            let fresh = review.fresh.iter().map(|c| line(format!("{}:{}", name(&c.path), c.lines[1].1), &c.words));
-            let replies = review.replies.iter().map(|r| line(format!("Reply · {}", name(&r.path)), &r.words));
-            let more = review.count().saturating_sub(8);
-            let rows = fresh.chain(replies).take(8);
-            let body = muted().children(rows).children((more > 0).then(|| div().child(format!("and {more} more"))));
-            (confirm.title(), "", Some(body))
+            let going = confirm.reviews();
+            let several = going.len() > 1;
+            let each = going.into_iter().map(|review| {
+                let fresh = review.fresh.iter().map(|c| line(format!("{}:{}", name(&c.path), c.lines[1].1), &c.words));
+                let replies = review.replies.iter().map(|r| line(format!("Reply · {}", name(&r.path)), &r.words));
+                let head = format!("PR #{} · {}", review.of.number, review.counted());
+                let head = div().pt(px(theme::SPACE_1)).text_color(rgb(theme::TEXT)).child(head);
+                div().flex().flex_col().children(several.then_some(head)).children(fresh.chain(replies))
+            });
+            // A long list scrolls; the buttons stay in reach under it.
+            let list = div().id("review-sections").flex().flex_col().max_h(px(320.)).overflow_y_scroll().children(each);
+            (confirm.title(), "", Some(muted().child(list)))
         } else if !confirm.delete_all.is_empty() {
             // "Delete N done worktrees?": each one's branch, at most 8.
             let branch = |path: &String| {
@@ -296,33 +400,44 @@ impl Workspace {
             // No sentence: the section heads say it.
             (confirm.title(), "", Some(div().child(list)))
         };
-        let purpose: SharedString = match &confirm.review {
-            Some(review) => {
-                let (what, them) = if review.count() == 1 { ("goes", "it") } else { ("go", "them") };
-                let (n, slug) = (review.counted(), &review.of.slug);
-                let mut said = format!(
-                    "{n} {what} to {slug} as one review, under your GitHub account. Others see {them} at once."
-                );
-                if let Some(file) = review.stays.first() {
+        let purpose: SharedString = match &confirm.review[..] {
+            all @ [first, ..] => {
+                let count = all.iter().map(|review| review.count()).sum();
+                let (what, them) = if count == 1 { ("goes", "it") } else { ("go", "them") };
+                let (n, slug) = (counted(count), &first.of.slug);
+                let how = match confirm.reviews().len() {
+                    1 => "one review".to_string(),
+                    n => format!("{n} reviews"),
+                };
+                let mut said =
+                    format!("{n} {what} to {slug} as {how}, under your GitHub account. Others see {them} at once.");
+                for (review, file) in all.iter().filter_map(|review| Some((review, review.stays.first()?))) {
                     let (stay, n) = (review.stays.len(), review.of.number);
                     let where_ = if stay == 1 { format!("on {file} stays") } else { "stay".into() };
                     said += &format!(" {stay} more {where_} a draft: PR #{n} no longer has its lines or thread.");
                 }
                 said.into()
             }
-            None => purpose.into(),
+            [] => purpose.into(),
         };
-        let answers = confirm.answers().into_iter().enumerate().map(|(at, answer)| {
+        // Three buttons take a form's width.
+        let width = if confirm.less().is_some() { ui::dialog::FORM } else { ui::dialog::QUESTION };
+        let [no, yes] = confirm.answers();
+        let answers = [
+            Some((0, "confirm:no", no)),
+            confirm.less().map(|less| (3, "confirm:less", less)),
+            Some((1, "confirm:yes", yes)),
+        ];
+        let answers = answers.into_iter().flatten().map(|(at, id, answer)| {
             let kind = match answer.look {
                 Look::Cancel => ui::Button::Secondary(answer.label.into()),
                 Look::Primary => ui::Button::Primary(answer.label.into()),
                 Look::Destroys => ui::Button::DangerPrimary(answer.label.into()),
             };
-            let id = if at == 0 { "confirm:no" } else { "confirm:yes" };
             let action = answer.action;
             ui::dialog::action(id, kind, answer.keys, ui::State::Rest)
                 .child(self.controls.mark(id.to_string()))
-                .child(crate::mark(&self.marks, crate::Mark::ConfirmButton(at as u8)))
+                .child(crate::mark(&self.marks, crate::Mark::ConfirmButton(at)))
                 .on_click(cx.listener(move |this, _, window, cx| this.confirm_answered(action.clone(), window, cx)))
                 .into_any_element()
         });
@@ -331,7 +446,7 @@ impl Workspace {
             .child(crate::mark(&self.marks, crate::Mark::ConfirmButton(2)))
             .on_click(cx.listener(|this, _, window, cx| this.confirm_answered(Action::QuitCancel, window, cx)));
         let panel = ui::dialog::frame(
-            ui::dialog::QUESTION,
+            width,
             title,
             (!purpose.is_empty()).then_some(purpose),
             close,

@@ -1,4 +1,4 @@
-//! Messages an agent drafts for another task's agent (`session_send`, flag `session_send`): each
+//! Messages an agent drafts for another task's agent (`session_send`): each
 //! waits for the user: its row in its sender's conversation. Design: `docs/ai/session-send.md`.
 
 use serde::{Deserialize, Serialize};
@@ -79,18 +79,23 @@ impl Given {
     /// Why its words are refused, or `None`: empty, too long, or with characters the card would
     /// not show (bidi, zero-width): the user approves what they see.
     pub(crate) fn wrong(&self) -> Option<String> {
-        let hidden = |text: &str, lines: bool| {
-            let shows = |c| crate::capture::shows(c) && !crate::capture::is_break(c);
-            text.chars().any(|c| !(shows(c) || lines && matches!(c, '\n' | '\t')))
-        };
-        if self.text.trim().is_empty() || self.text.chars().count() > MAX_TEXT || hidden(&self.text, true) {
-            return Some(format!("text: 1 to {MAX_TEXT} characters, each one that shows"));
-        }
-        if self.why.trim().is_empty() || self.why.chars().count() > MAX_WHY || hidden(&self.why, false) {
-            return Some(format!("why: one line, 1 to {MAX_WHY} characters, each one that shows"));
-        }
-        None
+        wrong(&self.text, &self.why, MAX_TEXT)
     }
+}
+
+/// `Given::wrong` of a `text` of at most `most` characters, and its `why`.
+pub(crate) fn wrong(text: &str, why: &str, most: usize) -> Option<String> {
+    let hidden = |text: &str, lines: bool| {
+        let shows = |c| crate::capture::shows(c) && !crate::capture::is_break(c);
+        text.chars().any(|c| !(shows(c) || lines && matches!(c, '\n' | '\t')))
+    };
+    if text.trim().is_empty() || text.chars().count() > most || hidden(text, true) {
+        return Some(format!("text: 1 to {most} characters, each one that shows"));
+    }
+    if why.trim().is_empty() || why.chars().count() > MAX_WHY || hidden(why, false) {
+        return Some(format!("why: one line, 1 to {MAX_WHY} characters, each one that shows"));
+    }
+    None
 }
 
 /// A draft. Its words never change; they are on its card and in its

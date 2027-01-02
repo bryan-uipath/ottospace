@@ -1,0 +1,40 @@
+# An app that errs (`apps` flag): Show errors in the ⋯ of its pane and its row, and the file of them in a viewer; then what it
+# is compared with, a routine's ⋯ and its Open file.
+{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"apps"}}
+{"cmd":"split","kind":"empty"}
+{"write":"home/routines/made-up-ci.md","text":"---\nname: made-up-ci\ntrigger:\n  cron: \"0 7 * * *\"\n---\n\nMade-up instructions.\n"}
+{"write":"home/apps/tea-timer/index.html","text":"<!doctype html><title>Tea timer</title>\n<h1>3:00</h1>\n<script type=module>\nconst brew = tea => tea.minutes.toFixed(2);\nawait taloplex.ready();\nawait taloplex.log(\"opened\", { teas: 3, saved: true });\nsetTimeout(() => brew({ name: \"Oolong\" }));\nPromise.reject(new RangeError(\"No tea takes 90 minutes: Pu-erh\"));\n</script>"}
+{"write":"home/apps/tea-timer/app.json","text":"{\"name\": \"Tea timer\"}"}
+{"section":"apps"}
+{"until":"apps_bar.rows","len":1}
+{"settle":300}
+{"cmd":"key","keys":"enter","as":"user"}
+{"until":"apps_bar.ready","len":1}
+{"settle":1000}
+{"cmd":"key","keys":"escape","as":"user"}
+{"sleep_ms":800}
+{"click":"slot-dots:1"}
+{"settle":300}
+{"shot":"pane-menu"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"section":"apps"}
+{"until":"apps_bar.rows","len":1}
+{"settle":500}
+{"hover":"applet-menu:0"}
+{"click":"applet-menu:0"}
+{"settle":300}
+{"shot":"menu"}
+{"click":"row-menu:1"}
+{"settle":1000}
+{"shot":"errors"}
+{"section":"routines"}
+{"until":"routines_bar.rows","len":1}
+{"settle":500}
+{"hover":{"rect":"routines_bar.rows.0.row"}}
+{"settle":300}
+{"click":"routine-menu:0"}
+{"settle":300}
+{"shot":"routine-menu"}
+{"click":"row-menu:0"}
+{"settle":1000}
+{"shot":"routine-file"}

@@ -1,0 +1,31 @@
+# The Curtain over a repository two agents work in, one of them needing you: its city, its name and
+# their counts (`city`); a key dims it with the prompt (`prompt`).
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin"}}
+{"tree":"repos/app","files":60}
+{"commit":"repos/app","remote":"git@github.com:made-up/app.git"}
+{"cmd":"repo_add","path":"{ROOT}/repos/app"}
+{"until":"repos_bar.0"}
+{"cmd":"task_new","line":"tidy the parser >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"cmd":"key","keys":"cmd-shift-r","as":"user"}
+{"settle":1500}
+{"cmd":"task_new","line":"fix the login loop >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:2","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"cmd":"key","keys":"cmd-shift-r","as":"user"}
+{"settle":1500}
+{"settle":3000}
+{"cmd":"key","keys":"cmd-shift-p","as":"user"}
+{"sleep_ms":500}
+{"keys_typed":"Draw the Curtain"}
+{"sleep_ms":700}
+{"cmd":"key","keys":"enter","as":"user"}
+{"until":"curtain_drawn.city.needs_you","is":1,"timeout_ms":30000}
+{"settle":3000}
+{"shot":"city"}
+{"cmd":"key","keys":"z","as":"user"}
+{"sleep_ms":800}
+{"shot":"prompt"}

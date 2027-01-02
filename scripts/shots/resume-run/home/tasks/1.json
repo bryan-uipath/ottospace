@@ -1,0 +1,1 @@
+{"id": 1, "title": "made-up-ci", "state": "done", "priority": 3, "routine": "made-up-ci", "folder": "{ROOT}/home/routines", "created": 1796706829000, "started_at": 1796706830000, "verdict": {"level": "normal", "headline": "made-up normal"}, "session": {"runner": "claude", "id": "8f14e45f-ceea-467f-a8d3-0242ac130010", "state": "needs_you"}}

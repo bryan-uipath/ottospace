@@ -1,0 +1,4 @@
+{"id":2,"result":{"turn":{"id":"turn-1","status":"inProgress","items":[]}}}
+{"method":"turn/started","params":{"threadId":"019a2b3c-4d5e-7f60-8a9b-0c1d2e3f4a5b","turn":{"id":"turn-1","status":"inProgress","items":[]}}}
+{"method":"item/completed","params":{"threadId":"019a2b3c-4d5e-7f60-8a9b-0c1d2e3f4a5b","turnId":"turn-1","item":{"type":"agentMessage","id":"m1","text":"Retries can live in the client or in the queue."}}}
+{"method":"item/completed","params":{"threadId":"019a2b3c-4d5e-7f60-8a9b-0c1d2e3f4a5b","turnId":"turn-1","item":{"type":"agentMessage","id":"ask","text":"Where do retries live?","delivery":"async","questions":[{"title":"Where do retries live?","options":["In the client","In the queue"]}]}}}

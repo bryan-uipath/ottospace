@@ -163,7 +163,7 @@ pub fn webm(from: &Path, to: File, stop: &dyn Fn() -> bool) -> Option<File> {
         if keyed {
             key = Some(at);
         }
-        while sound.is_some() && heard < at {
+        while sound.is_some() && heard < at && !stop() {
             let Some(packet) = player.sound(&mut packet) else { break };
             out.sound(heard, packet).ok()?;
             heard += PACKET_MS;

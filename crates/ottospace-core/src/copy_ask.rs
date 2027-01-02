@@ -16,7 +16,7 @@ pub const MOST: usize = 100 * 1024;
 /// replacement that lands under the pointer is seen before it can be taken.
 pub const GUARD_MS: u64 = 500;
 pub const USERS_ALONE: &str = "only the user answers a program's ask to copy";
-pub const SHELLS_ALONE: &str = "only ottospace hears a program ask to copy";
+pub const SHELLS_ALONE: &str = "only Taloplex hears a program ask to copy";
 
 /// A pane's waiting ask: how much, never what (the text is not in the state).
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]

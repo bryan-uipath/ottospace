@@ -1,0 +1,12 @@
+# A task filed for later, with two made-up paired workers (`workers` flag), neither dialing in: its menu starts it
+# on one of them, dimmed while it is away.
+{"env": {"OTTOSPACE_INTERFACES": "[{\"name\":\"en0\",\"ip\":\"192.0.2.10\",\"kind\":\"Wi-Fi\"}]"}}
+{"cmd": "split", "kind": "empty"}
+{"cmd": "key", "keys": "cmd-n", "as": "user"}
+{"cmd": "key", "keys": "t i d y space t h e space r e a d m e cmd-shift-enter", "as": "user"}
+{"settle": 300}
+{"section": "tasks"}
+{"settle": 300}
+{"click": "task:1", "button": "right"}
+{"until": "row_menu.items", "exists": true}
+{"shot": "menu"}

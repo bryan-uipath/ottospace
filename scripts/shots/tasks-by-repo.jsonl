@@ -12,3 +12,10 @@
 {"cmd":"task_set_state","id":3,"state":"running"}
 {"cmd":"section","section":"tasks"}
 {"shot":"project"}
+{"cmd":"task_new","line":"Fix the pan speed >canvas"}
+{"cmd":"task_set_state","id":6,"state":"done"}
+{"settle":400}
+{"click":"project-done:canvas"}
+{"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
+{"settle":400}
+{"shot":"done"}

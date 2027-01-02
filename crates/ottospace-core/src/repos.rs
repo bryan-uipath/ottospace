@@ -42,11 +42,18 @@ pub struct RepoDir {
     pub path: String,
     #[serde(default)]
     pub pinned: bool,
+    /// The most of its tasks that run at once on this Mac (a group's: of each repository in it). 0: no limit.
+    #[serde(default, skip_serializing_if = "unlimited")]
+    pub max_running_tasks: usize,
+}
+
+fn unlimited(most: &usize) -> bool {
+    *most == 0
 }
 
 impl RepoDir {
     pub fn new(text: &str, path: &str) -> RepoDir {
-        RepoDir { text: text.into(), path: path.into(), pinned: false }
+        RepoDir { text: text.into(), path: path.into(), pinned: false, max_running_tasks: 0 }
     }
 }
 
@@ -330,6 +337,11 @@ pub fn branch_of(head: &str) -> Option<String> {
 pub fn worktree_path(gitdir: &str) -> Option<String> {
     let path = gitdir.trim().strip_suffix("/.git")?;
     (!path.is_empty()).then(|| path.to_string())
+}
+
+/// The order of a section's groups by repository: by name, then path (`None`, global, goes after).
+pub(crate) fn by_name(repo: &str) -> (String, String) {
+    (name_of(repo).to_lowercase(), repo.to_string())
 }
 
 /// The last part of a path, for display: `/code/app-2` → `app-2`.

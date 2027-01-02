@@ -100,6 +100,7 @@ pub fn targets(pane: PaneId, read: &AppRead) -> (Vec<Target>, usize) {
             let source = Source::App { pane, path: f.path, role: f.node.role.clone(), at };
             let clip = Some(ax::shown(*window, *crop, *content));
             (clipped.w >= MIN_SIDE && clipped.h >= MIN_SIDE).then_some(Target {
+                beside: false,
                 frame: clipped,
                 source,
                 clip,
@@ -341,6 +342,7 @@ mod tests {
 
     fn own(id: &str, x: f64) -> Target {
         Target {
+            beside: false,
             frame: Frame { x, y: 0., w: 20., h: 20. },
             source: Source::Own { id: id.into() },
             clip: None,

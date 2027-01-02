@@ -33,7 +33,7 @@ jobs:
     runs-on: macos-26
     # The signing secrets live in this environment, which only main and v* tags may use: a pull
     # request's run, even one that edits this file, gets none.
-    environment: ${{ github.event_name == 'push' && github.repository == 'bryan-uipath/ottospace' && 'release-signing' || '' }}
+    environment: ${{ github.event_name == 'push' && contains(fromJSON('["bryan-uipath/ottospace", "bryan-uipath/taloplex"]'), github.repository) && 'release-signing' || '' }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -81,7 +81,7 @@ jobs:
       # certificate, after the build (no build code runs near the key). A pull request's
       # build stays ad hoc and never sees the secrets.
       - name: Sign
-        if: github.event_name == 'push' && github.repository == 'bryan-uipath/ottospace'
+        if: github.event_name == 'push' && contains(fromJSON('["bryan-uipath/ottospace", "bryan-uipath/taloplex"]'), github.repository)
         env:
           OTTOSPACE_COMMIT: ${{ env.COMMIT }}
           MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}

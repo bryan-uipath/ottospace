@@ -1,0 +1,31 @@
+# The site's fleet demo, from the real app: tasks by who waits, the first one's question open (`asks`), then allowed
+# (`allowed`): the bar's count falls.
+{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_E2E_WINDOW":"1232x720"}}
+{"commit":"repos/app","branch":"fix/login-redirect"}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"Login redirect >app p1"}
+{"cmd":"task_new","line":"Faster export"}
+{"cmd":"task_new","line":"Drop Node 18"}
+{"cmd":"task_new","line":"Index samples"}
+{"cmd":"task_new","line":"Render peaks"}
+{"cmd":"task_new","line":"Icons for dark mode"}
+{"cmd":"task_new","line":"Release notes"}
+{"cmd":"task_new","line":"Flaky player test"}
+{"cmd":"task_set_state","id":2,"state":"needs_you"}
+{"cmd":"task_set_state","id":3,"state":"needs_you"}
+{"cmd":"task_set_state","id":4,"state":"running"}
+{"cmd":"task_set_state","id":5,"state":"running"}
+{"cmd":"task_set_state","id":7,"state":"done"}
+{"cmd":"task_set_state","id":8,"state":"done"}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.page.card.task","is":1}
+{"cmd":"section","section":"tasks"}
+{"settle":1200}
+{"shot":"asks"}
+{"cmd":"section","section":"tasks"}
+{"settle":300}
+{"cmd":"key","keys":"a","as":"user"}
+{"settle":1200}
+{"shot":"allowed"}

@@ -387,11 +387,7 @@ impl Workspace {
         let test = std::env::var_os("OTTOSPACE_E2E").is_some();
         if !test && watching && now.saturating_sub(self.timeline.call_looked) >= 2_000 {
             self.timeline.call_looked = now;
-            let in_call = match meeting::call() {
-                meeting::Call::InCall => Some(true),
-                meeting::Call::NotInCall => Some(false),
-                meeting::Call::Unknown => None,
-            };
+            let in_call = crate::call_mode::hear();
             if self.model.calendar.in_call != in_call {
                 self.dispatch(Action::CallSeen { in_call, at: now }, Origin::System, window, cx);
             }

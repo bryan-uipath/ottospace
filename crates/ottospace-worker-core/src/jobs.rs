@@ -27,6 +27,9 @@ pub struct Spec {
     /// A moved task's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work: Option<Work>,
+    /// Names the branch and worktree made for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,7 +48,7 @@ pub struct Job {
     pub spec: Spec,
     /// The alias, resolved when it was accepted.
     pub path: String,
-    /// A moved task's own worktree, from `path`.
+    /// Its own worktree, from `path`.
     pub dir: Option<String>,
     /// The runner's session, bound to the job: `Resume` names the job, never this.
     pub session: String,
@@ -94,6 +97,12 @@ pub enum Record {
         signal: Option<i32>,
         at: u64,
     },
+    /// The session its runner named itself (Codex), in place of the one chosen for it.
+    Session {
+        main: Key,
+        job: JobId,
+        session: String,
+    },
     /// An exited job goes on with its session (`Resume`).
     Resumed {
         main: Key,
@@ -141,6 +150,16 @@ impl Jobs {
 
     pub fn get(&self, main: &Key, job: &JobId) -> Option<&Job> {
         self.jobs.get(&(*main, job.clone()))
+    }
+
+    /// The job last accepted, or ended, in `path`'s own worktree `dir`.
+    pub fn last_in(&self, path: &str, dir: &str) -> Option<&Job> {
+        self.jobs.values().filter(|j| j.path == path && j.dir.as_deref() == Some(dir)).max_by_key(|j| j.at)
+    }
+
+    /// Each worktree of its own a job got in `path`, gone or not.
+    pub fn dirs(&self, path: &str) -> Vec<String> {
+        self.jobs.values().filter(|j| j.path == path).filter_map(|j| j.dir.clone()).collect()
     }
 
     /// Jobs not yet exited.
@@ -210,6 +229,11 @@ impl Jobs {
                     j.op = j.op.max(Some(*op));
                 }
             }
+            Record::Session { main, job, session } => {
+                if let Some(j) = self.jobs.get_mut(&(*main, job.clone())) {
+                    j.session = session.clone();
+                }
+            }
             Record::Exited { main, job, code, signal, at } => {
                 if let Some(j) = self.jobs.get_mut(&(*main, job.clone()))
                     && j.state == State::Accepted
@@ -274,6 +298,7 @@ mod tests {
             effort: None,
             told: None,
             work: None,
+            own: None,
         }
     }
 

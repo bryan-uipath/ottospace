@@ -1,11 +1,12 @@
 //! The paired workers and each task's machine (`workers` flag; `crate::workers`).
 
-use super::{Action, Effect, Model};
+use super::{Action, Effect, Model, TasksView};
 use crate::clone::Standing;
 use crate::compose::Draft;
 use crate::hosts::{Ask as HostAsk, Gh, HostId, Login, Stage, Step, VarsDo};
+use crate::runner::RunnerId;
 use crate::talk::Subject;
-use crate::tasks::{MAX_TAG, TaskId};
+use crate::tasks::{MAX_TAG, TaskId, TaskRow};
 use crate::workers::{
     self, Ask, Choice, Disk, Link, Listed, ListedTask, Os, PairStep, Pairing, Said, Worker, WorkerId,
 };
@@ -15,6 +16,8 @@ impl Model {
     fn prune_open(&mut self) {
         let here: Vec<WorkerId> = self.workers.iter().map(|w| w.id).collect();
         self.machines_open.retain(|id| here.contains(id));
+        self.machine_repos_open.retain(|(id, _)| here.contains(id));
+        self.trees.retain(|id, _| here.contains(id));
     }
 
     /// A worker's, or the user's, action on the list or a task's machine.
@@ -23,6 +26,7 @@ impl Model {
             Action::WorkerPaired { worker } => self.add_worker(worker),
             Action::WorkersRestore { workers, jobs } => {
                 self.workers.clear();
+                self.workers_read = true;
                 workers.into_iter().for_each(|w| self.add_worker(w));
                 for (task, job) in jobs {
                     self.keep_job(task, Some(job));
@@ -88,8 +92,9 @@ impl Model {
                 set_up.into_iter().for_each(|host| self.ask_signed(host, effects));
             }
             Action::HostAsk { ask } => {
-                self.hosts.asked = ask.filter(|ask| self.host_may(ask));
+                self.hosts.asked = ask.filter(|ask| self.host_asks(ask) && self.host_may(ask));
             }
+            Action::HostDo { ask } if !self.host_asks(&ask) && self.host_may(&ask) => self.host_do(ask, effects),
             // Only what the confirm on show says.
             Action::HostDo { ask } => {
                 if self.hosts.asked.as_ref() == Some(&ask) && self.host_may(&ask) {
@@ -108,9 +113,16 @@ impl Model {
                         self.hosts.ended = Some(result);
                         (host.provider, true)
                     }
-                    HostAsk::Access(host, _) if self.hosts.granting.take_if(|at| *at == host).is_some() => {
+                    HostAsk::Access(host, ..) if self.hosts.granting.take_if(|at| *at == host).is_some() => {
                         // Its new greeting says what it allows now.
                         self.hosts.failed = result.err().map(|why| (host, format!("Access not changed: {why}")));
+                        return;
+                    }
+                    HostAsk::Editor(host) if self.hosts.opening.take_if(|at| *at == host).is_some() => {
+                        // Well: what another machine's row says of its own stays.
+                        if let Err(why) = result {
+                            self.hosts.failed = Some((host, format!("Editor not opened: {why}")));
+                        }
                         return;
                     }
                     _ => return,
@@ -126,6 +138,7 @@ impl Model {
                 }
             }
             Action::HostSignIn { host, login } => self.sign_in(host, login, effects),
+            Action::HostShell { host } => self.host_shell(host, effects),
             // Its machine has no browser: the page opens on this Mac, its code ready to paste.
             Action::HostSignCode { pane, code } => {
                 let Some(s) = self.hosts.signing.as_mut().filter(|s| s.pane == pane && !s.failed) else { return };
@@ -145,6 +158,7 @@ impl Model {
             Action::HostVars { host, does } => self.host_vars(host, does, effects),
             Action::HostVarsClose => self.hosts.vars = None,
             Action::HostVarsSaid { ask, result } => self.host_vars_said(ask, result),
+            Action::TreesSaid { worker, list, why } => self.trees_said(worker, list, why, effects),
             Action::HostSignHelp { copy } => match self.hosts.signing.as_ref().and_then(|s| s.code.clone()) {
                 Some(text) if copy => {
                     effects.push(Effect::CopyText { text });
@@ -153,6 +167,7 @@ impl Model {
                 Some(_) => effects.push(Effect::OpenWeb { url: crate::hosts::DEVICE_PAGE.into() }),
                 None => {}
             },
+            Action::MachineNewTask { worker } => self.machine_new_task(worker, effects),
             Action::HostClone { host } => {
                 if self.host_adds(&host) {
                     self.leave(effects);
@@ -171,14 +186,37 @@ impl Model {
                 dialog.offers = remotes;
                 self.clone_keep(at);
             }
+            Action::HostUnclone { host, remote } => {
+                // The first is on its way: only one waiting is taken off.
+                let first = self.hosts.clones.first().is_some_and(|r| r.is(&remote));
+                if !first && self.hosts.cloning.as_ref() == Some(&host) {
+                    self.hosts.clones.retain(|r| !r.is(&remote));
+                }
+            }
+            Action::HostCloneSaid { host, remote, line } => {
+                // A line late from the clone before says nothing of this one.
+                let now = self.hosts.clones.first().is_some_and(|r| r.is(&remote));
+                if now && self.hosts.cloning.as_ref() == Some(&host) {
+                    let said = &mut self.hosts.clone_said;
+                    if let Some(command) = line.strip_prefix(crate::clone::RAN) {
+                        said.command = crate::clone::one_line(command);
+                    } else if let Some(at) = line.strip_prefix(crate::clone::AT) {
+                        said.line = crate::clone::one_line(at);
+                    }
+                }
+            }
             Action::HostCloned { host, result } => {
                 if self.hosts.cloning.as_ref() != Some(&host) {
                     return;
                 }
                 let at = self.clone_at();
-                if let Err(why) = &result {
-                    let name = self.hosts.clones.first().map_or(String::new(), |r| r.name.clone());
-                    self.hosts.not_cloned(host.clone(), &name, why);
+                let name = self.hosts.clones.first().map_or(String::new(), |r| r.name.clone());
+                match &result {
+                    // Its worker removed meanwhile: no row of its to say it on.
+                    Ok(()) if self.host_worker(&host).is_none() => {}
+                    // Another machine's went as this one's first began.
+                    Ok(()) => self.hosts.cloned.get_or_insert_with(|| (host.clone(), Vec::new())).1.push(name),
+                    Err(why) => self.hosts.not_cloned(host.clone(), &name, why),
                 }
                 // Whether it can still clone is asked with none on its way.
                 self.hosts.cloning = None;
@@ -188,6 +226,7 @@ impl Model {
                     self.hosts.drop_waiting("that machine cannot clone now");
                 }
                 self.hosts.clones.drain(..1.min(self.hosts.clones.len()));
+                self.hosts.clone_said = Default::default();
                 let next = self.hosts.clones.first().cloned();
                 if next.is_none() {
                     self.hosts.cloning = None;
@@ -201,18 +240,26 @@ impl Model {
                     (None, _) => Effect::Told { text: "Cloned there: a task for it can run on that machine".into() },
                 });
             }
-            Action::HostSigned { host, ask, claude, github } => {
+            Action::HostSigned { host, ask, runners, github } => {
                 // Not asked, or asked again since (its commands changed: none kept): an old answer. None said:
                 // what is known stays.
                 let Some(last) = self.hosts.signed.get_mut(&host).filter(|last| last.ask == ask) else { return };
-                let was = *last;
-                (last.claude, last.github) = (claude.or(was.claude), github.or(was.github));
+                let (was, had) = (last.github, last.runners.clone());
+                for (runner, said) in &runners {
+                    match said {
+                        Some(yes) => last.runners.insert(*runner, *yes),
+                        None => last.runners.remove(runner),
+                    };
+                }
+                last.github = github.or(was);
                 // Its terminal is gone: the user hears that it worked.
                 let mut told = |text: &str| effects.push(Effect::Told { text: text.into() });
-                if (was.claude, claude) == (Some(false), Some(true)) {
-                    told("Claude is signed in there: tasks can run");
+                for (runner, _) in
+                    runners.into_iter().filter(|(r, yes)| *yes == Some(true) && had.get(r) == Some(&false))
+                {
+                    told(&format!("{} is signed in there: tasks can run", Login::Runner(runner).name()));
                 }
-                if (was.github, github) == (Some(Gh::Out), Some(Gh::In)) {
+                if (was, github) == (Some(Gh::Out), Some(Gh::In)) {
                     told("GitHub is signed in there: your private repositories clone too");
                 }
             }
@@ -244,8 +291,10 @@ impl Model {
                     self.machines_open.retain(|w| *w != worker);
                 } else if self.workers.iter().any(|w| w.id == worker) {
                     self.machines_open.push(worker);
+                    self.read_trees(worker, effects);
                 }
             }
+            Action::MachineRepos { worker, repo } => self.fold_repo(worker, repo),
             // Its tasks not yet started run here again: none waits for a worker that is gone. Their
             // alias stays: the repository the user named.
             Action::WorkerSaid { worker, said } => {
@@ -262,9 +311,12 @@ impl Model {
                         moves,
                         gives,
                         limits,
-                        full,
+                        access,
+                        levels,
+                        raises,
                     } => {
-                        w.full = full;
+                        (w.access, w.levels, w.raises) = (access, levels, raises);
+                        let full = w.full();
                         w.folders = aliases.len();
                         let aliases = aliases
                             .into_iter()
@@ -292,6 +344,8 @@ impl Model {
                         if let Some(host) = host {
                             self.ask_signed(host, effects);
                         }
+                        self.trees_lost(worker);
+                        self.read_trees(worker, effects);
                     }
                     // A disk of no size is none said; never more free than its size.
                     Said::Vitals(vitals) => {
@@ -308,11 +362,13 @@ impl Model {
             Action::WorkerLost { worker, at } => {
                 if let Some(w) = self.workers.iter_mut().find(|w| w.id == worker && w.link == Link::Up) {
                     w.link = Link::Lost { since: at };
+                    self.trees_lost(worker);
                 }
             }
             Action::TaskJob { task, job } => {
                 self.move_landed(task, job.as_ref(), effects);
                 self.keep_job(task, job);
+                self.trees_moved(task, effects);
             }
             // The worker cannot have it: dropped there, and it runs here, once its worker's
             // conversation has ended.
@@ -362,7 +418,8 @@ impl Model {
             self.tasks.set_alias(task, None);
         }
         let Some(t) = self.tasks.get(task).filter(|t| t.machine.is_some() && t.alias.is_none()) else { return };
-        let full = self.workers.iter().any(|w| Some(w.id) == t.machine && w.full);
+        let agent = t.agent.as_deref().or(t.persona.as_deref());
+        let full = self.workers.iter().any(|w| Some(w.id) == t.machine && self.gives_home(w, agent));
         let name = t.repo.as_deref().and_then(|path| self.repo_name(path));
         let alias = name.map(|name| self.repo_of(&name).map_or(name.clone(), str::to_string));
         // Never for one that names a folder not found.
@@ -410,7 +467,22 @@ impl Model {
         }
         let alias = repo.map(|name| self.alias_there(w, name));
         let ask = Ask { runner: self.agent_runner(agent), alias, ..Ask::default() };
-        workers::unfit(w, &ask).map_or(Ok(()), |why| Err(format!("{} {why}", w.name)))
+        if let Some(why) = workers::unfit(w, &ask) {
+            return Err(format!("{} {why}", w.name));
+        }
+        self.signed_out(w, ask.runner).map_or(Ok(()), Err)
+    }
+
+    /// Why a task for `runner` would only end on `w`: signed out there, as last asked. A lent sign-in may be
+    /// renewed there unseen: that one is let try.
+    fn signed_out(&self, w: &Worker, runner: Option<RunnerId>) -> Option<String> {
+        let runner = runner.unwrap_or(RunnerId::DEFAULT);
+        let signed = self.hosts.signed.get(w.host.as_ref()?)?;
+        let own = runner.spec().confined.is_some_and(|c| c.sign_in.lent.is_none());
+        let login = Login::Runner(runner);
+        (own && signed.runners.get(&runner) == Some(&false)).then(|| {
+            format!("{} is not signed in to {}: {}… in Machines, or Refresh", w.name, login.name(), login.title())
+        })
     }
 
     /// Whether *Run here* is offered for a worker's task not done, in a folder this Mac has: its
@@ -467,12 +539,25 @@ impl Model {
         }
     }
 
+    /// Its job ran on its machine before this run, its turn over by then: taken up again, it rests. What came since
+    /// the quit is replayed, and moves it on.
+    pub(super) fn rests_there(&self, task: TaskId) -> bool {
+        let Some(task) = self.tasks.get(task).filter(|task| task.machine.is_some()) else { return false };
+        let ran = task.job.as_ref().is_some_and(|job| job.stage == crate::workers::JobState::Running);
+        ran && matches!(task.state, crate::tasks::State::NeedsYou | crate::tasks::State::Parked)
+    }
+
     /// The `machines` tool's list (`workers` flag): this Mac first, its load `here` as the status
     /// bar read it, then each paired worker. Refused with the flag off.
     pub fn machines_listed(&self, now: u64, here: &crate::status_bar::Usage) -> Result<Vec<Listed>, &'static str> {
         if !self.features.on(crate::features::Feature::Workers) {
             return Err(workers::NO_WORKERS);
         }
+        Ok(self.machines(now, here))
+    }
+
+    /// This Mac first, then each paired worker, the flag on or off.
+    pub(super) fn machines(&self, now: u64, here: &crate::status_bar::Usage) -> Vec<Listed> {
         let listed = |t: &crate::tasks::Task| ListedTask { id: t.id, title: t.title.clone() };
         let disk = |d: Option<(u64, u64)>| {
             d.filter(|(_, total)| *total > 0).map(|(free, total)| Disk { free: free.min(total), total })
@@ -490,6 +575,7 @@ impl Model {
             state: if mine.is_empty() { "online" } else { "busy" },
             folders: self.remote_repos(),
             full_access: false,
+            access: Default::default(),
             runners: crate::runner::RunnerId::ALL.iter().map(|r| r.name()).collect(),
             tasks: mine,
             cpu: here.cpu,
@@ -513,7 +599,8 @@ impl Model {
                 arch: workers::arch_word(&w.arch),
                 state: w.state(now).word(),
                 folders: w.aliases.clone(),
-                full_access: w.full,
+                full_access: w.full(),
+                access: w.runners.iter().map(|r| (r.name(), w.access(*r))).collect(),
                 runners: w.runners.iter().map(|r| r.name()).collect(),
                 tasks: started.map(listed).collect(),
                 cpu: up.map(|v| v.cpu),
@@ -524,7 +611,75 @@ impl Model {
                 lease_left: w.lease_left(now),
             }
         };
-        Ok(std::iter::once(mac).chain(self.workers.iter().enumerate().map(worker)).collect())
+        std::iter::once(mac).chain(self.workers.iter().enumerate().map(worker)).collect()
+    }
+
+    /// `machines` for an agent on worker `there` (plan §14): the workers alone.
+    pub fn machines_told(
+        &self,
+        there: WorkerId,
+        now: u64,
+        here: &crate::status_bar::Usage,
+    ) -> Result<Vec<workers::ListedThere>, &'static str> {
+        let listed = self.machines_listed(now, here)?.into_iter().filter(|machine| !machine.here);
+        let told = |(w, machine): (&Worker, Listed)| workers::ListedThere {
+            name: machine.name,
+            yours: w.id == there,
+            os: machine.os,
+            arch: machine.arch,
+            state: machine.state,
+            folders: machine.folders,
+            full_access: machine.full_access,
+            access: machine.access,
+            runners: machine.runners,
+            cpu: machine.cpu,
+            cores: machine.cores,
+            memory: machine.memory,
+            disk: machine.disk,
+        };
+        Ok(self.workers.iter().zip(listed).map(told).collect())
+    }
+
+    /// Whether an agent on a worker may file `line`, suggesting `machine`, or why not: decided and said by its own
+    /// words and the workers alone, before a name is looked up here. Else a refusal would tell it which
+    /// repositories, agents, skills and tabs this Mac has.
+    pub fn line_there(&self, line: &str, machine: Option<&str>) -> Result<(), String> {
+        // Of several lines, which is the title's depends on the names known here: `@name\nfix it >app`.
+        if line.chars().any(char::is_control) {
+            return Err("the line is one line: the rest goes in body".into());
+        }
+        let draft = crate::compose::parse_any(line);
+        if draft.title.trim().is_empty() {
+            return Err("the line needs a title besides its tags".into());
+        }
+        let Some(name) = machine else { return Ok(()) };
+        let w = self.worker_named(name).ok_or_else(|| format!("no machine named {name}: see `machines`"))?;
+        if w.link != Link::Up {
+            return Err(format!("{} is {}", w.name, w.state(self.now).word()));
+        }
+        let shared = draft.repo.as_ref().map_or(w.full(), |repo| w.shares(repo));
+        if !shared {
+            return Err(format!("name one of {}'s folders with >repo: see `machines`", w.name));
+        }
+        // A saved agent's name is this Mac's: a runner's alone.
+        let runs = |agent: &String| {
+            RunnerId::named(crate::agents::split(agent).0).is_some_and(|runner| w.runners.contains(&runner))
+        };
+        match draft.agent.as_ref().is_none_or(runs) {
+            true => Ok(()),
+            false => Err(format!("with a machine, @agent is one of {}'s runners: see `machines`", w.name)),
+        }
+    }
+
+    /// Whether task `by`'s agent, on a worker, may file one more, `coming` of its on their way: a worker cannot
+    /// flood the inbox.
+    pub fn files_there(&self, by: TaskId, coming: usize) -> Result<(), String> {
+        let filed = self.tasks.list.iter().filter(|t| t.filed_by == Some(by) && t.undone());
+        let waiting = filed.filter(|t| t.started_at.is_none()).count();
+        match waiting + coming < workers::MAX_FILED_THERE {
+            true => Ok(()),
+            false => Err(format!("{} tasks you filed are not started yet: file no more", workers::MAX_FILED_THERE)),
+        }
     }
 
     /// The worker that the provider's machine `host` is, once set up.
@@ -614,12 +769,37 @@ impl Model {
                     && self.hosts.find(id).is_some()
                     && !(busy || connecting || self.hosts.deleting.is_some())
             }
-            HostAsk::Access(id, full) => {
-                let worker = self.host_worker(id).filter(|w| w.link == Link::Up && w.full != *full);
-                // As a clone: it changes the same policy.
-                worker.is_some() && self.host_clones(id)
+            HostAsk::Access(id, runner, access) => {
+                let offered = self
+                    .host_worker(id)
+                    .is_some_and(|w| w.access(*runner) != *access && w.offers(*runner).contains(access));
+                offered && self.host_levels(id, *runner)
+            }
+            HostAsk::Editor(id) => {
+                provider(&id.provider).is_some_and(|p| p.editor.is_some())
+                    && self.host_runs(id)
+                    && self.hosts.opening.is_none()
             }
             HostAsk::Remove(id) => self.workers.iter().any(|w| w.id == *id),
+            HostAsk::Tree(worker, alias, name) => self.tree_may_go(*worker, alias, name),
+        }
+    }
+
+    /// Whether the user can change what `runner` may do on `id` now.
+    pub(crate) fn host_levels(&self, id: &HostId, runner: RunnerId) -> bool {
+        let worker = self.host_worker(id).filter(|w| w.link == Link::Up && workers::unrun(w, runner).is_none());
+        // As a clone: it changes the same policy.
+        worker.is_some() && self.host_clones(id)
+    }
+
+    /// Whether `ask` is done only at a yes in its row. An editor is not, nor access that takes nothing back.
+    pub(crate) fn host_asks(&self, ask: &HostAsk) -> bool {
+        match ask {
+            HostAsk::Editor(_) => false,
+            HostAsk::Access(id, runner, to) => {
+                self.host_worker(id).is_none_or(|w| w.level_asks(*runner, *to).is_some())
+            }
+            _ => true,
         }
     }
 
@@ -644,12 +824,20 @@ impl Model {
                 self.hosts.deleting = Some(host.clone());
                 effects.push(Effect::HostDelete { host, by });
             }
-            HostAsk::Access(host, full) => {
+            HostAsk::Access(host, runner, access) => {
                 self.hosts.begin(&host);
                 self.hosts.granting = Some(host.clone());
-                effects.push(Effect::HostAccess { host, full });
+                effects.push(Effect::HostAccess { host, runner, access });
+            }
+            HostAsk::Editor(host) => {
+                let Some(by) = by(&host.provider) else { return };
+                // Nothing on it changes: what a clone there said stays.
+                self.hosts.failed = self.hosts.failed.take().filter(|(of, _)| *of != host);
+                self.hosts.opening = Some(host.clone());
+                effects.push(Effect::HostEditor { host, by });
             }
             HostAsk::Remove(worker) => self.remove_worker(worker, effects),
+            HostAsk::Tree(worker, alias, name) => self.drop_tree(worker, alias, name, effects),
         }
     }
 
@@ -660,7 +848,8 @@ impl Model {
             self.hosts.vars = None;
         }
         let Some(ask) = &self.hosts.asked else { return };
-        if !shows || !self.host_may(ask) {
+        // One that no longer asks has no words to show, nor a Cancel.
+        if !shows || !self.host_may(ask) || !self.host_asks(ask) {
             self.hosts.asked = None;
         }
     }
@@ -720,18 +909,22 @@ impl Model {
         }
     }
 
-    /// The sign-in `host`'s row offers, one at a time: Claude's first, as no task runs without it.
-    pub fn host_login(&self, host: &HostId) -> Option<Login> {
-        let signed = self.hosts.signed.get(host).filter(|_| self.host_signs_in(host))?;
-        match (signed.claude, signed.github) {
-            (Some(false), _) => Some(Login::Claude),
-            (Some(true), Some(Gh::Out)) => Some(Login::GitHub),
-            _ => None,
-        }
+    /// The sign-ins `host`'s row offers: each runner's, Claude's first; GitHub's once Claude is in.
+    pub fn host_logins(&self, host: &HostId) -> Vec<Login> {
+        let Some(signed) = self.hosts.signed.get(host).filter(|_| self.host_signs_in(host)) else { return Vec::new() };
+        // One installed since its worker started is not run yet: Set up again… first.
+        let runs = |r: &RunnerId| self.host_worker(host).is_some_and(|w| w.runners.is_empty() || w.runners.contains(r));
+        let out = signed
+            .runners
+            .iter()
+            .filter(|(runner, yes)| !**yes && runs(runner))
+            .map(|(runner, _)| Login::Runner(*runner));
+        let github = signed.runners.get(&RunnerId::DEFAULT) == Some(&true) && signed.github == Some(Gh::Out);
+        out.chain(github.then_some(Login::GitHub)).collect()
     }
 
     /// Whether `host` is set up, running, and not being deleted.
-    fn host_runs(&self, host: &HostId) -> bool {
+    pub(crate) fn host_runs(&self, host: &HostId) -> bool {
         self.workers_reach.providers.contains_key(&host.provider)
             && self.host_known(host).is_some_and(|h| h.ready)
             && self.host_worker(host).is_some_and(|w| !self.leaving(w.id))
@@ -835,6 +1028,7 @@ impl Model {
         let Some(host) = &dialog.on else { return named.into_iter().map(|r| (r, Standing::New)).collect() };
         let clones: &[_] = if self.hosts.cloning.as_ref() == Some(host) { &self.hosts.clones } else { &[] };
         let worker = self.host_worker(host);
+        let landed = self.hosts.cloned.as_ref().filter(|(at, _)| at == host).map(|(_, names)| names);
         let typed = dialog.query.text().trim().to_lowercase();
         // The named first: ↵ on a whole `octo/app` is never `octo/app-web`.
         let mut rows = dialog.offers.clone();
@@ -844,7 +1038,10 @@ impl Model {
         let standing = |r: &crate::clone::Remote| match clones.iter().position(|c| c.is(r)) {
             Some(0) => Standing::Cloning,
             Some(_) => Standing::Waiting,
-            None if worker.is_some_and(|w| w.shares(&r.name)) => Standing::There,
+            // Just cloned: there before its worker's list says so.
+            None if worker.is_some_and(|w| w.shares(&r.name)) || landed.is_some_and(|l| l.contains(&r.name)) => {
+                Standing::There
+            }
             None => Standing::New,
         };
         named.into_iter().chain(rows).map(|r| (standing(&r), r)).map(|(standing, r)| (r, standing)).collect()
@@ -864,9 +1061,9 @@ impl Model {
         dialog.selected = found.unwrap_or(dialog.selected.min(rows.len().saturating_sub(1)));
     }
 
-    /// ↵ in the clone dialog for `host`: cloned there, or after those on their way; one waiting is taken
-    /// off. The dialog stays, for the next. One marked there is asked for all the same: a folder of its
-    /// name may be another repository, and the worker never clones over one.
+    /// ↵ in the clone dialog for `host`: cloned there, or after those on their way, and the dialog closes: the
+    /// machine's row shows it. One waiting is taken off, the dialog open. One marked there warns first: a folder of its
+    /// name may be another owner's, or gone. Chosen again it is asked for: the worker never clones over one.
     pub(super) fn host_clone(
         &mut self,
         host: HostId,
@@ -874,34 +1071,73 @@ impl Model {
         standing: Standing,
         effects: &mut Vec<Effect>,
     ) {
-        let at = self.clone_at();
-        let mut said = None;
         match standing {
             Standing::Cloning => {}
-            Standing::Waiting => self.hosts.clones.retain(|r| !r.is(&remote)),
+            Standing::There if self.clone.as_ref().is_some_and(|d| d.warned.as_ref() != Some(&remote)) => {
+                if let Some(dialog) = &mut self.clone {
+                    let (name, slug) = (&remote.name, remote.slug());
+                    let said = format!("A folder named {name} is there already. ↵ again asks for {slug} all the same");
+                    (dialog.said, dialog.warned) = (Some(said), Some(remote));
+                }
+                return;
+            }
+            Standing::Waiting => {
+                let at = self.clone_at();
+                self.hosts.clones.retain(|r| !r.is(&remote));
+                return self.clone_keep(at);
+            }
             _ if self.hosts.cloning.as_ref() == Some(&host) => self.hosts.clones.push(remote),
             _ if self.host_clones(&host) => {
                 self.hosts.begin(&host);
-                self.hosts.unclonable = None;
+                (self.hosts.unclonable, self.hosts.cloned) = (None, None);
                 (self.hosts.cloning, self.hosts.clones) = (Some(host.clone()), vec![remote.clone()]);
                 effects.push(Effect::HostClone { host, remote });
             }
-            _ => said = Some("That machine cannot clone now: see its row in Machines".into()),
+            _ => {
+                if let Some(dialog) = &mut self.clone {
+                    dialog.said = Some("That machine cannot clone now: see its row in Machines".into());
+                }
+                return;
+            }
         }
-        if let Some(dialog) = &mut self.clone {
-            dialog.said = said;
+        self.clone = None;
+        // Unpinned, Machines closed as the list opened: back, as the clone shows there.
+        if self.sidebar() != Some(super::Section::Machines) {
+            self.open_section(super::Section::Machines, effects);
         }
-        self.clone_keep(at);
     }
 
     /// A terminal at the sign-in on `host`: one at a time.
     fn sign_in(&mut self, host: HostId, login: Login, effects: &mut Vec<Effect>) {
-        if self.host_login(&host) == Some(login) {
-            let pane = self.home_tab(login.title(), crate::Kind::Terminal, effects);
+        if self.host_logins(&host).contains(&login) {
+            let pane = self.home_tab(&login.title(), crate::Kind::Terminal, effects);
             self.hosts.signing =
                 Some(crate::hosts::Signing { pane, host: host.clone(), login, code: None, failed: false });
             effects.push(Effect::HostSignIn { pane, host, login });
         }
+    }
+
+    /// The machine `pane`'s terminal is on, opened by Open terminal.
+    pub(crate) fn shell_host(&self, pane: crate::PaneId) -> Option<&HostId> {
+        self.hosts.shells.iter().find(|(p, _)| *p == pane).map(|(_, host)| host)
+    }
+
+    /// What names `pane`'s terminal on a machine: the machine, never a folder of this Mac's.
+    pub fn shell_title(&self, pane: crate::PaneId) -> Option<String> {
+        let host = self.shell_host(pane)?;
+        Some(self.host_worker(host).map_or_else(|| self.host_name(host), |w| w.name.clone()))
+    }
+
+    /// Open terminal: beside the focused pane, as Open desktop. SSH reaches it, its worker's link up or not.
+    fn host_shell(&mut self, host: HostId, effects: &mut Vec<Effect>) {
+        if !self.host_runs(&host) {
+            return;
+        }
+        // A pane takes the keyboard: the list and the rail give it up.
+        (self.list, self.rail_focus) = (None, None);
+        let pane = self.open(crate::Kind::Terminal, crate::layout::Axis::Right, None, effects);
+        self.hosts.shells.push((pane, host.clone()));
+        effects.push(Effect::HostShell { pane, host });
     }
 
     /// Whether `action` closes or moves the open sign-in's terminal.
@@ -919,6 +1155,10 @@ impl Model {
 
     /// Its terminal closed, by the sign-in's end or the user: the machine is asked how it went.
     pub(super) fn settle_sign_in(&mut self, effects: &mut Vec<Effect>) {
+        let panes = &self.panes;
+        let closed: Vec<_> = self.hosts.shells.extract_if(.., |(at, _)| !panes.iter().any(|p| p.id == *at)).collect();
+        // The user may have signed in there by hand.
+        closed.into_iter().for_each(|(_, host)| self.ask_signed(host, effects));
         if let Some(s) = self.hosts.signing.take_if(|s| !self.panes.iter().any(|p| p.id == s.pane)) {
             self.ask_signed(s.host, effects);
         }
@@ -930,7 +1170,248 @@ impl Model {
         self.workers.iter().any(|w| w.id == worker && w.host.as_ref().is_some_and(|h| h.id == going.id))
     }
 
-    /// The tasks on `worker` not done, oldest first: what its row shows open.
+    /// Whether New task… is offered on `worker`: not while it is being deleted.
+    pub fn takes_new_task(&self, worker: WorkerId) -> bool {
+        self.workers.iter().any(|w| w.id == worker) && !self.leaving(worker)
+    }
+
+    /// A machine's New task…: the box, that machine picked (`box_picking`).
+    fn machine_new_task(&mut self, worker: WorkerId, effects: &mut Vec<Effect>) {
+        let name = self.workers.iter().find(|w| w.id == worker).map(|w| w.name.clone());
+        let Some(name) = name.filter(|_| self.takes_new_task(worker)) else { return };
+        self.box_picking('%', name, effects);
+    }
+
+    /// The task's box (`task_box`), `name` picked in its `mark` picker, whichever its line had. Whether it was.
+    pub(crate) fn box_picking(&mut self, mark: char, name: String, effects: &mut Vec<Effect>) -> bool {
+        self.task_box(effects) && self.pick_over(mark, Some(name))
+    }
+
+    /// A task's box as ⌘N opens it, or the open one brought here. False: something is in its way.
+    pub(crate) fn task_box(&mut self, effects: &mut Vec<Effect>) -> bool {
+        if self.capture.is_some() {
+            return false;
+        }
+        if self.compose.is_none() {
+            let open = Action::OpenCompose { text: String::new() };
+            if self.waits(&open).is_some() {
+                return false;
+            }
+            self.act(open, effects);
+        } else if self.compose_elsewhere() {
+            self.compose_here();
+        }
+        // A routine's, an agent's, an app's or a quick note's draft is no task's: kept, for a box of its own.
+        if !self.box_tasks() || self.quick.is_some() {
+            self.put_compose_aside();
+            self.open_box(String::new(), false, effects);
+        }
+        true
+    }
+
+    /// The paired machine the Machine view's group `name` stands for, if it takes a new task.
+    fn group_worker(&self, name: &str) -> Option<WorkerId> {
+        self.workers.iter().find(|w| w.name.eq_ignore_ascii_case(name) && !self.leaving(w.id)).map(|w| w.id)
+    }
+
+    /// Whether a group's name in Tasks has a +: not a removed machine's, nor one being deleted.
+    pub fn group_takes_task(&self, view: TasksView, group: Option<&str>) -> bool {
+        view != TasksView::Machine || group.is_none_or(|name| self.group_worker(name).is_some())
+    }
+
+    /// The + on a group's name in Tasks: the box with what puts its task in that group, whatever its line
+    /// had. A repository's name picks it, another the `#project` (and the repository its note links).
+    pub(super) fn group_new_task(&mut self, view: TasksView, group: Option<String>, effects: &mut Vec<Effect>) {
+        if view == TasksView::Machine {
+            match group {
+                Some(name) => self.group_worker(&name).into_iter().for_each(|id| self.machine_new_task(id, effects)),
+                None => _ = self.task_box(effects) && self.pick_over('%', None),
+            }
+            return;
+        }
+        if view != TasksView::Project || !self.task_box(effects) {
+            return;
+        }
+        self.over_last_group(|m| m.group_project(group, effects));
+    }
+
+    /// The open box's task in the project `name`, never a repository of that name.
+    pub(crate) fn tag_new_task(&mut self, name: &str) {
+        let repo = self.project_named(name).and_then(|of| self.project_repo(&of.path));
+        self.over_last_group(|m| {
+            // One made a moment ago is not read yet: its picker has no such row. A client's line keeps its own.
+            let new = |m: &mut Self| {
+                m.pick_over('#', None);
+                m.compose_picked.project = Some(name.into());
+                true
+            };
+            m.pick_project(name, repo) || m.names_notes() && new(m)
+        });
+    }
+
+    /// `pick`, a group's or a project's + in the open box: what the last one's brought goes, with what was read
+    /// there; the user's own choice stays.
+    /// `pick` false: nothing it could pick, all stays.
+    fn over_last_group(&mut self, pick: impl FnOnce(&mut Self) -> bool) {
+        let users = self.place_chosen();
+        let read_for = |m: &Model| (m.compose_repo(), m.compose_line().cloned());
+        let (read, paths, line) = (read_for(self), self.known.paths.clone(), self.known_line.clone());
+        let (was, worktree) = (self.compose_picked.clone(), self.compose_worktree);
+        // A folder taken in it is the user's choice: it keeps its repository, while it is there.
+        let holds = |m: &Model| {
+            let repo = m.compose_picked.repo.as_deref().and_then(|repo| m.repo_named(repo));
+            let of = |repo: String, taken: &super::Taken| {
+                taken.repo.as_ref() == Some(&repo) || crate::paths::inside(&repo, &taken.place)
+            };
+            repo.zip(m.compose_taken()).is_some_and(|(repo, taken)| of(repo, taken))
+        };
+        let held = was.grouped && holds(self);
+        if was.grouped && !held {
+            // "This checkout" was of it too, unless the line names another; "this workspace" never is.
+            self.compose_worktree |= users.0.is_none() && self.where_tab().is_some();
+            let picked = &mut self.compose_picked;
+            (picked.repo, picked.branch, picked.no_repo, picked.grouped) = (None, None, false, false);
+            (self.known.paths, self.known_line) = (Vec::new(), None);
+        }
+        if !pick(self) {
+            (self.compose_picked, self.compose_worktree) = (was, worktree);
+            (self.known.paths, self.known_line) = (paths, line);
+            return;
+        }
+        let still = held && holds(self);
+        self.compose_picked.grouped = still || self.place_chosen() != users;
+        // The same line in the same checkout: the shell does not read it again.
+        if read_for(self) == read {
+            (self.known.paths, self.known_line) = (paths, line);
+        }
+    }
+
+    /// Where the user said the box's task goes: the repository typed, else picked (its path: the same however it is
+    /// spelled), or "no repository". Not what a group's + brought, nor a machine's one folder.
+    fn place_chosen(&self) -> (Option<String>, bool) {
+        let typed = self.compose_line().and_then(|line| self.draft(line).repo);
+        let picked = Some(&self.compose_picked).filter(|picked| typed.is_none() && !picked.grouped);
+        let none = picked.is_some_and(|picked| picked.no_repo);
+        let repo = typed.or_else(|| picked?.repo.clone());
+        (repo.map(|repo| self.repo_named(&repo).unwrap_or(repo)), none)
+    }
+
+    /// The open box's task in the Project view's `group`.
+    fn group_project(&mut self, group: Option<String>, effects: &mut Vec<Effect>) -> bool {
+        let Some(name) = group else {
+            self.pick_over('#', None);
+            self.pick_over('>', None);
+            // A machine's one folder may be a repository's group here: this Mac, then.
+            let there = self.compose_draft().filter(|draft| draft.machine.is_some()).and_then(|draft| draft.repo);
+            if there.is_some_and(|repo| self.repo_named(&repo).is_some()) {
+                self.pick_over('%', None);
+            }
+            return true;
+        };
+        let repo = self.repos.iter().find(|repo| repo.name.eq_ignore_ascii_case(&name)).map(|repo| repo.path.clone());
+        if let Some(path) = repo {
+            self.pick_over('#', None);
+            self.repo_new_task(path, None, effects);
+            return true;
+        }
+        let repo = self.project_named(&name).and_then(|of| self.project_repo(&of.path));
+        self.pick_project(&name, repo)
+    }
+
+    /// A project's + in Projects: as its group's in Tasks, `repo` the one its note links.
+    pub(crate) fn project_over(&mut self, name: &str, repo: Option<String>) {
+        self.over_last_group(|m| m.pick_project(name, repo));
+    }
+
+    /// The project `name` for the box's task, whichever its line had, and `repo` unless the line says where.
+    /// False: its picker does not offer it (a client wrote the line).
+    fn pick_project(&mut self, name: &str, repo: Option<String>) -> bool {
+        // As its picker spells it: a task's `Atlas` stands for the folder `atlas`.
+        // `équipe` and `Équipe` are two groups in Tasks: its own spelling first.
+        let rows = self.picker_rows('#').into_iter().filter(|row| row.kind != super::pickers::NONE);
+        let names: Vec<String> = rows.map(|row| row.name).collect();
+        let own = names.iter().find(|n| n.eq_ignore_ascii_case(name));
+        let listed = own.or_else(|| names.iter().find(|n| n.to_lowercase() == name.to_lowercase())).cloned();
+        if listed.is_none() || !self.pick_over('#', listed) {
+            return false;
+        }
+        if let Some(repo) = repo.filter(|_| !self.compose_place_said()) {
+            self.pick_over('>', Some(repo));
+        }
+        true
+    }
+
+    /// `compose_pick`, but only the line's read tags go: one that just looks it (`>results`, no repository) stays.
+    /// False: refused, the line as it was.
+    pub(super) fn pick_over(&mut self, mark: char, name: Option<String>) -> bool {
+        if self.pick_refused(mark, name.as_ref()) {
+            return false;
+        }
+        let mut text = self.compose_line().cloned().unwrap_or_default();
+        for span in self.compose_spans().into_iter().rev().filter(|span| span.mark == mark) {
+            let space = text[span.range.end..].starts_with(' ');
+            text.replace_range(span.range.start..span.range.end + usize::from(space), "");
+        }
+        let was = self.compose.clone();
+        self.compose_pick(mark, name);
+        self.compose = was;
+        if let Some(field) = self.compose.as_mut().filter(|field| *field.text() != text) {
+            field.splice(0..field.text().len(), &text);
+        }
+        true
+    }
+
+    /// `worker`'s tasks not done, as the Tasks section draws and orders them: what its row shows open.
+    pub fn tasks_there(&self, worker: WorkerId, now: u64) -> Vec<TaskRow> {
+        let lines = self.room_lines();
+        self.places_there(worker)
+            .map(|at| {
+                // No machine: under its own already.
+                let mut row = TaskRow { machine: None, ..self.place_row(&at, &lines, now) };
+                // Still on this Mac: its agent saves a handoff, or its work is on its way.
+                if at.task.machine.is_none() {
+                    (row.fact, row.worktree) = (Some("moving here".into()), None);
+                }
+                row
+            })
+            .collect()
+    }
+
+    fn places_there(&self, worker: WorkerId) -> impl Iterator<Item = super::TaskPlace<'_>> {
+        self.task_places()
+            .into_iter()
+            .filter(move |place| self.on_or_moving(place.task) == Some(worker) && place.task.undone())
+    }
+
+    /// The machine whose row lists `task`: the one it is on, else the one it moves to, from the user's Move
+    /// until it is there or the move fails.
+    fn on_or_moving(&self, task: &crate::tasks::Task) -> Option<WorkerId> {
+        let sending = || self.sending.iter().find(|m| m.task == task.id).map(|m| m.worker);
+        // Only picked, nothing sent: not moving yet.
+        let asked = || self.handing(task.id).filter(|handing| handing.armed).and_then(|h| self.mover(&h.to.key));
+        task.machine.or_else(sending).or_else(asked)
+    }
+
+    /// What a closed row says of its tasks: `1 needs you · 2 running · 1 moving here`. None: it has none.
+    pub fn machine_counts(&self, worker: WorkerId) -> Option<String> {
+        let (places, moving): (Vec<_>, Vec<_>) = self.places_there(worker).partition(|at| at.task.machine.is_some());
+        let runs = places.chunk_by(|a, b| a.heading == b.heading);
+        let said = runs.map(|run| format!("{} {}", run.len(), run[0].heading.title().to_lowercase()));
+        let moving = (!moving.is_empty()).then(|| format!("{} moving here", moving.len()));
+        let said: Vec<_> = said.chain(moving).collect();
+        (!said.is_empty()).then(|| said.join(" · "))
+    }
+
+    /// Whether task `id`'s row is on show: in the open section's list, or under its machine's open row.
+    pub(crate) fn task_listed(&self, id: TaskId) -> bool {
+        if self.sidebar() != Some(super::Section::Machines) {
+            return self.list_rows().contains(&crate::list::ListRow::Task(id));
+        }
+        let of = self.tasks.get(id).filter(|task| task.undone()).and_then(|task| self.on_or_moving(task));
+        of.is_some_and(|of| self.machines_open.contains(&of))
+    }
+
+    /// The tasks on `worker` not done, oldest first.
     pub fn worker_tasks(&self, worker: WorkerId) -> Vec<&crate::tasks::Task> {
         self.tasks.list.iter().filter(|t| t.machine == Some(worker) && t.undone()).collect()
     }
@@ -938,13 +1419,15 @@ impl Model {
     fn remove_worker(&mut self, worker: WorkerId, effects: &mut Vec<Effect>) {
         if let Some(w) = self.workers.iter().find(|w| w.id == worker) {
             effects.push(Effect::WorkerForget(worker));
+            // What landed there is said on its row alone.
+            self.hosts.cloned = self.hosts.cloned.take().filter(|(at, _)| w.host.as_ref() != Some(at));
             // Removed while it is set up again: what comes of that adds it back no more.
             if w.host.is_some() && w.host.as_ref() == self.hosts.connecting.as_ref().map(|(id, _)| id) {
                 self.hosts.connecting = None;
             }
         }
         self.workers.retain(|w| w.id != worker);
-        self.machines_open.retain(|w| *w != worker);
+        self.prune_open();
         let unstarted: Vec<TaskId> = (self.tasks.all())
             .filter(|t| t.machine == Some(worker))
             .map(|t| t.id)
@@ -957,6 +1440,7 @@ impl Model {
 
     /// Its name must read as a `%` tag, and name it alone.
     fn add_worker(&mut self, worker: Worker) {
+        self.workers_read = true;
         let taken = self.workers.iter().any(|w| w.id == worker.id || w.name.eq_ignore_ascii_case(&worker.name));
         let tag = crate::compose::taggable('%', &worker.name) && worker.name.chars().count() <= MAX_TAG;
         if !taken && tag {
@@ -1000,6 +1484,23 @@ impl Model {
         on && subject.task().and_then(|id| self.tasks.get(id)).is_some_and(|t| t.machine.is_some())
     }
 
+    /// The worker a task runs on, by its task's conversation (`workers` flag).
+    pub fn worker_of(&self, subject: &Subject) -> Option<&Worker> {
+        let id = self.tasks.get(subject.task().filter(|_| self.on_worker(subject))?)?.machine?;
+        self.workers.iter().find(|w| w.id == id)
+    }
+
+    /// That worker while its link is down: what its agent does is not known here.
+    pub fn away_worker(&self, subject: &Subject) -> Option<&Worker> {
+        self.worker_of(subject).filter(|w| w.link != Link::Up)
+    }
+
+    /// What its working line says then, and since when (`Worker::away`).
+    pub fn away_words(&self, subject: &Subject, now: u64) -> Option<(String, u64)> {
+        let job = self.tasks.get(subject.task()?)?.job.as_ref();
+        self.away_worker(subject)?.away(now, !job.is_some_and(|job| job.stage.not_there()))
+    }
+
     /// Whether a task's agent ever started, or is starting (its worktree being made): it is never
     /// re-routed.
     pub(crate) fn task_started(&self, id: TaskId) -> bool {
@@ -1018,6 +1519,18 @@ impl Model {
     pub(crate) fn worker_alias(&self, name: &str) -> bool {
         let on = self.features.on(crate::features::Feature::Workers);
         on && self.workers.iter().any(|w| w.shares(name))
+    }
+
+    /// A task moves from or to `worker`: it takes one at a time, either way.
+    pub fn worker_moves(&self, worker: WorkerId) -> bool {
+        self.returning.iter().any(|r| r.worker == worker) || self.sending.iter().any(|m| m.worker == worker)
+    }
+
+    /// The machine `task` is on, by name, one removed since too; none: this Mac, or the flag is off.
+    pub(crate) fn machine_of(&self, task: &crate::tasks::Task) -> Option<&str> {
+        let on = self.features.on(crate::features::Feature::Workers);
+        let id = task.machine.filter(|_| on)?;
+        Some(self.workers.iter().find(|w| w.id == id).map_or("a removed machine", |w| w.name.as_str()))
     }
 
     /// The paired worker a `%name` tag names, whatever the case; none with the flag off.
@@ -1056,8 +1569,8 @@ impl Model {
         workers::suggest(&workers, &ask)
     }
 
-    /// Whether the new-task box offers a machine: one is paired (flag on).
-    pub(super) fn machines_offered(&self) -> bool {
+    /// Whether a machine is paired (flag on): the new-task box offers one, a task's card says where it runs.
+    pub fn machines_offered(&self) -> bool {
         self.features.on(crate::features::Feature::Workers) && !self.workers.is_empty()
     }
 
@@ -1070,7 +1583,7 @@ impl Model {
                 1 => " · 1 folder".to_string(),
                 n => format!(" · {n} folders"),
             };
-            let full = if w.full { " · full access" } else { "" };
+            let full = if w.full() { " · full access" } else { "" };
             (w.name.as_str(), format!("{}{folders}{full}", w.state(self.now).word()))
         })
     }
@@ -1080,11 +1593,16 @@ impl Model {
         draft.machine.as_deref().and_then(|name| self.worker_named(name))
     }
 
+    /// Whether `agent`'s task runs in `worker`'s home folder, no repository named: its runner has all of the machine.
+    pub(super) fn gives_home(&self, worker: &Worker, agent: Option<&str>) -> bool {
+        worker.access(self.agent_runner(agent).unwrap_or(crate::runner::RunnerId::DEFAULT)) == workers::Access::Full
+    }
+
     /// The folder a task on `worker` runs in with none named: the repository the box would use here, if shared
-    /// there too, else the only one shared. A folder of this Mac the user took is not there: none. All of the machine given: its home.
-    pub(super) fn machine_folder(&self, worker: &Worker) -> Option<String> {
+    /// there too, else the only one shared. A folder of this Mac the user took is not there: none. All of the machine `agent`'s: its home.
+    pub(super) fn machine_folder(&self, worker: &Worker, agent: Option<&str>) -> Option<String> {
         // Not `compose_folder`: that asks for this very folder.
-        if self.taken_named().is_some() || worker.full {
+        if self.taken_named().is_some() || self.gives_home(worker, agent) {
             return None;
         }
         let at = self.box_shared_place().0;
@@ -1097,12 +1615,12 @@ impl Model {
 
     /// Whether the open box's line may name a machine: not a routine's or an agent's.
     pub(super) fn box_machines(&self) -> bool {
-        self.machines_offered() && !self.compose_routine && self.compose_agent.is_none()
+        self.machines_offered() && self.box_tasks()
     }
 
     /// Whether the box's line names a machine: one still paired, or picked and removed since.
     pub(super) fn box_sends(&self) -> bool {
-        self.compose_draft().is_some_and(|draft| draft.machine.is_some())
+        self.box_read().box_sends()
     }
 
     /// `name` (a `>` tag's) as `worker` grants it: its own alias first, else a worktree's repository.
@@ -1143,15 +1661,31 @@ impl Model {
         if worker.link != Link::Up && worker.runners.is_empty() {
             return Some(format!("{name} has not connected yet: try again once it is online"));
         }
+        // A level picked that it cannot give: never started at another, looser maybe.
+        if let Some(access) = self.compose_picked.access
+            && !self.agent_runner(draft.agent.as_deref()).is_some_and(|r| worker.task_levels(r).contains(&access))
+        {
+            let why = match worker.raises {
+                None => "Set up again… in Machines, or pick its default",
+                Some(_) => "pick its default",
+            };
+            return Some(format!("{name} cannot give a task {} of its own: {why}", access.label()));
+        }
         let alias = draft.repo.as_deref().map(|repo| self.alias_there(worker, repo));
+        // The home folder is Full access's alone.
+        if let Some(access) =
+            self.compose_picked.access.filter(|a| alias.is_none() && *a != workers::Access::Full && worker.full())
+        {
+            return Some(format!("{name} runs {} in a shared folder alone: name one", access.label()));
+        }
         let ask = Ask { runner: self.agent_runner(draft.agent.as_deref()), alias, ..Ask::default() };
         // One it names, not found, or this Mac's: never the home folder in its place.
         let named = not_found(&draft.title).or_else(|| self.taken_named().map(|taken| taken.typed.clone()));
         let named = named.filter(|_| alias.is_none());
-        if let Some(named) = named.as_ref().filter(|_| worker.full) {
+        if let Some(named) = named.as_ref().filter(|_| self.gives_home(worker, draft.agent.as_deref())) {
             return Some(format!("{name} has no {named}: name a folder shared there, or none for its home"));
         }
-        let why = workers::unfit(worker, &ask)?;
+        let Some(why) = workers::unfit(worker, &ask) else { return self.signed_out(worker, ask.runner) };
         // Its folder is there: what is missing is the agent.
         if alias.is_some_and(|alias| worker.shares(alias)) {
             return Some(format!("{name} {why}: pick another agent or machine"));
@@ -1179,7 +1713,7 @@ impl Model {
 }
 
 /// A `>name` left in the title: no folder of that name was found.
-fn not_found(title: &str) -> Option<String> {
+pub(super) fn not_found(title: &str) -> Option<String> {
     title.split_whitespace().find_map(|word| crate::compose::name(word, '>')).map(|name| format!(">{name}"))
 }
 
@@ -1187,11 +1721,11 @@ fn not_found(title: &str) -> Option<String> {
 pub(super) mod tests {
     use super::*;
     use crate::features::{Feature, Features};
-    use crate::model::Origin;
+    use crate::model::{Mode, Origin, Section};
     use crate::row_menu::{Item, MenuOf};
     use crate::runner::RunnerId;
     use crate::tasks::MAX_TAG;
-    use crate::workers::{Os, RECONNECTING, State, Vitals};
+    use crate::workers::{Access, Os, RECONNECTING, State, Vitals};
 
     pub(in crate::model) fn atlas() -> Worker {
         Worker {
@@ -1208,7 +1742,9 @@ pub(super) mod tests {
             offline_limit: 0,
             moves: true,
             gives: true,
-            full: false,
+            access: Default::default(),
+            levels: true,
+            raises: None,
             limits: false,
             host: None,
         }
@@ -1220,7 +1756,7 @@ pub(super) mod tests {
         }
     }
 
-    /// The user's Remove… and its yes: the yes's effects.
+    /// The user's Unpair… and its yes: the yes's effects.
     fn remove(m: &mut Model, worker: WorkerId) -> Vec<Effect> {
         show_machines(m);
         let ask = HostAsk::Remove(worker);
@@ -1228,10 +1764,95 @@ pub(super) mod tests {
         m.update(Action::HostDo { ask })
     }
 
-    fn paired() -> Model {
+    pub(in crate::model) fn paired() -> Model {
         let mut m = Model::default();
         m.update(Action::WorkerPaired { worker: atlas() }.sent_by(Origin::User));
         m
+    }
+
+    /// A task's row names the machine it is on, not a worktree here; its card names this Mac too, once one is paired.
+    #[test]
+    fn a_tasks_row_and_card_say_the_machine_it_is_on() {
+        let mut m = paired();
+        let there = on_atlas(&mut m, crate::workers::JobState::Running);
+        let here = m.file("mine".into(), 3, crate::tasks::State::Captured);
+        let machine = |m: &Model, id| {
+            let rows = m.task_sections(2_000).into_iter().flat_map(|section| section.rows);
+            (rows.filter(|row| row.id == id).find_map(|row| row.machine), m.card(id, 2_000).unwrap().machine)
+        };
+        assert_eq!(machine(&m, there), (Some("atlas".into()), Some("atlas".into())));
+        assert_eq!(machine(&m, here), (None, Some("this Mac".into())));
+        // Removed: it never ran on this Mac all the same.
+        let gone = m.workers.remove(0);
+        let removed = Some("a removed machine".to_string());
+        assert_eq!((machine(&m, there), machine(&m, here)), ((removed.clone(), removed), (None, None)));
+        m.workers.push(gone);
+        let off = Features::all().with(Feature::Workers, false);
+        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
+        assert_eq!((machine(&m, there), machine(&m, here)), ((None, None), (None, None)), "the flag off");
+    }
+
+    /// The Machine view: this Mac first, then each paired machine in Machines' order, a removed one last; each folds
+    /// alone, apart from a project of its name.
+    #[test]
+    fn the_machine_view_groups_tasks_by_where_they_run() {
+        use crate::list::ListRow;
+        use crate::model::TasksView;
+        use crate::tasks::State;
+        let mut m = paired();
+        let studio = Worker { id: WorkerId(4), name: "studio".into(), ..atlas() };
+        m.update(Action::WorkerPaired { worker: studio }.sent_by(Origin::User));
+        let on = [Some(7), Some(4), Some(9), None, None, Some(9)];
+        let ids = on.map(|machine| {
+            let id = m.file("a task".into(), 3, State::Captured);
+            m.tasks.set_machine(id, machine.map(WorkerId));
+            id
+        });
+        m.update(Action::TaskSetState { id: ids[4], state: State::Running });
+        m.update(Action::TaskSetState { id: ids[5], state: State::Done });
+        m.update(Action::ToggleSection { section: crate::model::Section::Tasks });
+        let saved = m.update(Action::TasksView { view: TasksView::Machine });
+        assert_eq!(saved, [Effect::SaveTasksView { view: TasksView::Machine }]);
+        let name = |name: &str| Some(name.to_string());
+        let (head, task) = (ListRow::Machine, ListRow::Task);
+        let done = ListRow::MachineDone(name("atlas"));
+        let rows = [
+            head(None),
+            task(ids[4]),
+            task(ids[3]),
+            head(name("atlas")),
+            task(ids[2]),
+            done.clone(),
+            head(name("studio")),
+            task(ids[1]),
+            head(name("a removed machine")),
+            task(ids[0]),
+        ];
+        assert_eq!(m.list_rows(), rows);
+        let groups = m.machine_groups(0);
+        assert_eq!((groups[1].bar.later, groups[1].done, groups[1].rows[0].machine.clone()), (1, 1, None));
+        // `config.ts` is told the same place.
+        let told = |m: &Model, id| {
+            let all = m.own_list(&crate::model::config_ts::Ask::Tasks, 0, &Default::default()).unwrap();
+            all.as_array().unwrap().iter().find(|task| task["id"] == id).unwrap()["machine"].clone()
+        };
+        assert_eq!(
+            ids.map(|id| told(&m, id)),
+            ["a removed machine", "studio", "atlas", "this Mac", "this Mac", "atlas"]
+        );
+        // ↵ on atlas's Done line opens it; on atlas itself folds it, and no project of that name.
+        m.list = m.list_rows().iter().position(|row| *row == done);
+        m.update(Action::ListChoose { axis: crate::layout::Axis::Right });
+        assert_eq!(m.machine_groups(0)[1].done_rows.len(), 1);
+        m.list = Some(3);
+        m.update(Action::ListChoose { axis: crate::layout::Axis::Right });
+        assert_eq!((m.list_rows()[4].clone(), m.folded_projects.len()), (head(name("studio")), 0));
+        // The flag off: State, the pick kept for when it is on again.
+        let off = Features::all().with(Feature::Workers, false);
+        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
+        assert_eq!((m.tasks_shown(), m.tasks_view), (TasksView::State, TasksView::Machine));
+        assert_eq!(told(&m, ids[2]), "this Mac");
+        assert!(matches!(m.list_rows()[0], ListRow::Heading(_)));
     }
 
     /// `machines` lists this Mac, then each worker: its load while up, its started tasks, its
@@ -1308,6 +1929,24 @@ pub(super) mod tests {
         assert_eq!((&mac["cores"], &mac["ram"]), (&ten, &serde_json::json!({"used": 7, "total": 10})));
         assert_eq!((&atlas["cores"], &atlas["ram"]), (&two, &serde_json::json!({"used": 8, "total": 8})), "held to it");
         assert_eq!(m.workers[0].vitals.as_ref().map(|v| v.cores.clone()), Some(vec![4, 100]));
+        // The Curtain's board: the same machines, their agents its rows'.
+        let board = |m: &Model| m.curtain_machines(&m.curtain_board(""), 20, &here);
+        let said: Vec<_> = board(&m).into_iter().map(|b| (b.name, b.away, b.cpu, b.memory, b.cores.len())).collect();
+        let row = |name: &str, cpu, memory, cores| (name.to_string(), None, Some(cpu), Some(memory), cores);
+        assert_eq!(said, [row("this Mac", 3, 70, 10), row("atlas", 12, 50, 2)]);
+        let agents = |m: &Model| board(m).iter().map(|b| b.agents).collect::<Vec<_>>();
+        let count = |m: &Model| m.curtain_board("").iter().map(|r| r.count).fold(0, |n, c| n + c.agents());
+        // On atlas one at work and one that needs the user; here, one at work.
+        let states = [(ran, crate::tasks::State::Running), (waits, crate::tasks::State::NeedsYou)];
+        for (id, state) in states {
+            m.tasks.list.iter_mut().filter(|t| t.id == id).for_each(|t| t.state = state);
+        }
+        m.file("here".into(), 3, crate::tasks::State::Running);
+        assert_eq!((agents(&m), count(&m)), (vec![1, 2], 3));
+        // Its machine removed: not this Mac's.
+        let kept = std::mem::take(&mut m.workers);
+        assert_eq!(agents(&m), [1]);
+        m.workers = kept;
         // Lost with a job running: no load, a lease.
         m.workers[0].offline_limit = 60_000;
         m.update(Action::WorkerLost { worker: WorkerId(9), at: 10 }.sent_by(Origin::System));
@@ -1316,10 +1955,13 @@ pub(super) mod tests {
             (lost[1].state, lost[1].cpu, lost[1].disk, lost[1].lease_left),
             ("reconnecting", None, None, Some(59_990))
         );
+        let lost = &board(&m)[1];
+        assert_eq!((lost.away.as_deref(), lost.cpu, lost.cores.len()), (Some("reconnecting"), None, 0));
         m.update(
             Action::SetFeatures { features: Features::all().with(Feature::Workers, false) }.sent_by(Origin::System),
         );
         assert_eq!(m.machines_listed(20, &here), Err(workers::NO_WORKERS));
+        assert!(board(&m).is_empty());
     }
 
     /// An agent's suggestion is a chip on its task, never a move: the user's pick moves it, with
@@ -1354,6 +1996,95 @@ pub(super) mod tests {
         m.tasks.started(ran, Some(1_000));
         m.update(Action::TaskSuggest { task: ran, machine: WorkerId(9) }.sent_by(Origin::Socket));
         assert_eq!(m.tasks.get(ran).and_then(|t| t.suggested), None);
+    }
+
+    /// An agent on a worker is told of the workers, its own marked: no task's title, nothing of this Mac.
+    #[test]
+    fn an_agent_on_a_worker_is_told_of_the_workers_alone() {
+        let mut m = paired();
+        let ran = m.file("secret plan".into(), 3, crate::tasks::State::Captured);
+        m.update(Action::TaskMachine { task: ran, machine: Some(WorkerId(9)) }.sent_by(Origin::User));
+        m.update(Action::TaskJob { task: ran, job: kept(crate::workers::JobState::Running) }.sent_by(Origin::System));
+        let here = crate::status_bar::Usage::default();
+        let told = |m: &Model, there| {
+            serde_json::to_value(m.machines_told(WorkerId(there), 6, &here).unwrap()).unwrap_or_default()
+        };
+        let mine = told(&m, 9);
+        assert_eq!(mine.as_array().map(Vec::len), Some(1), "{mine}");
+        assert_eq!(
+            (&mine[0]["name"], &mine[0]["yours"], &mine[0]["folders"], &mine[0]["os"]),
+            (&"atlas".into(), &true.into(), &serde_json::json!(["app"]), &"Windows".into())
+        );
+        assert!(!mine.to_string().contains("secret plan"), "{mine}");
+        assert_eq!(told(&m, 8)[0]["yours"], false);
+        let off = Features::all().with(Feature::Workers, false);
+        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
+        assert_eq!(m.machines_told(WorkerId(9), 6, &here), Err(workers::NO_WORKERS));
+    }
+
+    /// A refusal says the same whether this Mac has the name or not, and never a name of its own.
+    #[test]
+    fn a_line_from_a_worker_is_refused_without_a_word_of_this_mac() {
+        let mut m = paired();
+        m.workers[0].aliases = vec!["app".into()];
+        let repo = |name: &str| crate::repos::Repo {
+            name: name.into(),
+            path: format!("/code/{name}"),
+            branch: None,
+            worktrees: vec![],
+        };
+        m.update(Action::SetRepos { repos: vec![repo("app"), repo("secret")] }.sent_by(Origin::System));
+        assert!(m.repo_of("secret").is_some() && m.repo_of("absent").is_none());
+        let atlas = Some("atlas");
+        assert_eq!(m.line_there("fix it >app @claude p1", atlas), Ok(()));
+        assert_eq!(m.line_there("fix it >secret", None), Ok(()), "filed with no word of it");
+        for machine in [None, atlas] {
+            for tag in [">", "@", "$", "^", "#"] {
+                let said = |name: &str| m.line_there(&format!("{tag}{name}"), machine);
+                assert_eq!((said("secret").is_err(), said("secret")), (true, said("absent")), "{tag}");
+            }
+        }
+        for tag in [">", ">app @"] {
+            let said = |name: &str| m.line_there(&format!("fix it {tag}{name}"), atlas);
+            let why = said("secret").unwrap_err();
+            assert_eq!(Err(why.clone()), said("absent"));
+            assert!(!why.contains("secret"), "{why}");
+        }
+        assert!(m.line_there("fix it >app", Some("zeus")).is_err());
+        // A tag alone on the first line: read as the title or not by whether the name is known here.
+        for name in ["secret", "absent"] {
+            for end in ["\n", "\r\n", "\r"] {
+                let said = m.line_there(&format!(">{name}{end}fix it >app @claude"), atlas);
+                assert_eq!(said, Err("the line is one line: the rest goes in body".into()));
+            }
+        }
+        // What it lets by, the filing's own check takes too, whatever other names are known here.
+        for name in ["secret", "absent"] {
+            let line = format!(">{name} fix it >app @claude");
+            assert_eq!(
+                (m.line_there(&line, atlas), m.suggest_check(&line, "atlas", &m.known)),
+                (Ok(()), Ok(WorkerId(9)))
+            );
+        }
+    }
+
+    /// Unstarted tasks one agent there filed are bounded; one started or done makes room.
+    #[test]
+    fn an_agent_on_a_worker_files_no_flood() {
+        let mut m = paired();
+        let most = workers::MAX_FILED_THERE;
+        let filed: Vec<_> = (0..most)
+            .map(|n| {
+                let id = m.file(format!("t{n}"), 3, crate::tasks::State::Captured);
+                m.tasks.filed_by(id, Some(7));
+                id
+            })
+            .collect();
+        assert!(m.files_there(7, 0).is_err());
+        assert_eq!(m.files_there(8, 0), Ok(()), "another's are its own");
+        assert!(m.files_there(8, most).is_err(), "those on their way count");
+        m.tasks.started(filed[0], Some(1_000));
+        assert_eq!(m.files_there(7, 0), Ok(()));
     }
 
     /// `task_new`'s machine: a paired worker online that can take its repository, else why not.
@@ -1419,7 +2150,10 @@ pub(super) mod tests {
         let at_once =
             m.remote_say_decide(&answer("atlas", "app"), "build it on atlas", &ask, super::super::ask_bar::USER);
         assert!(!at_once.1, "{at_once:?}");
-        assert_eq!(m.ask_proposal_what(&checked).0, "Start task: Build it in app on atlas");
+        assert_eq!(
+            m.ask_proposal_what(&checked).0,
+            "Start task: Build it in app on atlas, in a worktree if one can be made"
+        );
         // Carried out on the user's Send: filed by the shell, then routed once.
         let mut effects = Vec::new();
         m.ask_bar_carry_for_test(checked, &mut effects);
@@ -1444,6 +2178,316 @@ pub(super) mod tests {
         assert_eq!(m.tasks.get(again).and_then(|t| t.machine), None, "a route is taken once");
     }
 
+    /// A task asked for while this Mac is busy is offered to the worker with the most room; the words,
+    /// a free Mac or a worker with no room start it here at once.
+    #[test]
+    fn a_busy_mac_offers_a_dispatched_task_to_a_worker_with_room() {
+        use super::super::remote_say::{Context, Decision};
+        let mut m = paired();
+        let app = crate::repos::Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![] };
+        m.update(Action::SetRepos { repos: vec![app] }.sent_by(Origin::System));
+        let vitals =
+            |cpu| Vitals { cpu, cores: vec![], memory: 40, ram: None, disk: None, on_battery: false, jobs: 1, at: 5 };
+        let says = |m: &mut Model, cpu| {
+            let said = Said::Vitals(vitals(cpu));
+            m.update(Action::WorkerSaid { worker: WorkerId(9), said }.sent_by(Origin::Worker(WorkerId(9))));
+        };
+        let load = |m: &mut Model, cpu, by| {
+            m.update(Action::HereLoad { cpu: Some(cpu), memory: Some(50), settings: Default::default() }.sent_by(by))
+        };
+        let went = |m: &Model, words: &str| {
+            let answer = format!(r#"{{"do":"new_task","title":"{words}","text":"{words}","repo":"app"}}"#);
+            let ask = Context { machines: true, ..Context::default() };
+            match m.ask_decide(&answer, words, &ask, false) {
+                (Decision::NewTask { machine, .. }, at_once, offered)
+                    if at_once == machine.is_none() && offered == machine.is_some() =>
+                {
+                    machine
+                }
+                other => panic!("{other:?}"),
+            }
+        };
+        says(&mut m, 12);
+        assert_eq!(went(&m, "fix the build"), None, "its load not read");
+        load(&mut m, 95, Origin::Socket);
+        assert_eq!(went(&m, "fix the build"), None, "only the shell reads it");
+        load(&mut m, 40, Origin::System);
+        assert_eq!(went(&m, "fix the build"), None, "room here");
+        load(&mut m, 95, Origin::System);
+        assert_eq!(went(&m, "fix the build").as_deref(), Some("atlas"));
+        // Made a task before any answer: to it only on their yes too, and the answer, late, takes no part.
+        let answers = |id, answer: &str| {
+            Action::AskBarRouted { id, answer: Ok(answer.into()), given: Default::default() }.sent_by(Origin::System)
+        };
+        m.update(Action::AskBarSubmit { text: "fix the build in app".into() }.sent_by(Origin::User));
+        m.update(answers(1, r#"{"do":"reply","text":"Which one?"}"#));
+        m.ask_bar_listen();
+        m.update(Action::AskBarSubmit { text: "the nightly one".into() }.sent_by(Origin::User));
+        let make = Action::AskBarOffer { ask: 2, offer: super::super::ask_bar::Offer::Task };
+        assert_eq!(m.update(make.sent_by(Origin::User)), []);
+        m.update(answers(2, "{}"));
+        // All it sends is seen before the yes, and none of it is called the dispatcher's.
+        let lines = m.ask_slip().unwrap().lines;
+        let all = |line: &crate::board::Line| line.text.contains("fix the build") && line.text.contains("nightly one");
+        assert!(lines.iter().any(all), "{lines:?}");
+        assert!(lines.iter().any(|line| line.text == crate::dispatch::UNANSWERED), "{lines:?}");
+        assert!(lines.iter().all(|line| line.quiet != "its words, not yours"), "{lines:?}");
+        m.ask_bar_keep(&mut Vec::new());
+        let kept = m.dispatches[0].clone();
+        assert_eq!(kept.answered, None);
+        assert!(matches!(&kept.proposal, Some(Decision::NewTask { machine: Some(m), .. }) if m == "atlas"));
+        m.update(Action::AskTaskAnswer { task: kept.task, send: true }.sent_by(Origin::User));
+        m.update(Action::AskTaskFiled { ask: 2, task: kept.task }.sent_by(Origin::System));
+        let mut rows = Vec::new();
+        m.dispatch_rows(&Subject::Task(kept.task), &crate::transcript::Transcript::default(), &mut rows);
+        assert!(
+            matches!(&rows[..], [crate::chat_page::Row::Board { board, .. }] if board.meta == "your words"),
+            "{rows:?}"
+        );
+        (m.ask_bar, m.dispatches) = (None, Vec::new());
+        m.tasks.list.retain(|task| task.id != kept.task);
+        for kept in [
+            "fix the build here",
+            "fix the build, not on atlas",
+            "fix the build, keep it off atlas",
+            "fix the build, not on another machine",
+        ] {
+            assert_eq!(went(&m, kept), None, "{kept}");
+        }
+        // One of its tasks is in that checkout already: never two agents in one.
+        let id = m.tasks.add("Made-up".into(), 3, crate::tasks::State::Triaged);
+        m.tasks.get_mut(id).expect("made").repo = Some("/code/app".into());
+        m.tasks.set_machine(id, Some(WorkerId(9)));
+        assert_eq!(went(&m, "fix the build"), None, "its checkout is taken");
+        m.tasks.set_state(id, crate::tasks::State::Done);
+        let ask = Context { machines: true, ..Context::default() };
+        // A proposal for another reason says the machine too, before the yes.
+        m.saved_agents = vec![crate::agents::Saved::new("Bob".into(), None, None, "be brief")];
+        let picked = r#"{"do":"new_task","title":"fix the build","text":"fix the build","repo":"app","agent":"Bob"}"#;
+        let (held, at_once, _) = m.ask_decide(picked, "fix the build", &ask, false);
+        assert!(!at_once && matches!(held, Decision::NewTask { machine: Some(_), .. }), "{held:?}");
+        let input = m.remote_say_input("x", &ask, super::super::ask_bar::USER, &|s: &str| s.to_string());
+        assert!(input.contains("this Mac: cpu 95%, memory 50%, 0 agents running\n"), "{input}");
+        assert!(input.contains("cpu 12%, memory 40%, 1 jobs; folders: app)"), "{input}");
+        // In no repository: never by itself on a worker of full access.
+        m.workers[0].set_full(true);
+        let answer = r#"{"do":"new_task","title":"plan it","text":"plan it"}"#;
+        let (decision, ..) = m.ask_decide(answer, "plan it", &ask, false);
+        assert!(matches!(decision, Decision::NewTask { machine: None, .. }), "{decision:?}");
+        m.workers[0].set_full(false);
+        says(&mut m, 80);
+        assert_eq!(went(&m, "fix the build"), None, "no room there");
+        let off = Features::all().with(Feature::Workers, false);
+        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
+        says(&mut m, 12);
+        assert_eq!(went(&m, "fix the build"), None, "the flag off");
+    }
+
+    /// The offer to move is a question: ↵ starts it there, Start here on this Mac in a new worktree; a
+    /// machine that filled up meanwhile starts it here, on the card or kept in Needs you.
+    #[test]
+    fn a_task_moves_to_another_machine_only_on_the_users_yes() {
+        use super::super::ask_bar::{ARM_MS, Offer};
+        let vitals = |cpu| {
+            let (cores, ram, disk) = (vec![], None, None);
+            let said = Said::Vitals(Vitals { cpu, cores, memory: 40, ram, disk, on_battery: false, jobs: 0, at: 5 });
+            Action::WorkerSaid { worker: WorkerId(9), said }.sent_by(Origin::Worker(WorkerId(9)))
+        };
+        let answer = r#"{"do":"new_task","title":"fix the build","text":"fix the build","repo":"app"}"#;
+        let asked = || {
+            let mut m = paired();
+            let repo =
+                crate::repos::Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![] };
+            m.update(Action::SetRepos { repos: vec![repo] }.sent_by(Origin::System));
+            m.repo_dirs.worktrees = Some("/wt".into());
+            m.update(vitals(12));
+            m.update(
+                Action::HereLoad { cpu: Some(95), memory: Some(50), settings: Default::default() }
+                    .sent_by(Origin::System),
+            );
+            m.update(Action::AskBarOpen.sent_by(Origin::User));
+            m.update(Action::AskBarSubmit { text: "fix the build".into() }.sent_by(Origin::User));
+            let given = crate::dispatch::Given::default();
+            let routed = Action::AskBarRouted { id: 1, answer: Ok(answer.into()), given }.sent_by(Origin::System);
+            assert_eq!(m.update(routed), [], "nothing filed yet");
+            m
+        };
+        let armed = |m: &mut Model| {
+            m.update(Action::Tick { now: 1_000 }.sent_by(Origin::System));
+            m.update(Action::Tick { now: 1_000 + ARM_MS }.sent_by(Origin::System));
+        };
+        // Files it, as the shell does; its machine, and whether it is for a new worktree.
+        let filed = |m: &mut Model, effects: Vec<Effect>| {
+            let Some(Effect::AskFile { line, route, .. }) =
+                effects.iter().find(|e| matches!(e, Effect::AskFile { .. }))
+            else {
+                panic!("nothing filed: {effects:?}")
+            };
+            let (line, known) = (line.clone(), Default::default());
+            m.update(Action::TaskFromLine { line, known, open: false, body: None, by: None }.sent_by(Origin::System));
+            m.update(Action::AskRouted { route: *route }.sent_by(Origin::System));
+            let task = m.tasks.list.iter().max_by_key(|t| t.id).expect("filed");
+            (task.machine, task.fresh.is_some())
+        };
+        let here = |m: &mut Model| m.update(Action::AskBarOffer { ask: 1, offer: Offer::Here }.sent_by(Origin::User));
+
+        let mut m = asked();
+        let slip = m.ask_slip().expect("a card");
+        assert_eq!((slip.status.as_str(), slip.verb), ("This Mac is busy. Start it on another?", "Start there"));
+        assert_eq!((slip.held, slip.offers), (true, vec!["here"]));
+        assert_eq!(
+            slip.lines.last().map(|l| l.text.as_str()),
+            Some("Start task: fix the build in app on atlas, in a worktree if one can be made")
+        );
+        assert_eq!(here(&mut m), [], "not armed: a click on its way");
+        armed(&mut m);
+        let sent = m.update(Action::AskBarConfirm.sent_by(Origin::User));
+        assert_eq!(filed(&mut m, sent), (Some(WorkerId(9)), false));
+
+        let mut m = asked();
+        armed(&mut m);
+        let sent = here(&mut m);
+        assert_eq!(filed(&mut m, sent), (None, true));
+
+        // It filled up before the yes.
+        let mut m = asked();
+        armed(&mut m);
+        m.update(vitals(90));
+        let sent = m.update(Action::AskBarConfirm.sent_by(Origin::User));
+        assert_eq!(filed(&mut m, sent), (None, true));
+
+        // Left alone, it waits in Needs you with the same choice.
+        let mut m = asked();
+        m.update(Action::Tick { now: 1_000 }.sent_by(Origin::System));
+        m.update(Action::Tick { now: 90_000 }.sent_by(Origin::System));
+        let task = m.dispatches.first().expect("kept").task;
+        assert!(m.ask_preamble(task).is_some_and(|p| p.here && p.proposal.is_some()));
+        let sent = here(&mut m);
+        assert_eq!(filed(&mut m, sent), (None, true));
+
+        // Make it a task asks too.
+        let mut m = asked();
+        m.update(Action::AskBarSubmit { text: "fix the build".into() }.sent_by(Origin::User));
+        let none = Ok(r#"{"do":"none","why":"Made up."}"#.into());
+        let given = crate::dispatch::Given::default();
+        m.update(Action::AskBarRouted { id: 2, answer: none, given }.sent_by(Origin::System));
+        m.ask_bar.as_mut().expect("a card").context.repo = Some("app".into());
+        assert_eq!(m.update(Action::AskBarOffer { ask: 2, offer: Offer::Task }.sent_by(Origin::User)), []);
+        assert_eq!(m.ask_slip().expect("a card").offers, ["here"]);
+
+        // Words that only mention the machine ask for no move: the same question, and the same room check.
+        let mention = "fix the atlas config in app";
+        let mut m = asked();
+        m.update(Action::AskBarSubmit { text: mention.into() }.sent_by(Origin::User));
+        let given = crate::dispatch::Given::default();
+        let none = Ok(r#"{"do":"reply","text":"Made up."}"#.into());
+        m.update(Action::AskBarRouted { id: 2, answer: none, given: given.clone() }.sent_by(Origin::System));
+        m.ask_bar.as_mut().expect("a card").context.repo = Some("app".into());
+        assert_eq!(m.update(Action::AskBarOffer { ask: 2, offer: Offer::Task }.sent_by(Origin::User)), []);
+        assert_eq!(m.ask_slip().expect("a card").offers, ["here"]);
+        armed(&mut m);
+        m.update(vitals(90));
+        let sent = m.update(Action::AskBarConfirm.sent_by(Origin::User));
+        assert_eq!(filed(&mut m, sent), (None, true), "it filled up");
+
+        // The router's machine: its yes is never this Mac's, and no Start here where it cannot start.
+        let routed = |repo: &str| {
+            let mut m = asked();
+            m.workers[0].set_full(true);
+            m.workers[0].aliases.push("infra".into());
+            m.update(vitals(90));
+            m.update(Action::AskBarSubmit { text: "clean up on the Windows box".into() }.sent_by(Origin::User));
+            let answer = format!(
+                r#"{{"do":"new_task","title":"clean up","text":"clean up on the Windows box","machine":"atlas"{repo}}}"#
+            );
+            let given = crate::dispatch::Given::default();
+            m.update(Action::AskBarRouted { id: 2, answer: Ok(answer), given }.sent_by(Origin::System));
+            armed(&mut m);
+            m
+        };
+        let mut m = routed("");
+        let slip = m.ask_slip().expect("a card");
+        assert_eq!((slip.status.as_str(), slip.offers), ("Start it on another machine?", vec!["here"]));
+        assert!(
+            slip.lines.iter().any(|l| l.text.ends_with("clean up on atlas, in its home folder")),
+            "{:?}",
+            slip.lines
+        );
+        let sent = m.update(Action::AskBarConfirm.sent_by(Origin::User));
+        assert_eq!(filed(&mut m, sent).0, Some(WorkerId(9)), "busy, but asked for");
+        let mut m = routed(r#","repo":"infra""#);
+        assert_eq!(m.ask_slip().expect("a card").offers, Vec::<&str>::new(), "only atlas has it");
+        let stay = Action::AskBarOffer { ask: 2, offer: Offer::Here }.sent_by(Origin::User);
+        assert_eq!(m.update(stay), []);
+        assert!(m.ask_bar().is_some_and(|bar| bar.proposal.is_some()), "still there to send");
+    }
+
+    /// At this Mac's limit, not busy, Ask offers a machine too, while that one is under its own.
+    #[test]
+    fn at_the_limit_here_a_machine_under_its_own_is_offered() {
+        let asks = |m: &mut Model| {
+            m.update(Action::AskBarOpen.sent_by(Origin::User));
+            m.update(Action::AskBarSubmit { text: "fix the build".into() }.sent_by(Origin::User));
+            let id = m.ask_bar.as_ref().and_then(|bar| bar.asked.as_ref()).expect("asked").id;
+            let answer = Ok(r#"{"do":"new_task","title":"fix the build","text":"fix the build","repo":"app"}"#.into());
+            let given = crate::dispatch::Given::default();
+            m.update(Action::AskBarRouted { id, answer, given }.sent_by(Origin::System));
+            m.ask_slip().map(|slip| slip.status)
+        };
+        let full = || {
+            let mut m = paired();
+            m.update(Action::SetRepos { repos: vec![repo("app")] }.sent_by(Origin::System));
+            let (cores, ram, disk) = (vec![], None, None);
+            m.workers[0].vitals =
+                Some(Vitals { cpu: 12, cores, memory: 40, ram, disk, on_battery: false, jobs: 0, at: 5 });
+            (m.later.read, m.limits.working) = (true, 1);
+            let here = m.tasks.add("here".into(), 3, crate::tasks::State::Running);
+            m.agents.push(Subject::Task(here));
+            let there = m.tasks.add("there".into(), 3, crate::tasks::State::Running);
+            m.tasks.set_machine(there, Some(WorkerId(9)));
+            let task = m.tasks.get_mut(there).expect("filed");
+            task.repo = Some("/code/app".into());
+            task.job =
+                Some(super::super::sending::tests::job(crate::workers::JobState::Running, Some("ottospace/there")));
+            m
+        };
+        let offer = Some("This Mac is at its limit. Start it on another?".to_string());
+        let mut m = full();
+        assert_eq!(asks(&mut m), offer, "a second task in one repository: the first has its own worktree");
+        assert_eq!(m.ask_slip().map(|slip| slip.stay), Some("Wait in line"));
+        m.limits.working = 2;
+        assert_eq!(m.ask_slip().map(|slip| slip.stay), Some("Start here"));
+        // A P2 waits for the free place: a P1 would start here, a P3 would not.
+        let waits = m.tasks.add("waits".into(), 2, crate::tasks::State::Captured);
+        m.tasks.get_mut(waits).expect("filed").later = Some(crate::later::Later::room(None));
+        assert_eq!(m.ask_slip().map(|slip| slip.stay), Some("Wait in line"));
+        assert!(m.no_room(Some("app"), None) && !m.no_room(Some("app"), Some(1)));
+        let mut m = full();
+        let there = m.tasks.list.iter_mut().find(|t| t.machine.is_some()).expect("filed");
+        there.job.as_mut().expect("its job").branch = None;
+        assert_ne!(asks(&mut m), offer, "none could be made for it: they would share a checkout");
+        let mut m = full();
+        m.workers_reach.max_running_tasks = [("atlas".to_string(), 1)].into();
+        assert_ne!(asks(&mut m), offer, "at its own limit");
+        let mut m = full();
+        m.limits.working = 2;
+        assert_ne!(asks(&mut m), offer, "room here");
+    }
+
+    /// A repository named by its worktree is that repository's checkout on the worker: taken is taken.
+    #[test]
+    fn a_worktrees_name_finds_the_workers_checkout_taken() {
+        let mut m = paired();
+        let worktrees =
+            vec![crate::repos::Worktree { name: "feature".into(), path: "/wt/f".into(), branch: None, locked: false }];
+        let app = crate::repos::Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees };
+        m.update(Action::SetRepos { repos: vec![app] }.sent_by(Origin::System));
+        let id = m.tasks.add("Made-up".into(), 3, crate::tasks::State::Triaged);
+        m.tasks.get_mut(id).expect("made").repo = Some("/code/app".into());
+        m.tasks.set_machine(id, Some(WorkerId(9)));
+        assert!(m.works_in(WorkerId(9), "feature") && m.works_in(WorkerId(9), "app"));
+    }
+
     fn kept(state: crate::workers::JobState) -> Option<crate::workers::Job> {
         let (id, runner, alias, prompt) = ("j".into(), "claude".into(), "app".into(), "fix it".into());
         Some(crate::workers::Job {
@@ -1457,6 +2501,8 @@ pub(super) mod tests {
             effort: None,
             told: None,
             work: None,
+            own: None,
+            access: None,
             branch: None,
             stage: state,
             stopped: false,
@@ -1464,7 +2510,7 @@ pub(super) mod tests {
     }
 
     /// A started task of atlas's, its job kept as `state`.
-    fn on_atlas(m: &mut Model, state: crate::workers::JobState) -> TaskId {
+    pub(in crate::model) fn on_atlas(m: &mut Model, state: crate::workers::JobState) -> TaskId {
         let id = m.file("fix it".into(), 3, crate::tasks::State::Captured);
         m.tasks.set_folder(id, Some("/code/app".into()));
         m.tasks.set_machine(id, Some(WorkerId(9)));
@@ -1475,6 +2521,66 @@ pub(super) mod tests {
 
     fn starts(effects: &[Effect]) -> bool {
         effects.iter().any(|e| matches!(e, Effect::StartAgent { .. }))
+    }
+
+    /// Read before the workers are; once they are, one no longer paired is dropped.
+    #[test]
+    fn a_machines_open_row_is_open_again_after_a_restart() {
+        let mut m = paired();
+        m.update(Action::MachineOpen { worker: WorkerId(9) }.sent_by(Origin::User));
+        let mut file = m.layout_file(&[], &[], 0);
+        assert_eq!(file.machines_open, [WorkerId(9)]);
+        file.machines_open.push(WorkerId(7));
+        let mut back = Model::default();
+        let restore = Action::RestoreLayout { layout: Box::new(file), gone: Vec::new(), home: None, launch: false };
+        back.update(restore.sent_by(Origin::System));
+        assert_eq!(back.machines_open, [WorkerId(9), WorkerId(7)]);
+        back.update(Action::WorkersRestore { workers: m.workers, jobs: Vec::new() }.sent_by(Origin::System));
+        assert_eq!(back.machines_open, [WorkerId(9)]);
+    }
+
+    /// A machine's row lists its tasks as Tasks does, and counts them while closed; one's menu opens there too.
+    #[test]
+    fn a_machines_row_lists_its_tasks_as_the_tasks_section_does() {
+        use crate::list::ListRow;
+        use crate::tasks::State;
+        use crate::workers::JobState;
+        let at = WorkerId(9);
+        let mut m = paired();
+        assert_eq!((m.machine_counts(at), m.tasks_there(at, 1)), (None, vec![]));
+        let on = |m: &mut Model, state| {
+            let id = on_atlas(m, JobState::Running);
+            m.tasks.set_state(id, state);
+            id
+        };
+        let later = on(&mut m, State::Parked);
+        let done = on(&mut m, State::Done);
+        let runs = on(&mut m, State::Running);
+        let asks = on(&mut m, State::NeedsYou);
+        let here = m.file("here".into(), 3, State::Running);
+        let ids = |m: &Model| m.tasks_there(at, 1).iter().map(|row| row.id).collect::<Vec<_>>();
+        assert_eq!(ids(&m), [asks, runs, later], "most urgent first, none done, none of this Mac's");
+        assert!(m.tasks_there(at, 1).iter().all(|row| row.machine.is_none()), "its machine is over it");
+        assert_eq!(m.machine_counts(at).as_deref(), Some("1 needs you · 1 running · 1 later"));
+        m.open_section(crate::model::Section::Machines, &mut Vec::new());
+        let menu = |m: &mut Model, id| {
+            m.row_menu_open(MenuOf::Row(ListRow::Task(id)), None, false);
+            m.row_menu.take().is_some()
+        };
+        assert!(!menu(&mut m, runs), "its row is closed");
+        m.update(Action::MachineOpen { worker: at }.sent_by(Origin::User));
+        assert!(menu(&mut m, runs) && !menu(&mut m, done) && !menu(&mut m, here));
+        // Its name is typed there, and goes with its row.
+        let naming = |m: &Model| matches!(m.inline_input, Some(crate::inline_input::InlineInput::Task { .. }));
+        let rename = |m: &mut Model| {
+            m.row_menu_open(MenuOf::Row(ListRow::Task(runs)), None, false);
+            let at = m.row_menu().unwrap().1.iter().position(|item| *item == Item::Rename).unwrap();
+            m.update(Action::RowMenuChoose { index: Some(at) }.sent_by(Origin::User));
+        };
+        rename(&mut m);
+        assert!(naming(&m));
+        m.update(Action::MachineOpen { worker: at }.sent_by(Origin::User));
+        assert!(!naming(&m), "its row is closed");
     }
 
     /// *Run here*: the user's alone, offered only while the worker cannot have the job (its
@@ -1488,7 +2594,7 @@ pub(super) mod tests {
         assert!(!m.run_here(id), "written: the worker may have it");
         assert!(m.update(Action::RunHere { task: id }.sent_by(Origin::User)).is_empty());
         m.update(Action::TaskJob { task: id, job: kept(JobState::Gone) }.sent_by(Origin::Socket));
-        assert!(!m.run_here(id), "only ottospace says what the worker has");
+        assert!(!m.run_here(id), "only Taloplex says what the worker has");
         m.update(Action::TaskJob { task: id, job: kept(JobState::Gone) }.sent_by(Origin::System));
         assert!(m.run_here(id));
         m.update(Action::RunHere { task: id }.sent_by(Origin::Socket));
@@ -1563,6 +2669,65 @@ pub(super) mod tests {
         assert_eq!(m.agent_start(&Subject::Task(gone)), None, "its worker has none: Run here, the user's");
     }
 
+    /// Atlas's task `was` at the quit, its job taken up again after it.
+    fn taken_up(was: crate::tasks::State) -> (Model, TaskId) {
+        let mut m = paired();
+        let id = on_atlas(&mut m, crate::workers::JobState::Running);
+        m.tasks.set_state(id, was);
+        let restore = Action::WorkersRestore { workers: vec![atlas()], jobs: Vec::new() };
+        assert!(starts(&m.update(restore.sent_by(Origin::System))));
+        let task = Subject::Task(id);
+        m.update(Action::AgentStarted { task, session: None, at: 2 }.sent_by(Origin::System));
+        (m, id)
+    }
+
+    /// Its turn over at the quit, a job taken up again stays as it was: its machine replays only what was not heard,
+    /// so nothing would end a turn begun here. One at work then is at work.
+    #[test]
+    fn a_job_taken_up_again_at_rest_stays_so_and_one_at_work_runs() {
+        use crate::tasks::State;
+        use crate::transcript::{Event, Outcome};
+        for (was, working) in [(State::NeedsYou, 0), (State::Parked, 0), (State::Running, 1)] {
+            let (mut m, id) = taken_up(was);
+            let counts = |m: &Model| (m.tasks.get(id).unwrap().state, m.agents().working, m.at_work_on(WorkerId(9)));
+            assert_eq!(counts(&m), (was, working, working));
+            // What its machine says next moves it on.
+            let mut said = |event| {
+                let task = Subject::Task(id);
+                m.update(Action::AgentEvents { task, events: vec![event], at: 3 }.sent_by(Origin::System));
+                counts(&m)
+            };
+            assert_eq!(said(Event::TurnStarted), (State::Running, 1, 1));
+            assert_eq!(said(Event::TurnFinished { outcome: Outcome::Completed }), (State::NeedsYou, 0, 0));
+        }
+    }
+
+    /// A card open at the quit comes again, its turn's start not: answered, its turn goes on, whatever a subtask
+    /// replayed before it does.
+    #[test]
+    fn a_card_open_at_the_quit_is_answered_into_its_turn() {
+        use crate::tasks::State;
+        use crate::transcript::{Event, Outcome, Status};
+        for subtask in [false, true] {
+            let (mut m, id) = taken_up(State::NeedsYou);
+            let mut said = |event| {
+                let task = Subject::Task(id);
+                m.update(Action::AgentEvents { task, events: vec![event], at: 3 }.sent_by(Origin::System));
+                (m.tasks.get(id).unwrap().state, m.at_work_on(WorkerId(9)))
+            };
+            if subtask {
+                said(Event::Subtask { id: Some("s".into()), description: Default::default() });
+            }
+            assert_eq!(said(crate::model::chat::tests::card(1, false)), (State::NeedsYou, 0));
+            assert_eq!(said(Event::PermissionClosed { ticket: 1 }), (State::Running, 1));
+            if subtask {
+                let (id, status) = (Some("s".into()), Status::Completed);
+                assert_eq!(said(Event::SubtaskEnded { id, status, summary: Default::default() }), (State::Running, 1));
+            }
+            assert_eq!(said(Event::TurnFinished { outcome: Outcome::Completed }), (State::NeedsYou, 0));
+        }
+    }
+
     /// The tasks folder may be shared: a job named in a task's file is never read, so it sends
     /// nothing to a worker. Only the shell's own record (`workers/jobs.json`) is taken up.
     #[test]
@@ -1618,7 +2783,9 @@ pub(super) mod tests {
         m.update(Action::WorkerLost { worker: WorkerId(9), at: 100 }.sent_by(Origin::System));
         assert_eq!(m.workers[0].state(100), State::Reconnecting);
         let hello = Said::Hello {
-            full: false,
+            access: Default::default(),
+            levels: true,
+            raises: None,
             os: Os::Windows,
             arch: "aarch64".into(),
             runners: vec![RunnerId::Claude, RunnerId::Codex],
@@ -1647,6 +2814,170 @@ pub(super) mod tests {
         }
     }
 
+    /// A pairing whose worker allowed it, and the user in the list of `section`.
+    fn allowed_from(section: Section) -> Model {
+        let mut m = Model::default();
+        let repo = |n| crate::repos::Repo {
+            name: format!("r{n}"),
+            path: format!("/code/r{n}"),
+            branch: None,
+            worktrees: vec![],
+        };
+        m.update(Action::SetRepos { repos: (0..3).map(repo).collect() }.sent_by(Origin::System));
+        m.set_sidebar(Some(section));
+        m.update(Action::MachinesPair);
+        if m.list.is_none() {
+            m.update(Action::FocusList);
+        }
+        for step in [PairStep::Waiting { closes: 120_000 }, PairStep::Compare { peer: peer() }] {
+            m.update(Action::MachinesPairing { pair: step }.sent_by(Origin::System));
+        }
+        m.update(Action::MachinesPairing { pair: PairStep::Allowed }.sent_by(Origin::System));
+        assert_eq!((m.sidebar(), m.mode()), (Some(section), Mode::List));
+        assert!(matches!(m.pairing, Some(Pairing::Compare { allowed: true, .. })));
+        m
+    }
+
+    /// A client puts Machines, which has no rows, in place of the list the user is in, whether that one has rows or
+    /// none: ⌘↵ there pairs nothing, whatever they press first.
+    #[test]
+    fn a_machines_list_a_client_put_under_the_user_pairs_nothing() {
+        let mut pairs = Vec::new();
+        for (from, rows) in [(Section::Repos, true), (Section::Tasks, false)] {
+            for moves in [false, true] {
+                let mut m = allowed_from(from);
+                assert_eq!(!m.list_rows().is_empty(), rows);
+                m.update(Action::ToggleSection { section: Section::Machines }.sent_by(Origin::Socket));
+                assert_eq!((m.sidebar(), m.mode()), (Some(Section::Machines), Mode::List));
+                if moves {
+                    m.update(Action::ListMove { delta: 1 });
+                }
+                pairs.extend(pairs_at(&mut m, 0).then_some((from, moves)));
+            }
+        }
+        assert_eq!(pairs, []);
+    }
+
+    /// ⌘↵ pairs once Pair has been on show a moment from `now`, and not before.
+    fn pairs_at(m: &mut Model, now: u64) -> bool {
+        m.keys_seen(Some(now));
+        let moment = crate::copy_ask::GUARD_MS;
+        assert!(!m.pair_key(now + moment - 1), "before its moment");
+        m.pair_key(now + moment)
+    }
+
+    /// The user's Machines, gone from under them and put back by a client: no more theirs, until they name it again.
+    #[test]
+    fn a_machines_list_a_client_takes_and_puts_back_pairs_nothing() {
+        let toggle = |section| Action::ToggleSection { section };
+        let mut m = allowed_from(Section::Machines);
+        assert!(pairs_at(&mut m, 0));
+        m.update(toggle(Section::Repos).sent_by(Origin::Socket));
+        m.update(toggle(Section::Machines).sent_by(Origin::Socket));
+        assert_eq!((m.sidebar(), m.mode()), (Some(Section::Machines), Mode::List));
+        assert!(!pairs_at(&mut m, 1_000));
+        m.update(toggle(Section::Repos));
+        m.update(toggle(Section::Machines));
+        assert!(pairs_at(&mut m, 2_000), "the user's own");
+    }
+
+    /// A row gone by nobody's step leaves the list the user's once they name a section. One a client opened stays its.
+    #[test]
+    fn machines_the_user_names_after_their_row_slid_pairs() {
+        for by in [Origin::User, Origin::Socket] {
+            let mut m = allowed_from(Section::Repos);
+            m.update(Action::LeaveList);
+            m.update(Action::FocusList.sent_by(by));
+            let row = m.list_row();
+            let left = m.repos.iter().skip(1).cloned().collect();
+            m.update(Action::SetRepos { repos: left }.sent_by(Origin::System));
+            assert!(row.is_some() && m.list_row() != row, "slid");
+            m.update(Action::ToggleSection { section: Section::Machines });
+            assert_eq!((m.sidebar(), m.mode()), (Some(Section::Machines), Mode::List));
+            assert_eq!(pairs_at(&mut m, 0), by == Origin::User, "{by:?}");
+        }
+    }
+
+    /// A client puts Machines in the user's list; the user's own key for it, under the key reference, does nothing.
+    #[test]
+    fn a_machines_key_that_does_nothing_makes_no_clients_list_pair() {
+        let machines = || Action::ToggleSection { section: Section::Machines };
+        let mut m = allowed_from(Section::Repos);
+        m.update(machines().sent_by(Origin::Socket));
+        for action in [Action::ToggleKeys, machines(), Action::ToggleKeys] {
+            m.update(action);
+        }
+        assert_eq!((m.sidebar(), m.mode()), (Some(Section::Machines), Mode::List));
+        assert!(!pairs_at(&mut m, 0));
+    }
+
+    /// The user is on the rail as a client opens the list: that list is the client's, whatever they name in it.
+    #[test]
+    fn a_list_a_client_opens_from_the_users_rail_pairs_nothing() {
+        let mut m = allowed_from(Section::Repos);
+        m.update(Action::LeaveList);
+        m.set_sidebar(None);
+        m.rail_focus = Some(crate::model::zones::RailFocus::Left(Section::Repos));
+        assert_eq!((m.mode(), m.list), (Mode::List, None));
+        m.update(Action::FocusList.sent_by(Origin::Socket));
+        assert!(m.list.is_some());
+        if m.sidebar() != Some(Section::Machines) {
+            m.update(Action::ToggleSection { section: Section::Machines });
+        }
+        assert_eq!((m.sidebar(), m.mode()), (Some(Section::Machines), Mode::List));
+        assert!(!pairs_at(&mut m, 0));
+    }
+
+    /// What the user opens over the digits takes ⌘↵, and their moment starts again as it closes.
+    #[test]
+    fn what_covers_the_digits_keeps_pair_from_the_keys() {
+        let mut m = allowed_from(Section::Machines);
+        assert!(pairs_at(&mut m, 0));
+        for (open, close) in [(Action::FocusEditOpen, Action::FocusEditClose), (Action::ToggleKeys, Action::ToggleKeys)]
+        {
+            m.update(open.clone());
+            assert!((m.focus_edit.is_some() || m.keys) && m.mode() == Mode::List, "{open:?}");
+            assert!(!pairs_at(&mut m, 1_000), "{open:?}");
+            m.update(close);
+            assert!(!m.pair_key(u64::MAX) && pairs_at(&mut m, 9_000), "{open:?}");
+        }
+        // A pane's agent menu (⌘⌃V), and Ask's card with a proposal: theirs are Esc, ↵ and ⌘↵.
+        m.agent.menu = Some(crate::agent_mode::Menu { pane: 1, selected: Some(0) });
+        assert!(m.mode() == Mode::List && !m.pairing_keys() && !pairs_at(&mut m, 1_000), "the agent menu");
+        m.agent.menu = None;
+        let proposal = Some(crate::model::remote_say::Decision::Idea { text: "a city".into() });
+        m.ask_bar = Some(crate::model::ask_bar::AskBar { proposal, ..Default::default() });
+        assert!(m.ask_keys().escape && m.mode() == Mode::List, "{:?}", m.ask_bar);
+        assert!(!m.pairing_keys() && !pairs_at(&mut m, 1_000), "Ask's card");
+        assert!(m.pairing_types(), "a code's letters are still typed under it");
+        m.ask_bar = None;
+        // The Curtain too.
+        m.update(Action::CurtainDraw { now: 1_000, seed: 7 });
+        assert!(m.curtain.is_some() && !pairs_at(&mut m, 1_000));
+        m.curtain = None;
+        assert!(!m.pair_key(u64::MAX) && pairs_at(&mut m, 9_000));
+    }
+
+    /// The moment before ⌘↵ pairs is one the digits were on show: another list had it until now.
+    #[test]
+    fn the_moment_before_pair_starts_as_machines_comes_on_show() {
+        let mut m = allowed_from(Section::Repos);
+        for at in [9_000, 20_000] {
+            m.keys_seen(Some(at - 5_000));
+            m.update(Action::ToggleSection { section: Section::Machines });
+            assert_eq!((m.sidebar(), m.mode()), (Some(Section::Machines), Mode::List));
+            assert!(pairs_at(&mut m, at));
+            // Machines still beside a pane the user went to: no digits there, until they are back in the list.
+            m.update(Action::LeaveList);
+            m.set_sidebar(Some(Section::Machines));
+            m.keys_seen(Some(at + 1_000));
+            assert_eq!((m.sidebar(), m.list), (Some(Section::Machines), None));
+            m.update(Action::FocusList);
+            assert!(pairs_at(&mut m, at + 5_000));
+            m.update(Action::ToggleSection { section: Section::Repos });
+        }
+    }
+
     /// Code, waiting, the digits, the worker's Allow, the user's Pair, both pins: in that order
     /// only, each control the user's, each step the shell's.
     #[test]
@@ -1655,6 +2986,7 @@ pub(super) mod tests {
         let step = |m: &mut Model, step| m.update(Action::MachinesPairing { pair: step }.sent_by(Origin::System));
         assert!(m.update(Action::MachinesPair.sent_by(Origin::Socket)).is_empty());
         assert_eq!(m.pairing, None, "only the user pairs");
+        m.set_sidebar(Some(Section::Machines));
         m.update(Action::MachinesPair.sent_by(Origin::User));
         step(&mut m, PairStep::Mistyped { why: "a typo".into() });
         assert_eq!(m.pairing, Some(Pairing::Code { error: Some("a typo".into()) }));
@@ -1664,7 +2996,20 @@ pub(super) mod tests {
         step(&mut m, PairStep::Waiting { closes: 120_000 });
         step(&mut m, PairStep::Compare { peer: peer() });
         assert!(m.update(Action::MachinesPairConfirm.sent_by(Origin::User)).is_empty(), "not yet allowed");
+        assert!(!pairs_at(&mut m, 0), "not yet allowed");
         step(&mut m, PairStep::Allowed);
+        // ⌘↵ pairs once it has been on show a moment, in the list the user opened: not in one a client did.
+        assert!(pairs_at(&mut m, 7_000));
+        m.update(Action::FocusList);
+        assert!(!pairs_at(&mut m, 8_000), "the keyboard is in a pane");
+        // The same list, opened by a client, then by the user.
+        for by in [Origin::Socket, Origin::User] {
+            m.set_sidebar(Some(Section::Machines));
+            m.update(Action::FocusList.sent_by(by));
+            assert_eq!((m.sidebar(), m.mode()), (Some(Section::Machines), Mode::List));
+            assert_eq!(pairs_at(&mut m, 9_000), by == Origin::User, "{by:?}");
+            m.update(Action::LeaveList);
+        }
         assert!(m.update(Action::MachinesPairConfirm.sent_by(Origin::Socket)).is_empty());
         let effects = m.update(Action::MachinesPairConfirm.sent_by(Origin::User));
         assert_eq!(effects, [Effect::WorkerPairConfirm]);
@@ -1966,22 +3311,31 @@ pub(super) mod tests {
         let host = Host { id: id.clone(), name: "up".into(), os: Os::Linux, ready: true, status: "x".into() };
         let read = Action::HostsRead { provider: "lab".into() };
         let said = Action::HostsSaid { provider: "lab".into(), by, result: Ok(vec![host]) };
-        let sign = Action::HostSignIn { host: id.clone(), login: Login::Claude };
+        let sign = Action::HostSignIn { host: id.clone(), login: Login::Runner(RunnerId::Claude) };
         let check = |ask| [Effect::HostSignCheck { host: id.clone(), ask }];
-        let answer = |ask, claude| Action::HostSigned { host: id.clone(), ask, claude, github: Some(Gh::Out) };
+        let claude = |yes: Option<bool>| yes.into_iter().map(|yes| (RunnerId::Claude, Some(yes))).collect();
+        let answer =
+            |ask, yes| Action::HostSigned { host: id.clone(), ask, runners: claude(yes), github: Some(Gh::Out) };
         user(&mut m, read.clone());
         assert!(shell(&mut m, said.clone()).is_empty() && user(&mut m, sign.clone()).is_empty(), "not set up");
         m.workers.push(Worker { host: Some(id.clone()), ..atlas() });
         user(&mut m, read);
         assert_eq!(shell(&mut m, said), check(1), "asked at each list");
         shell(&mut m, answer(1, Some(false)));
-        let yes = |m: &Model| m.hosts.signed.get(&id).and_then(|s| s.claude);
-        assert_eq!((yes(&m), m.host_login(&id)), (Some(false), Some(Login::Claude)), "GitHub's waits");
+        let yes = |m: &Model| m.hosts.signed.get(&id).and_then(|s| s.runners.get(&RunnerId::Claude).copied());
+        assert_eq!(
+            (yes(&m), m.host_logins(&id)),
+            (Some(false), vec![Login::Runner(RunnerId::Claude)]),
+            "GitHub's waits"
+        );
         assert!(m.update(sign.clone().sent_by(Origin::Socket)).is_empty(), "only the user's");
         let opened = user(&mut m, sign.clone());
         let pane = m.hosts.signing.clone().unwrap().pane;
         assert!(opened.contains(&Effect::Opened(pane)));
-        assert!(opened.contains(&Effect::HostSignIn { pane, host: id.clone(), login: Login::Claude }), "{opened:?}");
+        assert!(
+            opened.contains(&Effect::HostSignIn { pane, host: id.clone(), login: Login::Runner(RunnerId::Claude) }),
+            "{opened:?}"
+        );
         user(&mut m, sign);
         assert_eq!(m.panes.iter().filter(|p| p.kind == crate::model::Kind::Terminal).count(), 1, "one terminal");
         // Its text (a link, a code) is in no file, nor its tab.
@@ -1996,11 +3350,11 @@ pub(super) mod tests {
         shell(&mut m, answer(2, None));
         assert_eq!(yes(&m), Some(true), "not an older ask's answer, nor none");
         // Then its gh, the same way.
-        assert_eq!(m.host_login(&id), Some(Login::GitHub));
+        assert_eq!(m.host_logins(&id), [Login::GitHub]);
         let opened = user(&mut m, Action::HostSignIn { host: id.clone(), login: Login::GitHub });
         let pane = m.hosts.signing.clone().unwrap().pane;
         assert!(opened.contains(&Effect::HostSignIn { pane, host: id.clone(), login: Login::GitHub }), "{opened:?}");
-        assert_eq!(m.host_login(&id), None, "one terminal");
+        assert_eq!(m.host_logins(&id), [], "one terminal");
         let anyone = crate::tasks::Caller::Anyone;
         assert!(m.pane_types(pane, anyone).is_err() && m.pane_reads(pane, anyone).is_err(), "no client's");
         let tab = m.tab_panes().iter().position(|panes| panes.contains(&pane));
@@ -2033,17 +3387,17 @@ pub(super) mod tests {
         assert!(m.hosts.signing.as_ref().is_some_and(|s| s.failed && s.code.is_none()));
         assert!(user(&mut m, help(true)).is_empty() && shell(&mut m, says(pane, "9Z9Z-9Z9Z")).is_empty());
         shell(&mut m, Action::Close { pane: Some(pane) });
-        let github = |github| Action::HostSigned { host: id.clone(), ask: 3, claude: Some(true), github };
+        let github = |github| Action::HostSigned { host: id.clone(), ask: 3, runners: claude(Some(true)), github };
         assert!(shell(&mut m, github(None)).is_empty());
-        assert_eq!(m.host_login(&id), Some(Login::GitHub), "not asked: still offered");
+        assert_eq!(m.host_logins(&id), [Login::GitHub], "not asked: still offered");
         assert!(shell(&mut m, github(Some(Gh::Absent))).is_empty());
-        assert_eq!(m.host_login(&id), None, "no gh to sign in");
+        assert_eq!(m.host_logins(&id), [], "no gh to sign in");
         shell(&mut m, github(Some(Gh::Out)));
         assert!(matches!(shell(&mut m, github(Some(Gh::In)))[..], [Effect::Told { .. }]));
-        assert_eq!(m.host_login(&id), None);
+        assert_eq!(m.host_logins(&id), []);
         // A worker too old to say of Claude.
-        m.hosts.signed.insert(id.clone(), SignedIn { ask: 3, claude: None, github: Some(Gh::Out) });
-        assert_eq!(m.host_login(&id), None, "Claude's first");
+        m.hosts.signed.insert(id.clone(), SignedIn { ask: 3, runners: Default::default(), github: Some(Gh::Out) });
+        assert_eq!(m.host_logins(&id), [], "Claude's first");
         m.update(Action::SettingsRead { text: ssh.replace("\"ssh\", \"{o", "\"other\", \"{o"), written: false });
         shell(&mut m, answer(3, Some(false)));
         assert_eq!(yes(&m), None, "another machine's now");
@@ -2074,13 +3428,34 @@ pub(super) mod tests {
         assert_eq!(m.clone_destination(), None, "no folder of this Mac's");
         let remote = crate::clone::Remote::new("octo", "hello").unwrap();
         let choose = Action::CloneChoose { index: None };
-        assert_eq!(user(&mut m, choose), [Effect::HostClone { host: id.clone(), remote }]);
-        assert!(m.clone.is_some() && m.cloning.is_none() && m.hosts.cloning == Some(id.clone()), "open for the next");
+        assert_eq!(user(&mut m, choose), [Effect::HostClone { host: id.clone(), remote: remote.clone() }]);
+        assert!(m.clone.is_none() && m.cloning.is_none() && m.hosts.cloning == Some(id.clone()), "its row shows it");
+        assert_eq!(m.sidebar(), Some(crate::model::Section::Machines));
+        // What its worker says, cleaned; another clone's late line is not this one's.
+        let says = |m: &mut Model, name: &str, line: &str| {
+            let remote = crate::clone::Remote::new("octo", name).unwrap();
+            shell(m, Action::HostCloneSaid { host: id.clone(), remote, line: line.into() });
+            (m.hosts.clone_said.command.clone(), m.hosts.clone_said.line.clone())
+        };
+        let ran = "gh repo clone octo/hello".to_string();
+        assert_eq!(says(&mut m, "hello", "ran: gh repo clone octo/hello"), (ran.clone(), String::new()));
+        let at = (ran, "Receiving objects:  45%".to_string());
+        assert_eq!(says(&mut m, "hello", "at: \u{1b}[1mReceiving objects:  45%"), at);
+        assert_eq!(says(&mut m, "other", "at: late"), at);
+        assert_eq!(says(&mut m, "hello", "cloned"), at);
+        // The one on its way is not taken off, one waiting is, by the user alone.
+        let other = crate::clone::Remote::new("octo", "other").unwrap();
+        m.hosts.clones.push(other.clone());
+        let off = |remote: &crate::clone::Remote| Action::HostUnclone { host: id.clone(), remote: remote.clone() };
+        user(&mut m, off(&remote));
+        m.update(off(&other).sent_by(Origin::Socket));
+        assert_eq!(m.hosts.clones, [remote.clone(), other.clone()]);
+        user(&mut m, off(&other));
+        assert_eq!(m.hosts.clones, [remote]);
         let may = |m: &Model, ask| m.host_may(&ask);
         assert!(!may(&m, HostAsk::Delete(id.clone())) && !may(&m, HostAsk::Connect(id.clone())), "it would end it");
         m.hosts.cloning = Some(HostId { provider: "another".into(), ..id.clone() });
         assert!(!may(&m, HostAsk::Connect(id.clone())), "the same machine, by another provider");
-        user(&mut m, Action::CloneClose { cancel: true });
         user(&mut m, open.clone());
         assert_eq!(m.clone, None, "another machine's clone is on its way");
         m.hosts.cloning = Some(id.clone());
@@ -2089,6 +3464,67 @@ pub(super) mod tests {
         assert_eq!(m.hosts.unclonable, Some((id.clone(), "hello not cloned: no gh".into())));
         assert!(shell(&mut m, done(Ok(()))).is_empty(), "ended once");
         assert!(may(&m, HostAsk::Delete(id.clone())) && m.host_clones(&id));
+        // The feature off and on: the command is said once, so it is kept with its clone.
+        m.hosts.cloning = Some(id.clone());
+        m.hosts.clone_said.command = "gh".into();
+        for on in [false, true] {
+            shell(&mut m, Action::SetFeatures { features: Features::all().with(Feature::Workers, on) });
+        }
+        assert_eq!((&m.hosts.cloning, m.hosts.clone_said.command.as_str()), (&Some(id), "gh"));
+    }
+
+    /// Codex signed out there: its own sign-in beside the others, and no task of its starts there until then.
+    #[test]
+    fn a_machine_offers_codex_its_own_sign_in() {
+        let mut m = Model::default();
+        let lab = r#"{"workers": {"providers": {"lab": {"list": ["vms"], "ssh": ["ssh", "{options}", "{id}", "{command}"]}}}}"#;
+        m.update(Action::SettingsRead { text: lab.into(), written: false });
+        let id = HostId { provider: "lab".into(), id: "up".into() };
+        let runners = vec![RunnerId::Claude, RunnerId::Codex];
+        m.workers.push(Worker { host: Some(id.clone()), runners, ..atlas() });
+        let codex = Login::Runner(RunnerId::Codex);
+        let answer = |m: &mut Model, claude, codex| {
+            let ask = m.hosts.sign_asks;
+            m.hosts.signed.entry(id.clone()).or_default().ask = ask;
+            let runners = [(RunnerId::Claude, Some(claude)), (RunnerId::Codex, codex)].into();
+            let said = Action::HostSigned { host: id.clone(), ask, runners, github: Some(Gh::Out) };
+            m.update(said.sent_by(Origin::System))
+        };
+        let takes = |m: &Model, agent| m.worker_takes(&m.workers[0], Some("app"), Some(agent));
+        assert_eq!(takes(&m, "codex"), Ok(()), "not asked yet: let try");
+        answer(&mut m, false, Some(false));
+        assert_eq!(m.host_logins(&id), [Login::Runner(RunnerId::Claude), codex]);
+        assert_eq!(takes(&m, "claude"), Ok(()), "its lent sign-in may be back unseen");
+        answer(&mut m, true, Some(false));
+        assert_eq!(m.host_logins(&id), [codex, Login::GitHub]);
+        let why = "atlas is not signed in to Codex: Sign in to Codex… in Machines, or Refresh";
+        assert_eq!(takes(&m, "codex"), Err(why.into()));
+        let line = "fix it >app %atlas @codex";
+        m.known.names.agents = vec!["codex".into()];
+        m.update(Action::OpenCompose { text: line.into() }.sent_by(Origin::User));
+        m.update(Action::ComposeSubmit { open: true }.sent_by(Origin::User));
+        let said = (m.tasks.list.len(), m.compose_note(), m.compose_line().map(|l| l.to_string()));
+        assert_eq!(said, (0, Some(why), Some(line.into())), "the box's own line too");
+        m.update(Action::CloseCompose.sent_by(Origin::User));
+        let opened = m.update(Action::HostSignIn { host: id.clone(), login: codex }.sent_by(Origin::User));
+        let pane = m.hosts.signing.clone().unwrap().pane;
+        assert!(opened.contains(&Effect::HostSignIn { pane, host: id.clone(), login: codex }), "{opened:?}");
+        m.update(Action::Close { pane: Some(pane) }.sent_by(Origin::System));
+        let told = answer(&mut m, true, Some(true));
+        assert_eq!(told, [Effect::Told { text: "Codex is signed in there: tasks can run".into() }]);
+        assert_eq!((m.host_logins(&id), takes(&m, "codex")), (vec![Login::GitHub], Ok(())));
+        // Signed in or out by hand, in a terminal there: asked as it closes.
+        m.update(Action::HostShell { host: id.clone() }.sent_by(Origin::User));
+        let shell = m.hosts.shells[0].0;
+        let closed = m.update(Action::Close { pane: Some(shell) }.sent_by(Origin::User));
+        assert!(closed.iter().any(|e| matches!(e, Effect::HostSignCheck { .. })), "{closed:?}");
+        // Uninstalled there: nothing to sign in to. Installed, but not by its worker's last word: not run yet.
+        answer(&mut m, true, Some(false));
+        answer(&mut m, true, None);
+        assert_eq!(m.host_logins(&id), [Login::GitHub]);
+        answer(&mut m, true, Some(false));
+        m.workers[0].runners.pop();
+        assert_eq!(m.host_logins(&id), [Login::GitHub]);
     }
 
     /// Set up, a machine is one row with all it offers, its provider's never listed; one whose listing says it
@@ -2104,7 +3540,9 @@ pub(super) mod tests {
             arch: "x86_64".into(),
             runners: vec![RunnerId::Claude],
             aliases: vec!["app".into()],
-            full: false,
+            access: Default::default(),
+            levels: true,
+            raises: None,
             policy_rev: 2,
             offline_limit: 0,
             moves: true,
@@ -2117,19 +3555,25 @@ pub(super) mod tests {
         let said = Action::WorkerSaid { worker: WorkerId(9), said: hello() };
         let asked = m.update(said.sent_by(Origin::Worker(WorkerId(9))));
         assert!(asked.contains(&Effect::HostSignCheck { host: id("up"), ask: 1 }), "{asked:?}");
-        let signed = Action::HostSigned { host: id("up"), ask: 1, claude: Some(true), github: Some(Gh::Out) };
+        let signed = Action::HostSigned {
+            host: id("up"),
+            ask: 1,
+            runners: [(RunnerId::Claude, Some(true))].into(),
+            github: Some(Gh::Out),
+        };
         m.update(signed.sent_by(Origin::System));
-        assert_eq!(m.host_login(&id("up")), Some(Login::GitHub));
+        assert_eq!(m.host_logins(&id("up")), [Login::GitHub]);
         let menu = |m: &Model| m.menu_items(&MenuOf::Host(id("up")));
         let all = [
-            Item::AddRepo,
+            Item::MachineTask,
+            Item::Terminal,
             Item::Variables,
+            Item::MachineMemory,
             Item::SetUpAgain,
-            Item::FullAccess,
             Item::RemoveMachine,
             Item::DeleteMachine,
         ];
-        assert_eq!(menu(&m), all[..5], "deleted once listed alone");
+        assert_eq!(menu(&m), all[..6], "deleted once listed alone");
         assert_eq!(m.host_rows(), [id("up")]);
         // Its question outlives settings saved meanwhile, unless they change its provider.
         for (ask, text, stays) in [
@@ -2163,12 +3607,16 @@ pub(super) mod tests {
         assert_eq!(menu(&m), all, "its link is up: it runs");
         assert_eq!(m.host_known(&id("up")).map(|h| h.name), Some("atlas".into()), "as its row names it");
         m.workers[0].link = Link::Lost { since: 0 };
-        assert_eq!(menu(&m), [Item::RemoveMachine, Item::DeleteMachine], "down");
+        assert_eq!(
+            menu(&m),
+            [Item::MachineTask, Item::MachineMemory, Item::RemoveMachine, Item::DeleteMachine],
+            "down"
+        );
         m.update(Action::HostAsk { ask: Some(HostAsk::Delete(id("up"))) }.sent_by(Origin::User));
         assert!(m.hosts.asked.is_some());
         list(&mut m, &[("new", true)]);
         assert_eq!(m.hosts.asked, None, "its yes would do nothing");
-        assert_eq!(menu(&m), [Item::RemoveMachine], "gone");
+        assert_eq!(menu(&m), [Item::MachineTask, Item::MachineMemory, Item::RemoveMachine], "gone");
         // Its provider gone from the settings: a worker as any other.
         m.update(Action::SettingsRead { text: "{}".into(), written: false });
         assert!(m.host_rows().is_empty() && m.host_known(&id("up")).is_none());
@@ -2199,12 +3647,99 @@ pub(super) mod tests {
         m.workers[0].link = Link::Up;
         let menu = Action::RowMenu { row: crate::row_menu::MenuOf::Host(host), dots: None, keys: false };
         m.update(menu.sent_by(Origin::User));
-        m.update(Action::RowMenuChoose { index: Some(0) }.sent_by(Origin::User));
+        m.update(Action::RowMenuChoose { index: Some(1) }.sent_by(Origin::User));
         let pane = m.page_pane(&page).unwrap();
         assert_eq!(m.focused, Some(pane));
         let state = serde_json::to_string(&m.panes).unwrap();
         assert!(state.contains("desktop") && !state.contains("lab"), "never which: {state}");
         assert!(!crate::agent_mode::grantable(&m.pane(pane).unwrap().kind), "no agent sees it");
+    }
+
+    /// Open editor: the user's, by the provider's command, one at a time; it asks nothing, and why it
+    /// failed is said.
+    #[test]
+    fn a_machines_editor_opens_by_its_providers_command() {
+        let mut m = Model::default();
+        let host = HostId { provider: "lab".into(), id: "up".into() };
+        m.workers.push(Worker { host: Some(host.clone()), link: Link::Lost { since: 0 }, ..atlas() });
+        show_machines(&mut m);
+        let read = |m: &mut Model, editor: &str| {
+            let ssh = r#""list": ["vms"], "ssh": ["ssh", "{options}", "{id}", "{command}"]"#;
+            let text = format!(r#"{{"workers": {{"providers": {{"lab": {{{ssh}{editor}}}}}}}}}"#);
+            m.update(Action::SettingsRead { text, written: false });
+        };
+        let ask = HostAsk::Editor(host.clone());
+        let open = Action::HostDo { ask: ask.clone() };
+        read(&mut m, "");
+        assert!(m.update(open.clone().sent_by(Origin::User)).is_empty(), "its provider names none");
+        read(&mut m, r#", "editor": ["code", "{id}"]"#);
+        assert!(m.update(open.clone().sent_by(Origin::Socket)).is_empty());
+        m.update(Action::HostAsk { ask: Some(ask.clone()) }.sent_by(Origin::User));
+        assert_eq!(m.hosts.asked, None, "nothing to confirm");
+        let menu = Action::RowMenu { row: MenuOf::Host(host.clone()), dots: None, keys: false };
+        m.update(menu.sent_by(Origin::User));
+        let at = m.row_menu().unwrap().1.iter().position(|item| *item == Item::Editor);
+        let done = m.update(Action::RowMenuChoose { index: at }.sent_by(Origin::User));
+        let Some(Effect::HostEditor { host: on, by }) = done.first() else { panic!("{done:?}") };
+        assert_eq!((on, by.editor_argv(&on.id)), (&host, Some(vec!["code".into(), "up".into()])));
+        assert!(m.update(open.clone().sent_by(Origin::User)).is_empty(), "one at a time");
+        let failed = Action::HostDone { ask: ask.clone(), result: Err("no code here".into()) };
+        m.update(failed.sent_by(Origin::System));
+        assert_eq!(m.hosts.failed, Some((host.clone(), "Editor not opened: no code here".into())));
+        assert_eq!(m.update(open.sent_by(Origin::User)).len(), 1);
+        assert!(m.hosts.failed.is_none() && m.hosts.opening.is_some());
+        // Neither its end nor the flag off and on again takes what is not its own.
+        let other = Some((HostId { provider: "lab".into(), id: "b".into() }, "Access not changed".to_string()));
+        m.hosts.failed = other.clone();
+        let flag = |on| Action::SetFeatures { features: Features::all().with(Feature::Workers, on) };
+        m.update(flag(false).sent_by(Origin::System));
+        m.update(flag(true).sent_by(Origin::System));
+        assert!(m.hosts.opening.is_some(), "one at a time still");
+        m.hosts.failed = other.clone();
+        m.update(Action::HostDone { ask, result: Ok(()) }.sent_by(Origin::System));
+        assert_eq!((&m.hosts.failed, &m.hosts.opening), (&other, &None));
+    }
+
+    /// Open terminal: the user's, from its menu, beside what is there, its link up or not; kept over no
+    /// restart, and no client's unless the user says so.
+    #[test]
+    fn a_machines_terminal_opens_for_the_user_alone() {
+        let mut m = Model::default();
+        let text = r#"{"workers": {"providers": {"lab": {"list": ["vms"], "ssh": ["ssh", "{options}", "{id}", "{command}"]}}}}"#;
+        m.update(Action::SettingsRead { text: text.into(), written: false });
+        let host = HostId { provider: "lab".into(), id: "up".into() };
+        let open = Action::HostShell { host: host.clone() };
+        assert!(m.update(open.clone().sent_by(Origin::User)).is_empty(), "not set up");
+        m.workers.push(Worker { host: Some(host.clone()), link: Link::Lost { since: 0 }, ..atlas() });
+        assert!(m.update(open.sent_by(Origin::Socket)).is_empty());
+        let split = Action::Split { axis: crate::layout::Axis::Right, kind: crate::Kind::Terminal };
+        m.update(split.clone().sent_by(Origin::User));
+        m.update(split.sent_by(Origin::User));
+        let before = m.layout.as_ref().unwrap().leaves();
+        show_machines(&mut m);
+        let menu = Action::RowMenu { row: MenuOf::Host(host.clone()), dots: None, keys: false };
+        m.update(menu.sent_by(Origin::User));
+        let at = m.row_menu().unwrap().1.iter().position(|item| *item == Item::Terminal);
+        let opened = m.update(Action::RowMenuChoose { index: at }.sent_by(Origin::User));
+        let pane = m.focused.unwrap();
+        assert!(opened.contains(&Effect::Opened(pane)) && opened.contains(&Effect::HostShell { pane, host }));
+        let leaves = m.layout.as_ref().unwrap().leaves();
+        assert!(before.len() > 1 && before.iter().all(|id| leaves.contains(id)), "the split stays: {leaves:?}");
+        assert_eq!(m.shell_title(pane).as_deref(), Some("atlas"));
+        // A shell here is not it: the file starts none in its place.
+        let cwds = [(pane, "/Users/me/s3cret".to_string())];
+        let history = crate::workbook::History { lines: vec!["s3cret".into()], ..Default::default() };
+        let file = format!("{:?}", m.layout_file(&cwds, &[(pane, history)], 100));
+        assert!(!file.contains("s3cret") && !file.contains("atlas"), "{file}");
+        let refs = m.named_refs(&[]);
+        let named = refs.iter().find(|(r, _)| r.id == Some(pane) && r.kind == crate::tasks::RefKind::Pane);
+        assert!(named.is_some_and(|(r, _)| r.name == "atlas" && r.cwd.is_none()), "{refs:?}");
+        // Any client's only once the user picks it.
+        assert!(m.pane_reads(pane, crate::tasks::Caller::Anyone).is_err() && !m.remote_terminals().contains(&pane));
+        m.agent.chosen.insert(pane, crate::agent_mode::Level::See);
+        assert!(m.pane_reads(pane, crate::tasks::Caller::Anyone).is_ok());
+        m.update(Action::Close { pane: Some(pane) }.sent_by(Origin::User));
+        assert!(m.hosts.shells.is_empty());
     }
 
     /// Variables…: names alone, the user's; one change at a time, and an older answer is not taken.
@@ -2256,7 +3791,7 @@ pub(super) mod tests {
         // As its menu opens them.
         let menu = Action::RowMenu { row: crate::row_menu::MenuOf::Host(host.clone()), dots: None, keys: false };
         user(&mut m, menu);
-        assert_eq!(user(&mut m, Action::RowMenuChoose { index: Some(1) }), asks(6, VarsDo::List));
+        assert_eq!(user(&mut m, Action::RowMenuChoose { index: Some(2) }), asks(6, VarsDo::List));
         // Its link down, another machine may answer in its place.
         m.workers[0].link = Link::Lost { since: 0 };
         m.update(Action::HostVarsClose.sent_by(Origin::User));
@@ -2284,18 +3819,33 @@ pub(super) mod tests {
         shell(&mut m, Action::HostsSaid { provider: "lab".into(), by, result: Ok(vec![host]) });
         m.workers.push(Worker { host: Some(id.clone()), aliases: vec!["App".into()], ..atlas() });
         user(&mut m, Action::ToggleSection { section: crate::model::Section::Machines });
-        assert_eq!(m.menu_items(&crate::row_menu::MenuOf::Host(id.clone()))[0], crate::row_menu::Item::AddRepo);
         let repo = |name: &str| crate::clone::Remote::new("octo", name).unwrap();
         assert_eq!(user(&mut m, Action::HostClone { host: id.clone() }), [Effect::HostOffers]);
         let remotes = vec![repo("web"), repo("app"), repo("api"), repo("Web")];
         assert!(m.update(Action::HostOffers { remotes: remotes.clone() }.sent_by(Origin::User)).is_empty());
         assert!(m.clone_rows().is_empty(), "the shell's alone");
-        shell(&mut m, Action::HostOffers { remotes });
+        shell(&mut m, Action::HostOffers { remotes: remotes.clone() });
         let rows = |m: &Model| m.clone_rows().iter().map(|(r, s)| (r.name.clone(), *s)).collect::<Vec<_>>();
         let row = |name: &str, s| (name.to_string(), s);
         use Standing::{Cloning, New, There, Waiting};
         assert_eq!(rows(&m), [row("api", New), row("app", There), row("web", New)]);
-        let pick = |m: &mut Model, at| user(m, Action::CloneChoose { index: Some(at) });
+        // One there already: said first, asked for all the same the second time.
+        assert!(user(&mut m, Action::CloneChoose { index: Some(1) }).is_empty() && m.hosts.cloning.is_none());
+        assert!(m.clone.as_ref().unwrap().said.as_ref().unwrap().starts_with("A folder named app is there"));
+        let again = user(&mut m, Action::CloneChoose { index: Some(1) });
+        assert_eq!(again, [Effect::HostClone { host: id.clone(), remote: repo("app") }]);
+        shell(&mut m, Action::HostCloned { host: id.clone(), result: Err("taken".into()) });
+        user(&mut m, Action::HostClone { host: id.clone() });
+        shell(&mut m, Action::HostOffers { remotes: remotes.clone() });
+        // A pick closes the list, one taken off does not: opened again for the next.
+        let pick = |m: &mut Model, at| {
+            let effects = user(m, Action::CloneChoose { index: Some(at) });
+            if m.clone.is_none() {
+                user(m, Action::HostClone { host: id.clone() });
+                shell(m, Action::HostOffers { remotes: remotes.clone() });
+            }
+            effects
+        };
         let clone = |name| Effect::HostClone { host: id.clone(), remote: repo(name) };
         assert_eq!(pick(&mut m, 2), [clone("web")]);
         assert_eq!(rows(&m), [row("api", New), row("app", There), row("web", Cloning)], "one order");
@@ -2326,25 +3876,35 @@ pub(super) mod tests {
         assert!(matches!(shell(&mut m, done(Err("gone".into())))[..], [Effect::Failed { .. }]));
         let why = "web not cloned: no\nother not cloned: gone";
         assert_eq!(m.hosts.unclonable, Some((id.clone(), why.into())));
+        assert_eq!(m.hosts.cloned, Some((id.clone(), vec!["api".into()])), "what landed stays said");
         assert!(m.hosts.cloning.is_none() && m.hosts.clones.is_empty());
         let at = m.clone.as_ref().unwrap().selected;
         assert_eq!((rows(&m).len(), rows(&m)[at].0.as_str()), (3, "web"), "`other` left the list");
         // Its worker removed: those waiting are not cloned, and it says so.
         m.clone.as_mut().unwrap().query = crate::edit::Field::new("", 100);
+        assert!(pick(&mut m, 0).is_empty(), "just cloned: its worker's list is older");
         assert_eq!(pick(&mut m, 0), [clone("api")]);
+        assert_eq!(m.hosts.cloned, None, "until the next is asked for");
         assert!(pick(&mut m, 2).is_empty());
         m.workers.clear();
         assert!(matches!(shell(&mut m, done(Ok(())))[..], [Effect::Failed { .. }]));
         let why = "web not cloned: that machine cannot clone now";
         assert_eq!((&m.hosts.unclonable, &m.hosts.cloning), (&Some((id.clone(), why.into())), &None));
+        assert_eq!(m.hosts.cloned, None, "no row to say it on");
         // Its provider's SSH leads elsewhere: what waits is not sent there.
-        m.workers.push(Worker { host: Some(id.clone()), ..atlas() });
-        assert_eq!(pick(&mut m, 1), [clone("app")], "a folder of its name may be another repository");
+        m.workers.push(Worker { host: Some(id.clone()), aliases: Vec::new(), ..atlas() });
+        assert_eq!(pick(&mut m, 1), [clone("app")]);
+        assert_eq!(m.hosts.cloned, None, "until the next is asked for");
         assert!(pick(&mut m, 0).is_empty());
         let moved = lab.replace("\"ssh\", ", "\"other\", ");
         m.update(Action::SettingsRead { text: moved, written: false });
         assert_eq!(m.hosts.clones, [repo("app")]);
         assert!(matches!(shell(&mut m, done(Ok(())))[..], [Effect::Failed { .. }]));
+        // What landed goes with its worker.
+        assert_eq!(m.hosts.cloned, Some((id, vec!["app".into()])));
+        let worker = m.workers[0].id;
+        m.remove_worker(worker, &mut Vec::new());
+        assert_eq!(m.hosts.cloned, None);
     }
 
     #[test]
@@ -2352,7 +3912,13 @@ pub(super) mod tests {
         let mut m = Model::default();
         let pane = m.home_tab("Sign in to Claude", crate::Kind::Terminal, &mut Vec::new());
         let host = HostId { provider: "lab".into(), id: "up".into() };
-        let signing = Some(crate::hosts::Signing { pane, host, login: Login::Claude, code: None, failed: false });
+        let signing = Some(crate::hosts::Signing {
+            pane,
+            host,
+            login: Login::Runner(RunnerId::Claude),
+            code: None,
+            failed: false,
+        });
         m.hosts.signing = signing.clone();
         let off = Features::all().with(Feature::Workers, false);
         m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
@@ -2455,6 +4021,7 @@ pub(super) mod tests {
         m.starting.push((Subject::Task(id), None));
         m.update(Action::AgentStarted { task: Subject::Task(id), session: None, at: 1 }.sent_by(Origin::System));
         assert_eq!(m.tasks.get(id).and_then(|t| t.machine), None);
+        assert_eq!(m.chat(&Subject::Task(id)).expect("its chat").transcript.there, None, "its pictures are this Mac's");
     }
 
     /// All of a machine given to its agents: asked in its row, the user's alone; its greeting says it took.
@@ -2471,17 +4038,51 @@ pub(super) mod tests {
         m.update(Action::HostsSaid { provider: "lab".into(), by, result: Ok(vec![host]) }.sent_by(Origin::System));
         m.workers.push(Worker { host: Some(id.clone()), ..atlas() });
         let menu = |m: &Model| m.menu_items(&MenuOf::Host(id.clone()));
-        assert_eq!(menu(&m), [Item::AddRepo, Item::Variables, Item::SetUpAgain, Item::FullAccess, Item::RemoveMachine]);
-        let full = HostAsk::Access(id.clone(), true);
+        assert_eq!(
+            menu(&m),
+            [
+                Item::MachineTask,
+                Item::Terminal,
+                Item::Variables,
+                Item::MachineMemory,
+                Item::SetUpAgain,
+                Item::RemoveMachine
+            ]
+        );
+        let to = |access| HostAsk::Access(id.clone(), RunnerId::Claude, access);
+        let full = to(Access::Full);
         let yes = Action::HostDo { ask: full.clone() };
         m.update(Action::ToggleSection { section: crate::model::Section::Machines });
         assert!(m.update(yes.clone().sent_by(Origin::User)).is_empty(), "never unasked");
         m.update(Action::HostAsk { ask: Some(full.clone()) }.sent_by(Origin::Socket));
         assert_eq!(m.hosts.asked, None, "the user's alone");
-        m.update(Action::HostAsk { ask: Some(full.clone()) }.sent_by(Origin::User));
+        // Codex is not there: nothing to ask of it.
+        assert!(!m.host_levels(&id, RunnerId::Codex));
+        // Its row's menu: the one it has checked, Full access asked first, Auto not.
+        let levels = |m: &mut Model, at| {
+            let row = MenuOf::Access(id.clone(), RunnerId::Claude);
+            m.update(Action::RowMenu { row, dots: None, keys: false }.sent_by(Origin::User));
+            let (_, items) = m.row_menu().expect("its menu");
+            let labels: Vec<String> = items.iter().map(|item| m.menu_label(*item)).collect();
+            (labels, m.update(Action::RowMenuChoose { index: Some(at) }.sent_by(Origin::User)))
+        };
+        let (labels, none) = levels(&mut m, 0);
+        assert_eq!(labels, ["✓ Ask first", "Auto", "Full access…"]);
+        assert!(none.is_empty() && m.hosts.asked.is_none(), "it has that");
+        let (_, auto) = levels(&mut m, 1);
+        let given = |access| Effect::HostAccess { host: id.clone(), runner: RunnerId::Claude, access };
+        assert_eq!(auto, [given(Access::Auto)]);
+        m.update(Action::HostDone { ask: to(Access::Auto), result: Ok(()) }.sent_by(Origin::System));
+        assert!(levels(&mut m, 2).1.is_empty(), "asked first");
+        assert_eq!(m.hosts.asked, Some(full.clone()));
         assert!(menu(&m).is_empty(), "its question shows");
         assert!(m.update(yes.clone().sent_by(Origin::Socket)).is_empty());
-        assert_eq!(m.update(yes.sent_by(Origin::User)), [Effect::HostAccess { host: id.clone(), full: true }]);
+        // The level it has is none to change to, nor auto on an older worker.
+        assert!(m.host_may(&to(Access::Auto)) && !m.host_may(&to(Access::Ask)));
+        m.workers[0].levels = false;
+        assert!(!m.host_may(&to(Access::Auto)) && m.host_may(&full));
+        m.workers[0].levels = true;
+        assert_eq!(m.update(yes.sent_by(Origin::User)), [given(Access::Full)]);
         assert!(!m.host_clones(&id) && !m.host_may(&HostAsk::Connect(id.clone())), "one change at a time");
         let done = |result| Action::HostDone { ask: full.clone(), result }.sent_by(Origin::System);
         m.update(done(Err("no".into())));
@@ -2489,13 +4090,15 @@ pub(super) mod tests {
         // No repository: refused before, its home after.
         let unfit = |m: &Model| m.worker_takes(&m.workers[0], None, None);
         assert!(unfit(&m).is_err());
-        let hello = |full: bool| {
+        let hello = |access: Access| {
             let said = Said::Hello {
                 os: Os::Linux,
                 arch: "x86_64".into(),
                 runners: vec![RunnerId::Claude],
                 aliases: vec!["app".into()],
-                full,
+                access: [(RunnerId::Claude, access)].into(),
+                levels: true,
+                raises: None,
                 policy_rev: 2,
                 offline_limit: 0,
                 moves: true,
@@ -2504,12 +4107,37 @@ pub(super) mod tests {
             };
             Action::WorkerSaid { worker: WorkerId(9), said }.sent_by(Origin::Worker(WorkerId(9)))
         };
-        m.update(hello(true));
+        m.update(hello(Access::Auto));
+        assert!(unfit(&m).is_err(), "auto has no home folder");
+        // Less than now stops its tasks: asked too.
+        assert!(levels(&mut m, 0).1.is_empty());
+        assert_eq!(m.hosts.asked.take(), Some(to(Access::Ask)));
+        m.update(hello(Access::Full));
+        // Lowered there while the question of less shows: it is more now, so the question goes.
+        m.update(Action::HostAsk { ask: Some(to(Access::Auto)) }.sent_by(Origin::User));
+        assert_eq!(m.hosts.asked, Some(to(Access::Auto)));
+        m.update(hello(Access::Ask));
+        assert_eq!(m.hosts.asked, None);
+        m.update(hello(Access::Full));
+        let codex = crate::workers::Ask { runner: Some(RunnerId::Codex), ..Default::default() };
+        m.workers[0].runners.push(RunnerId::Codex);
+        assert!(workers::unfit(&m.workers[0], &codex).is_some(), "one runner's home is not another's");
+        m.workers[0].runners.pop();
         let w = &m.workers[0];
-        assert_eq!((w.full, w.folders, &w.aliases[..]), (true, 1, &["app".to_string()][..]));
+        assert_eq!((w.full(), w.folders, &w.aliases[..]), (true, 1, &["app".to_string()][..]));
         assert_eq!(
             (unfit(&m), menu(&m)),
-            (Ok(()), vec![Item::AddRepo, Item::Variables, Item::SetUpAgain, Item::AskFirst, Item::RemoveMachine])
+            (
+                Ok(()),
+                vec![
+                    Item::MachineTask,
+                    Item::Terminal,
+                    Item::Variables,
+                    Item::MachineMemory,
+                    Item::SetUpAgain,
+                    Item::RemoveMachine
+                ]
+            )
         );
         for (line, alias) in [("look around %atlas", "~"), ("fix it %atlas >app", "app")] {
             m.update(Action::OpenCompose { text: line.into() });
@@ -2539,12 +4167,12 @@ pub(super) mod tests {
             assert_eq!(m.tasks.get(task).and_then(|t| t.alias.as_deref()), alias);
         }
         m.update(Action::ToggleSection { section: crate::model::Section::Machines });
-        m.update(hello(false));
+        m.update(hello(Access::Ask));
         assert!(unfit(&m).is_err() && !m.workers[0].shares("~"), "taken back");
         // Picked before it said so: its home once it does.
         m.update(Action::TaskMachine { task, machine: Some(WorkerId(9)) }.sent_by(Origin::User));
         assert_eq!(m.tasks.get(task).and_then(|t| t.alias.as_deref()), None);
-        m.update(hello(true));
+        m.update(hello(Access::Full));
         assert_eq!(m.tasks.get(task).and_then(|t| t.alias.as_deref()), Some("~"));
     }
 
@@ -2614,7 +4242,7 @@ pub(super) mod tests {
         let line = "what is here %atlas >app";
         assert_eq!(submit(&mut m, line), kept("atlas has no app: pick >spike, >hello", line));
         let line = "what is here %atlas >hello @codex";
-        assert_eq!(submit(&mut m, line), kept("atlas does not run codex: pick another agent or machine", line));
+        assert_eq!(submit(&mut m, line), kept("atlas has no codex: pick another agent or machine", line));
         m.workers[0].aliases.clear();
         m.workers[0].folders = 0;
         let line = "what is here %atlas";
@@ -2718,7 +4346,24 @@ pub(super) mod tests {
         assert_eq!((m.tasks.list.len(), m.tasks.list[0].machine), (1, None), "this Mac, as the user picked");
     }
 
-    /// ⋯ on a machine's row is a menu as every row's: Remove… and Delete… ask, and only their yes does it.
+    /// Memory in a machine's menu opens its notes, made first with their heading: the user's alone.
+    #[test]
+    fn a_machines_memory_opens_for_the_user_alone() {
+        let mut m = paired();
+        m.update(Action::SetSavedAgents { saved: Vec::new(), dir: Some("/h/agents".into()) }.sent_by(Origin::System));
+        m.update(Action::ToggleSection { section: crate::model::Section::Machines });
+        let row = MenuOf::Machine(WorkerId(9));
+        m.update(Action::RowMenu { row, dots: None, keys: false }.sent_by(Origin::User));
+        assert_eq!(m.row_menu().unwrap().1[1], Item::MachineMemory);
+        let path = "/h/machines/atlas.md".to_string();
+        let seed = Effect::AgentSeed { path: path.clone(), text: crate::memory::seed("atlas") };
+        let pick = Action::RowMenuChoose { index: Some(1) };
+        assert!(!m.update(pick.clone().sent_by(Origin::Socket)).contains(&seed), "a client's pick opens none");
+        assert!(m.update(pick.sent_by(Origin::User)).contains(&seed));
+        assert!(m.panes.iter().any(|pane| pane.kind == crate::Kind::File { path: path.clone() }));
+    }
+
+    /// ⋯ on a machine's row is a menu as every row's: Unpair… and Delete machine… ask, and only their yes does it.
     #[test]
     fn a_machines_menu_asks_before_it_removes_or_deletes() {
         let mut m = paired();
@@ -2730,8 +4375,11 @@ pub(super) mod tests {
         assert_eq!(menu(&mut m, &of, Origin::User), None, "Machines is not on show");
         m.update(Action::ToggleSection { section: crate::model::Section::Machines });
         assert_eq!(menu(&mut m, &of, Origin::Socket), None, "the user's alone");
-        assert_eq!(menu(&mut m, &of, Origin::User), Some(vec![Item::RemoveMachine]));
-        m.update(Action::RowMenuChoose { index: Some(0) });
+        assert_eq!(
+            menu(&mut m, &of, Origin::User),
+            Some(vec![Item::MachineTask, Item::MachineMemory, Item::RemoveMachine])
+        );
+        m.update(Action::RowMenuChoose { index: Some(2) });
         let asked = Some(HostAsk::Remove(WorkerId(9)));
         assert_eq!((&m.hosts.asked, m.workers.len()), (&asked, 1), "asked");
         assert_eq!(menu(&mut m, &of, Origin::User), None, "its question shows: no menu over it");
@@ -2779,6 +4427,20 @@ pub(super) mod tests {
         assert!(m.tasks.list.is_empty());
     }
 
+    /// One runner given all of a machine takes no folder from another's task.
+    #[test]
+    fn a_folder_is_guessed_by_the_tasks_own_runner() {
+        let mut m = paired();
+        m.workers[0].runners.push(RunnerId::Codex);
+        m.workers[0].access = [(RunnerId::Codex, Access::Full)].into();
+        m.update(Action::OpenCompose { text: "fix it %atlas".into() });
+        assert_eq!(m.compose_draft().and_then(|d| d.repo).as_deref(), Some("app"));
+        m.workers[0].access = [(RunnerId::Claude, Access::Full)].into();
+        assert_eq!(m.compose_draft().and_then(|d| d.repo), None, "its home");
+        m.update(Action::ComposeSubmit { open: true });
+        assert_eq!(m.tasks.list.last().and_then(|t| t.alias.as_deref()), Some("~"));
+    }
+
     /// Picked, then removed in Machines: said, never this Mac by itself.
     #[test]
     fn a_picked_machine_that_was_removed_is_not_this_mac() {
@@ -2795,6 +4457,77 @@ pub(super) mod tests {
         m.update(Action::ComposeSubmit { open: true });
         assert_eq!((m.tasks.list.len(), m.tasks.list[0].machine), (1, None));
         assert!(!m.tag_keys().any(|(key, _)| key == "%"), "none paired");
+    }
+
+    /// `?` on a machine: its agent's level there, or one for this task alone, the user's own pick.
+    #[test]
+    fn a_task_on_a_machine_may_have_a_level_of_its_own() {
+        let mut m = paired();
+        let open = |m: &mut Model, line: &str| {
+            m.update(Action::CloseCompose);
+            m.update(Action::OpenCompose { text: line.into() });
+        };
+        let line = "fix it %atlas >app";
+        open(&mut m, line);
+        assert!(!m.compose_pickers().contains(&'?'), "an older worker has none");
+        let shown = |m: &mut Model, raises| {
+            m.workers[0].raises = Some(raises);
+            m.update(Action::ComposePicker { mark: Some('?') });
+            let menu = m.picker_menu().expect("open");
+            let rows: Vec<String> = menu.rows.iter().map(|row| row.name.clone()).collect();
+            m.update(Action::ComposePicker { mark: Some('?') });
+            rows
+        };
+        assert_eq!(shown(&mut m, false), ["default · ask first", "ask first"]);
+        assert_eq!(shown(&mut m, true), ["default · ask first", "ask first", "auto", "full access"]);
+        let pick = |m: &mut Model, name: &str| m.update(Action::ComposePick { mark: '?', name: Some(name.into()) });
+        // A client's pick is none.
+        m.update(Action::ComposePick { mark: '?', name: Some("full access".into()) }.sent_by(Origin::Socket));
+        assert_eq!(m.compose_picked.access, None);
+        pick(&mut m, "full access");
+        // Taken back there since: said, never started at another.
+        m.workers[0].raises = Some(false);
+        m.update(Action::ComposeSubmit { open: true });
+        let said = "atlas cannot give a task full access of its own: pick its default";
+        assert_eq!((m.tasks.list.len(), m.compose_note()), (0, Some(said)));
+        m.workers[0].raises = Some(true);
+        m.update(Action::ComposeSubmit { open: true });
+        let last = |m: &Model| m.tasks.list.last().map(|task| (task.machine, task.access));
+        assert_eq!(last(&m), Some((Some(WorkerId(9)), Some(Access::Full))));
+        // The next has its agent's again.
+        open(&mut m, line);
+        m.update(Action::ComposeSubmit { open: true });
+        assert_eq!(last(&m), Some((Some(WorkerId(9)), None)));
+        // The home folder is full access's.
+        m.workers[0].access = [(RunnerId::Claude, Access::Full)].into();
+        open(&mut m, "look around %atlas");
+        pick(&mut m, "ask first");
+        m.update(Action::ComposeSubmit { open: true });
+        assert_eq!(m.compose_note(), Some("atlas runs ask first in a shared folder alone: name one"));
+        // Moved elsewhere: more was for that machine, less stays.
+        let id = m.tasks.list.last().unwrap().id;
+        for (access, kept) in [(Access::Full, None), (Access::Ask, Some(Access::Ask))] {
+            m.tasks.set_machine(id, Some(WorkerId(9)));
+            m.tasks.set_access(id, Some(access));
+            m.tasks.set_machine(id, Some(WorkerId(10)));
+            assert_eq!(m.tasks.get(id).unwrap().access, kept);
+        }
+    }
+
+    /// Its file never has more than was picked, nor gives more than its agent's level.
+    #[test]
+    fn a_tasks_file_only_ever_asks() {
+        let read = |access| {
+            let mut m = paired();
+            m.update(Action::OpenCompose { text: "fix it".into() });
+            m.update(Action::ComposeSubmit { open: true });
+            let mut task = m.tasks.list.pop().expect("filed");
+            task.access = access;
+            let text = serde_json::to_string(&task).unwrap();
+            serde_json::from_str::<crate::tasks::Task>(&text).unwrap().access
+        };
+        assert_eq!([None, Some(Access::Full)].map(read), [None, None]);
+        assert_eq!([Access::Ask, Access::Auto].map(|a| read(Some(a))), [Some(Access::Ask); 2]);
     }
 
     /// The quick note's ⌘↵ starts it, so it says why too; a routine's line is written here, whatever it names.
@@ -2942,7 +4675,9 @@ pub(super) mod tests {
         m.update(said(Said::Vitals(busy)));
         let aliases = vec!["app".into(), "/etc".into(), "a b".into(), "x".repeat(MAX_TAG + 1)];
         let hello = Said::Hello {
-            full: false,
+            access: Default::default(),
+            levels: true,
+            raises: None,
             os: Os::Windows,
             arch: "x".into(),
             runners: vec![],
@@ -2989,6 +4724,7 @@ pub(super) mod tests {
             seed: 0,
             refused: Vec::new(),
             from: None,
+            with: Vec::new(),
             tail: String::new(),
             why: None,
             there: false,
@@ -3013,7 +4749,7 @@ pub(super) mod tests {
             modified: 1,
             front: Front { links, ..Default::default() },
         };
-        let set = Action::SetProjects { on: true, listed: vec![project], areas: vec![], ideas: None };
+        let set = Action::SetProjects { unread: false, on: true, listed: vec![project], areas: vec![], ideas: None };
         m.update(set.sent_by(Origin::System));
         m.update(Action::OpenCompose { text: "fix zoom >app %atlas".into() });
         m.put_compose_aside();
@@ -3022,5 +4758,389 @@ pub(super) mod tests {
         let of = (draft.repo.as_deref(), draft.machine.as_deref(), draft.project.as_deref());
         assert_eq!(of, (Some("app"), Some("atlas"), Some("sync")));
         assert_eq!(m.compose_line().map(String::as_str), Some("fix zoom >app %atlas"));
+    }
+
+    #[test]
+    fn a_machines_new_task_opens_the_box_with_it_picked_for_the_user_alone() {
+        let mut m = paired();
+        m.update(Action::ToggleSection { section: crate::model::Section::Machines });
+        let open = Action::MachineNewTask { worker: WorkerId(9) };
+        for origin in [Origin::Socket, Origin::System] {
+            m.update(open.clone().sent_by(origin));
+            assert_eq!(m.compose_line(), None);
+        }
+        let row = crate::row_menu::MenuOf::Machine(WorkerId(9));
+        assert_eq!(m.menu_items(&row)[0], crate::row_menu::Item::MachineTask);
+        m.update(Action::RowMenu { row, dots: None, keys: false });
+        m.update(Action::RowMenuChoose { index: Some(0) });
+        assert_eq!(m.compose_line().map(String::as_str), Some(""));
+        assert_eq!(m.compose_picked.machine.as_deref(), Some("atlas"));
+        // One gone since: nothing opens.
+        m.update(Action::ComposeEscape);
+        m.update(Action::MachineNewTask { worker: WorkerId(7) });
+        assert_eq!(m.compose_line(), None);
+        // A line kept in the box keeps its words; the machine is the row's, not the one it named.
+        let second = Worker { id: WorkerId(8), name: "birch".into(), ..atlas() };
+        m.update(Action::WorkerPaired { worker: second }.sent_by(Origin::User));
+        m.update(Action::OpenCompose { text: "fix zoom %birch".into() });
+        m.put_compose_aside();
+        m.update(open);
+        let draft = m.compose_draft().unwrap();
+        assert_eq!((draft.title.as_str(), draft.machine.as_deref()), ("fix zoom", Some("atlas")));
+        // The box open: another machine's button picks that one, the words kept.
+        m.update(Action::MachineNewTask { worker: WorkerId(8) });
+        let draft = m.compose_draft().unwrap();
+        assert_eq!((draft.title.as_str(), draft.machine.as_deref()), ("fix zoom", Some("birch")));
+        // Being deleted: no button, no box.
+        m.update(Action::ComposeEscape);
+        let going = crate::hosts::HostId { provider: "lab".into(), id: "up".into() };
+        (m.workers[0].host, m.hosts.deleting) = (Some(going.clone()), Some(going));
+        let gone = m.workers[0].id;
+        assert!(!m.takes_new_task(gone));
+        m.update(Action::MachineNewTask { worker: gone });
+        assert_eq!(m.compose_line(), None);
+    }
+
+    /// The Machine view's +: as a machine's New task…, and this Mac's takes a kept line back here.
+    #[test]
+    fn a_machine_groups_plus_picks_that_machine_or_this_mac() {
+        let mut m = paired();
+        let plus =
+            |group: Option<&str>| Action::GroupNewTask { view: TasksView::Machine, group: group.map(Into::into) };
+        m.update(Action::OpenCompose { text: "fix zoom".into() });
+        m.update(plus(Some("atlas")));
+        let of = |m: &Model| m.compose_draft().map(|draft| (draft.title, draft.machine));
+        assert_eq!(of(&m), Some(("fix zoom".into(), Some("atlas".into()))));
+        m.update(plus(None));
+        assert_eq!(of(&m), Some(("fix zoom".into(), None)));
+        // A removed machine takes none: no +, no box.
+        m.update(Action::ComposeEscape);
+        let gone = "a removed machine";
+        let takes = |group| m.group_takes_task(TasksView::Machine, group);
+        assert_eq!((takes(None), takes(Some("atlas")), takes(Some(gone))), (true, true, false));
+        m.update(plus(Some(gone)));
+        assert_eq!(m.compose_line(), None);
+    }
+
+    /// A routine's draft runs on no machine: a machine's New task… keeps it, for a box of its own.
+    #[test]
+    fn a_machines_new_task_leaves_a_kept_routines_draft_for_later() {
+        let mut m = paired();
+        let set = Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() };
+        m.update(set.sent_by(Origin::System));
+        m.update(Action::RoutineNew);
+        m.compose = Some(crate::model::Field::lines_of("every monday", 100));
+        let line = m.compose_line().cloned().unwrap();
+        assert!(m.compose_routine && !line.is_empty(), "{line}");
+        m.put_compose_aside();
+        m.update(Action::MachineNewTask { worker: WorkerId(9) });
+        assert_eq!((m.compose_routine, m.compose_picked.machine.as_deref()), (false, Some("atlas")));
+        // The task's own line put aside keeps the routine's under it.
+        m.compose = Some(crate::model::Field::lines_of("tidy", 100));
+        m.put_compose_aside();
+        m.update(Action::OpenCompose { text: String::new() });
+        assert_eq!((m.compose_line().map(String::as_str), m.compose_routine), (Some("tidy"), false));
+        m.update(Action::ComposeEscape);
+        m.update(Action::OpenCompose { text: String::new() });
+        assert_eq!((m.compose_line(), m.compose_routine), (Some(&line), true));
+    }
+
+    /// Nor is a new app's lost under the task a group's + began.
+    #[test]
+    fn a_groups_plus_leaves_a_kept_apps_draft_for_later() {
+        let mut m = paired();
+        m.update(Action::SetApplets { on: true, listed: vec![] }.sent_by(Origin::System));
+        m.update(Action::AppletNew);
+        assert!(m.compose_applet);
+        m.compose = Some(crate::model::Field::lines_of("a timer", 100));
+        m.update(Action::GroupNewTask { view: TasksView::Machine, group: None });
+        assert!(!m.compose_applet && m.compose_line().is_some_and(|line| line.is_empty()));
+        m.compose = Some(crate::model::Field::lines_of("tidy", 100));
+        m.put_compose_aside();
+        m.update(Action::OpenCompose { text: String::new() });
+        m.update(Action::ComposeEscape);
+        m.update(Action::OpenCompose { text: String::new() });
+        assert_eq!((m.compose_line().map(String::as_str), m.compose_applet), (Some("a timer"), true));
+    }
+
+    fn group_plus(view: TasksView, group: Option<&str>) -> Action {
+        Action::GroupNewTask { view, group: group.map(Into::into) }
+    }
+
+    /// Notes that each link a repository: `alpha` app, `beta` web.
+    fn linked(m: &mut Model) {
+        use crate::note_front::{Front, NoteLink, To};
+        m.repos = vec![repo("app"), repo("web"), repo("zed")];
+        let project = |name: &str, folder: &str| crate::projects::Project {
+            path: format!("/n/projects/{name}"),
+            title: name.into(),
+            note: None,
+            modified: 1,
+            front: Front {
+                links: vec![NoteLink { text: folder.into(), place: To::Folder(folder.into()) }],
+                ..Default::default()
+            },
+        };
+        let listed = vec![project("alpha", "/code/app"), project("beta", "/code/web")];
+        let set = Action::SetProjects { unread: false, on: true, listed, areas: vec![], ideas: None };
+        m.update(set.sent_by(Origin::System));
+    }
+
+    /// The repository a group's + brought goes with the next group's; one the user picked stays.
+    #[test]
+    fn a_groups_plus_takes_the_last_groups_repository_away_not_the_users() {
+        let plus = |group| group_plus(TasksView::Project, group);
+        let mut m = Model::default();
+        linked(&mut m);
+        let of = |m: &Model| m.compose_draft().map(|draft| (draft.project, draft.repo)).unwrap();
+        let is = |project: &str, repo: &str| (Some(project.to_string()), Some(repo.to_string()));
+        m.update(plus(Some("alpha")));
+        assert_eq!(of(&m), is("alpha", "app"));
+        m.update(plus(Some("beta")));
+        assert_eq!(of(&m), is("beta", "web"), "the box still open");
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("fix zoom".into()) });
+        m.put_compose_aside();
+        m.update(plus(Some("alpha")));
+        assert_eq!(of(&m), is("alpha", "app"), "kept with words");
+        m.update(plus(Some("zed")));
+        m.update(plus(Some("beta")));
+        assert_eq!(of(&m), is("beta", "web"), "a repository's group before");
+        m.update(plus(None));
+        m.update(plus(Some("alpha")));
+        assert_eq!(of(&m), is("alpha", "app"), "no project before");
+        m.update(Action::ComposePick { mark: '>', name: Some("zed".into()) });
+        m.update(plus(Some("beta")));
+        assert_eq!(of(&m), is("beta", "zed"), "the user's own pick");
+        m.update(plus(Some("zed")));
+        m.update(plus(Some("beta")));
+        assert_eq!(of(&m), is("beta", "zed"), "still theirs, its group's + pressed too");
+        // Typed, or picked by its path.
+        for (text, path) in [("fix zoom >zed", None), ("fix zoom", Some("/code/zed"))] {
+            (m.compose, m.compose_kept) = (None, None);
+            m.update(Action::OpenCompose { text: text.into() });
+            if let Some(path) = path {
+                m.update(Action::ComposePick { mark: '>', name: Some(path.into()) });
+            }
+            m.update(plus(Some("zed")));
+            m.update(plus(Some("beta")));
+            assert_eq!(of(&m), is("beta", "zed"), "{text} {path:?}");
+        }
+    }
+
+    /// Two groups but for an accented capital; and a folder taken in the repository a + brought is the user's.
+    #[test]
+    fn a_groups_plus_takes_its_own_spelling_and_leaves_a_folder_taken() {
+        let plus = |group| group_plus(TasksView::Project, Some(group));
+        let mut m = Model::default();
+        linked(&mut m);
+        for name in ["Équipe", "Équipe", "équipe"] {
+            let id = m.file("a task".into(), 3, crate::tasks::State::Captured);
+            m.tasks.tag(id, Some(name.into()), None);
+        }
+        m.update(plus("équipe"));
+        assert_eq!(m.compose_draft().unwrap().project.as_deref(), Some("équipe"));
+        m.update(plus("alpha"));
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("fix ./src/".into()) });
+        let (typed, place) = ("./src/".into(), "/code/app/src".into());
+        m.compose_folder = Some(super::super::Taken { typed, place, repo: Some("/code/app".into()) });
+        assert_eq!(m.compose_folder(), Some("./src/"));
+        m.update(plus("beta"));
+        let project = m.compose_draft().unwrap().project;
+        assert_eq!((m.compose_folder(), project.as_deref()), (Some("./src/"), Some("beta")));
+        // Given up, its repository goes with the next +.
+        m.compose_folder = None;
+        m.update(plus("beta"));
+        assert_eq!(m.compose_draft().unwrap().repo.as_deref(), Some("web"));
+        // One taken in another repository does not hold it.
+        let (typed, place) = ("./src/".into(), "/code/zed/src".into());
+        m.compose_folder = Some(super::super::Taken { typed, place, repo: Some("/code/zed".into()) });
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert(" >zed ".into()) });
+        assert_eq!(m.compose_folder(), Some("./src/"));
+        m.update(plus("alpha"));
+        assert_eq!(m.compose_picked.repo, None, "nor is beta's web left under it");
+    }
+
+    /// "This checkout" of the repository a + brought goes with it: the next one's is not the workspace's own.
+    #[test]
+    fn a_groups_plus_after_this_checkout_brings_its_own_repository() {
+        let mut m = Model::default();
+        linked(&mut m);
+        m.repo_dirs.worktrees = Some("/wt".into());
+        m.update(group_plus(TasksView::Project, Some("alpha")));
+        m.compose_worktree = false;
+        m.update(group_plus(TasksView::Project, Some("beta")));
+        assert_eq!((m.compose_draft().unwrap().repo.as_deref(), m.compose_worktree), (Some("web"), true));
+        // "This workspace", with no folder for worktrees, is no checkout of it.
+        m.repo_dirs.worktrees = None;
+        m.compose_worktree = false;
+        m.update(group_plus(TasksView::Project, Some("alpha")));
+        assert!(!m.compose_worktree);
+        (m.repo_dirs.worktrees, m.compose_worktree) = (Some("/wt".into()), true);
+        // Of one typed over it, it is the user's.
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("fix zoom >zed".into()) });
+        m.compose_worktree = false;
+        m.update(group_plus(TasksView::Project, Some("alpha")));
+        assert_eq!((m.compose_draft().unwrap().repo.as_deref(), m.compose_worktree), (Some("zed"), false));
+    }
+
+    /// A folder taken by its whole path holds the repository it is in, as `./src/` does.
+    #[test]
+    fn a_groups_plus_leaves_a_folder_taken_by_its_whole_path_in_its_repository() {
+        let mut m = Model::default();
+        linked(&mut m);
+        m.update(group_plus(TasksView::Project, Some("alpha")));
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("fix /code/app/src/".into()) });
+        let (typed, place) = ("/code/app/src/".into(), "/code/app/src".into());
+        m.compose_folder = Some(super::super::Taken { typed, place, repo: None });
+        assert!(m.compose_folder().is_some());
+        m.update(group_plus(TasksView::Project, Some("beta")));
+        assert_eq!(m.compose_draft().unwrap().repo.as_deref(), Some("app"));
+    }
+
+    /// Typed over what a group's + brought, a repository is the user's; a machine's one folder never is.
+    #[test]
+    fn a_groups_plus_knows_the_users_repository_from_a_groups_and_a_machines() {
+        let plus = |group| group_plus(TasksView::Project, Some(group));
+        let repo = |m: &Model| m.compose_draft().unwrap().repo;
+        let mut m = paired();
+        linked(&mut m);
+        m.update(plus("alpha"));
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("fix zoom >zed".into()) });
+        m.update(plus("zed"));
+        m.update(plus("beta"));
+        assert_eq!(repo(&m).as_deref(), Some("zed"));
+        (m.compose, m.compose_kept) = (None, None);
+        m.update(Action::OpenCompose { text: "fix zoom %atlas".into() });
+        assert_eq!(repo(&m).as_deref(), Some("app"), "atlas's one folder");
+        m.update(plus("app"));
+        m.update(Action::ComposePick { mark: '%', name: None });
+        m.update(plus("beta"));
+        assert_eq!(repo(&m).as_deref(), Some("web"));
+    }
+
+    /// No project: nor the one folder a kept machine would give it, which is a group's.
+    #[test]
+    fn the_no_project_plus_leaves_a_machine_that_has_one_folder() {
+        let mut m = paired();
+        m.repos.push(repo("app"));
+        m.update(Action::OpenCompose { text: "fix zoom %atlas".into() });
+        assert_eq!(m.compose_draft().unwrap().repo.as_deref(), Some("app"));
+        m.update(group_plus(TasksView::Project, None));
+        let draft = m.compose_draft().unwrap();
+        assert_eq!((draft.title.as_str(), draft.machine, draft.repo), ("fix zoom", None, None));
+        // A folder of no repository listed here is in no group: the machine stays.
+        m.repos.clear();
+        m.update(Action::ComposePick { mark: '%', name: Some("atlas".into()) });
+        m.update(group_plus(TasksView::Project, None));
+        assert_eq!(m.compose_draft().unwrap().machine.as_deref(), Some("atlas"));
+    }
+
+    /// A path read in the last group's repository is not this one's.
+    #[test]
+    fn a_groups_plus_reads_the_lines_paths_again() {
+        let mut m = Model::default();
+        linked(&mut m);
+        m.update(group_plus(TasksView::Project, Some("app")));
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("fix ./README.md".into()) });
+        m.known_line = Some("fix ./README.md".into());
+        let id = m.file("a task".into(), 3, crate::tasks::State::Captured);
+        m.tasks.tag(id, Some("gamma".into()), None);
+        m.update(group_plus(TasksView::Project, Some("gamma")));
+        assert_eq!(m.known_line, None);
+        // Another group of the same repository: as read, for the shell does not read it again.
+        m.update(group_plus(TasksView::Project, Some("app")));
+        m.known_line = Some("fix ./README.md".into());
+        m.update(group_plus(TasksView::Project, Some("alpha")));
+        assert_eq!((m.compose_repo().as_deref(), m.known_line.is_some()), (Some("/code/app"), true));
+    }
+
+    /// A pick the machine refuses takes no tag off: the repository's + comes to this Mac for it.
+    #[test]
+    fn a_repositorys_plus_again_wins_over_a_folder_typed_for_a_machine() {
+        let mut m = paired();
+        m.repos.push(repo("only-here"));
+        let plus = Action::RepoNewTask { path: "/code/only-here".into(), axis: None };
+        m.update(plus.clone());
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("fix zoom %atlas >app".into()) });
+        assert!(!m.pick_over('>', Some("only-here".into())));
+        assert_eq!(m.compose_line().map(String::as_str), Some("fix zoom %atlas >app"), "refused: as it was");
+        m.update(plus);
+        let draft = m.compose_draft().unwrap();
+        let of = (draft.title.as_str(), draft.machine.as_deref(), draft.repo.as_deref());
+        assert_eq!(of, ("fix zoom", None, Some("only-here")));
+    }
+
+    /// A new app with a name and no words yet, over a task's kept line: neither is lost, the last one first.
+    #[test]
+    fn a_groups_plus_keeps_a_named_app_and_the_task_put_aside() {
+        let mut m = paired();
+        m.update(Action::SetApplets { on: true, listed: vec![] }.sent_by(Origin::System));
+        m.update(Action::OpenCompose { text: "fix zoom".into() });
+        m.put_compose_aside();
+        m.update(Action::AppletNew);
+        m.compose_name = "Tea".into();
+        m.update(group_plus(TasksView::Machine, None));
+        assert!(!m.compose_applet);
+        let mut kept = Vec::new();
+        m.update(Action::ComposeEscape);
+        while m.compose_kept.is_some() {
+            m.update(Action::OpenCompose { text: String::new() });
+            kept.push((m.compose_line().cloned().unwrap(), m.compose_applet, m.compose_name.to_string()));
+            m.compose = None;
+        }
+        assert_eq!(kept, [(String::new(), true, "Tea".into()), ("fix zoom".into(), false, String::new())]);
+    }
+
+    /// Projects' + opens a task's box too: an app's draft kept is not made the project's.
+    #[test]
+    fn a_projects_plus_leaves_a_kept_apps_draft_for_later() {
+        let mut m = Model::default();
+        linked(&mut m);
+        m.update(Action::SetApplets { on: true, listed: vec![] }.sent_by(Origin::System));
+        m.update(Action::AppletNew);
+        m.compose = Some(crate::model::Field::lines_of("a timer", 100));
+        m.put_compose_aside();
+        m.update(Action::ProjectNewTask { path: "/n/projects/alpha".into() });
+        let draft = m.compose_draft().unwrap();
+        assert_eq!(
+            (m.compose_applet, draft.project.as_deref(), draft.repo.as_deref()),
+            (false, Some("alpha"), Some("app"))
+        );
+        m.update(Action::ComposeEscape);
+        m.compose = None;
+        m.update(Action::OpenCompose { text: String::new() });
+        assert_eq!((m.compose_line().map(String::as_str), m.compose_applet), (Some("a timer"), true));
+    }
+
+    /// A repository's + in an open box: its task is there, whatever the draft was for.
+    #[test]
+    fn a_repositorys_plus_wins_over_the_drafts_kind_folder_and_machine() {
+        let plus = || Action::RepoNewTask { path: "/code/only-here".into(), axis: None };
+        let mut m = paired();
+        m.repos.push(repo("only-here"));
+        let dir = |m: &Model| m.compose_plan().and_then(|plan| plan.dir);
+        // An app's draft: put aside, a task's box opened.
+        m.update(Action::OpenCompose { text: "a clock".into() });
+        m.compose_applet = true;
+        m.update(plus());
+        assert_eq!((m.compose_applet, m.compose_line().map(String::as_str)), (false, Some("")));
+        assert_eq!(dir(&m).as_deref(), Some("only-here"));
+        m.update(Action::ComposeEscape);
+        // A machine that does not share it: this Mac.
+        m.compose_kept = None;
+        m.update(Action::OpenCompose { text: "fix zoom %atlas >app".into() });
+        assert!(m.box_sends());
+        m.update(plus());
+        let draft = m.compose_draft().unwrap();
+        assert_eq!((draft.title.as_str(), draft.machine.as_deref()), ("fix zoom", None));
+        assert_eq!(dir(&m).as_deref(), Some("only-here"));
+        // A folder taken from the dropdown: its path stays as text.
+        m.update(Action::ComposeEscape);
+        (m.compose, m.compose_kept) = (None, None);
+        m.update(Action::OpenCompose { text: "plan ~/x/".into() });
+        m.compose_folder = Some(super::super::Taken { typed: "~/x/".into(), place: "/x".into(), repo: None });
+        assert_eq!(dir(&m).as_deref(), Some("~/x/"));
+        m.update(plus());
+        assert_eq!((m.compose_line().unwrap().as_str(), dir(&m).as_deref()), ("plan ~/x/", Some("only-here")));
     }
 }

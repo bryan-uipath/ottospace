@@ -2,8 +2,8 @@
 const RM = matchMedia('(prefers-reduced-motion: reduce)'), phone = matchMedia('(max-width:900px)');
 const $ = (q, el = document) => el.querySelector(q), $$ = (q, el = document) => [...el.querySelectorAll(q)];
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-const mainRs = 'crates/ottospace/src/main.rs', inCore = 'crates/ottospace-core/src/', e2e = 'crates/ottospace/tests/e2e.rs';
-// The agents over ottospace's own source. Their tasks are made up.
+const mainRs = 'crates/taloplex/src/main.rs', inCore = 'crates/taloplex-core/src/', e2e = 'crates/taloplex/tests/e2e.rs';
+// The agents over Taloplex's own source. Their tasks are made up.
 const AGENTS = [
   { id: 'NT', name: 'Names on tabs', c: 'var(--t-IdentityTeal)', path: inCore + 'model.rs', st: 'run' },
   { id: 'FS', name: 'Faster smoke run', c: 'var(--t-IdentityPurple)', path: e2e, st: 'run' },

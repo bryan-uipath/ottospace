@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Builds the remote worker for Windows (x86_64) on a Mac or Linux, with Rust's own linker:
+# <target>/x86_64-pc-windows-gnullvm/release/ottospace-worker.exe. Windows' import libraries are the Rust
+# project's (`rust-mingw`, 640 KB), pinned, downloaded once into ~/.cache/ottospace.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+triple=x86_64-pc-windows-gnullvm
+# A new version changes both lines (its .sha256 is beside it on static.rust-lang.org).
+version=1.100.0
+sha256=6a280d6a1800583689190fc50caf4bc713f716879c9e810311bf9a6a7834f6c8
+name="rust-mingw-$version-$triple"
+cache="$HOME/.cache/ottospace"
+libs="$cache/$name/rust-mingw/lib/rustlib/$triple/lib/self-contained"
+if [ ! -f "$libs/libmingw32.a" ]; then
+  mkdir -p "$cache"
+  tmp="$(mktemp -d "$cache/.mingw.XXXXXX")"
+  trap 'rm -rf "$tmp"' EXIT
+  echo "Downloading $name to $cache" >&2
+  curl -fL --retry 3 --proto =https -o "$tmp/libs.tar.xz" "https://static.rust-lang.org/dist/$name.tar.xz"
+  echo "$sha256  $tmp/libs.tar.xz" | shasum -a 256 -c - >/dev/null || { echo "worker-windows: not the pinned libraries" >&2; exit 1; }
+  tar -xf "$tmp/libs.tar.xz" -C "$tmp"
+  rm -rf "${cache:?}/$name"
+  mv "$tmp/$name" "$cache/$name"
+fi
+rustup target add "$triple" >&2
+export CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER=rust-lld
+export CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_RUSTFLAGS="-Lnative=$libs -Clink-self-contained=yes"
+cargo build --release --locked -p ottospace-worker --bin ottospace-worker --target "$triple"

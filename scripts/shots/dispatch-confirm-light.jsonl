@@ -1,0 +1,14 @@
+# An ask that read a brief runs nothing by itself (the web bundle, in our light theme): the command waits on Ask's card (`card`), then ↵ runs
+# it (`done`).
+{"env": {"OTTOSPACE_E2E_WEB": "1", "OTTOSPACE_SAY": "/usr/bin/false", "OTTOSPACE_SAY_WARM": "{ROOT}/kept.sh"}}
+{"write": "home/settings.json", "first": true, "text": "{\"theme\": \"ottospace light\", \"restore_layout\": false}"}
+{"write": "home/tasks/1.json", "first": true, "text": "{\"id\": 1, \"title\": \"Bump the made-up auth crate\", \"state\": \"captured\", \"priority\": 3, \"body\": \"Move the made-up auth crate to 3.1, its tests in a pane beside it.\"}"}
+{"cmd": "split", "kind": "empty"}
+{"cmd": "ask_bar", "text": "set the panes up as the auth crate task wants"}
+{"until": "ask_rects.slip.step", "is": "held"}
+{"settle": 900}
+{"shot": "card"}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"until": "ask_bar.proposal", "is": null}
+{"settle": 900}
+{"shot": "done"}

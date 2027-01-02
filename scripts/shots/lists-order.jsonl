@@ -1,0 +1,49 @@
+# Lists in one order: Routines and Factories list the repositories by name (`api`, `web`: their paths say
+# otherwise), then Global; an app's Where in Repos' order, then Global. A repository's heading in Apps hovers its whole path; the box says its keys.
+{"env": {"OTTOSPACE_E2E_WEB": "1", "OTTOSPACE_FEATURES": "apps,factories", "OTTOSPACE_REPOS": "{ROOT}/a/web:{ROOT}/z/api"}}
+{"write": "home/settings.json", "text": "{\"restore_layout\": false, \"sessions\": false}", "first": true}
+{"write": "a/web/.git/HEAD", "text": "ref: refs/heads/main\n", "first": true}
+{"write": "z/api/.git/HEAD", "text": "ref: refs/heads/main\n", "first": true}
+{"write": "a/web/.ottospace/factories/site.yml", "text": "version: 1\nname: site\n\nstations:\n  fix:\n    agent: worker\n", "first": true}
+{"write": "a/web/.ottospace/routines/site-watch.md", "text": "---\nname: site-watch\nmodel: claude\ntrigger:\n  cron: \"30 7 * * 1-5\"\n---\n\nMade-up body.\n", "first": true}
+{"write": "z/api/.ottospace/factories/server.yml", "text": "version: 1\nname: server\n\nstations:\n  fix:\n    agent: worker\n", "first": true}
+{"write": "z/api/.ottospace/routines/api-watch.md", "text": "---\nname: api-watch\nmodel: claude\ntrigger:\n  cron: \"30 7 * * 1-5\"\n---\n\nMade-up body.\n", "first": true}
+{"write": "home/factories/mine.yml", "text": "version: 1\nname: mine\n\nstations:\n  fix:\n    agent: worker\n", "first": true}
+{"write": "home/routines/digest.md", "text": "---\nname: digest\nmodel: claude\ntrigger:\n  cron: \"30 7 * * 1-5\"\n---\n\nMade-up body.\n", "first": true}
+{"write": "z/api/.ottospace/apps/bench/app.json", "text": "{\"name\": \"Render bench\"}", "first": true}
+{"write": "z/api/.ottospace/apps/bench/index.html", "text": "<h1>Render bench</h1>", "first": true}
+{"write": "home/apps/tea/app.json", "text": "{\"name\": \"Tea timer\"}", "first": true}
+{"write": "home/apps/tea/index.html", "text": "<h1>Tea timer</h1>", "first": true}
+{"cmd": "open_repo", "path": "{ROOT}/z/api"}
+{"section": "routines"}
+{"until": "routines_bar.rows", "len": 3}
+{"settle": 600}
+{"shot": "routines"}
+{"section": "factories"}
+{"until": "factories_bar.rows", "len": 3}
+{"settle": 600}
+{"shot": "factories"}
+{"section": "apps"}
+{"until": "apps_bar.rows", "len": 2}
+{"settle": 600}
+{"hover": "applet-group:{ROOT}/z/api"}
+{"sleep_ms": 900}
+{"settle": 300}
+{"shot": "apps-hover"}
+{"click": "bar:add"}
+{"until": "compose_rects", "exists": true}
+{"settle": 600}
+{"hover": {"rect": "compose_rects.picker:>"}}
+{"sleep_ms": 1800}
+{"settle": 300}
+{"shot": "where-tooltip"}
+{"click": {"rect": "compose_rects.picker:="}}
+{"settle": 300}
+{"keys_typed": "Tea time"}
+{"settle": 300}
+{"shot": "name"}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"click": {"rect": "compose_rects.picker:>"}}
+{"until": "compose_rects.picker-list", "exists": true}
+{"settle": 400}
+{"shot": "where"}

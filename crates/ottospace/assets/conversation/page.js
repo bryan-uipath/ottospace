@@ -23,7 +23,7 @@
   const cells = n => { let out = ""; for (; n > 0; n -= 8) out += String.fromCharCode(0x2800 + BITS.slice(0, Math.min(n, 8)).reduce((a, b) => a | b, 0)); return out; };
   const scroll = document.getElementById("scroll"), stream = document.getElementById("stream"), foot = document.getElementById("foot");
   const headBox = document.getElementById("head");
-  const noteBox = document.getElementById("dnote"), asksBox = document.getElementById("asks");
+  const asksBox = document.getElementById("asks");
   const slipBox = document.getElementById("slip");
   const SVG = "http://www.w3.org/2000/svg";
   // Each row's element and the JSON it was drawn from, by id.
@@ -302,19 +302,49 @@
     return d;
   }
 
+  // What the runner did that is no row of its own: a count, each kind under it.
+  function activity(r) {
+    const d = el("details", "group activity");
+    d.open = held.has(String(r.id)) ? held.get(String(r.id)).open : r.open;
+    d.dataset.group = r.id;
+    const s = ctl(d.appendChild(el("summary")), "chat-activity:" + key + ":" + r.id);
+    s.appendChild(el("span", "chev", "›"));
+    s.appendChild(el("span", "what", "Runner activity · " + r.count));
+    for (const line of r.did) d.appendChild(el("div", "note", line));
+    return d;
+  }
+
   // A run of the task's uses of an app pane: the robot, the app, each step a chip (`Clicked ×2`),
-  // the pane; refused, why.
+  // the pane (0: a window in none); refused, why. Kept in the audit, a click shows it there: a chip its own use, the row its first.
   function uses(r) {
     const d = el("div", "uses" + (r.refused == null ? "" : " refused"));
     d.appendChild(icon("robot", "ic"));
     d.appendChild(el("span", "app", r.app));
     const steps = el("span", "steps");
-    for (const [said, acts] of r.steps) steps.appendChild(el("span", "step" + (acts ? " acts" : ""), said));
+    for (const [said, acts, opens] of r.steps) {
+      const s = steps.appendChild(el("span", "step" + (acts ? " acts" : ""), said));
+      if (opens == null) continue;
+      goes(ctl(s, "chat-step:" + key + ":" + opens), opens);
+      if (d.dataset.step == null) goes(d, opens);
+    }
     d.appendChild(steps);
-    d.appendChild(el("span", "pane", "pane " + r.pane));
+    d.appendChild(el("span", "pane", r.pane ? "pane " + r.pane : "its own window"));
     if (r.refused != null) d.appendChild(el("span", "why", "Refused: " + r.refused));
     // Its looks' pictures, each by its own entry's id.
-    if (r.looks.length) { const looks = el("span", "looks"); for (const l of r.looks) looks.appendChild(shots({ id: l.id, pics: [lookPics.get(String(l.id))] })); d.appendChild(looks); }
+    if (r.looks.length) { const looks = el("span", "looks"); for (const l of r.looks) looks.appendChild(shots({ id: l.id, said: l.said, pics: [lookPics.get(String(l.id))] })); d.appendChild(looks); }
+    return d;
+  }
+
+  // A click on `e` shows use `id` in its task's audit.
+  function goes(e, id) { e.dataset.step = id; e.title = "Show what it did"; }
+
+  // A turn's acts in the desktop's windows, at its end.
+  function acted(r) {
+    const d = ctl(el("div", "acted"), "chat-acted:" + key + ":" + r.opens);
+    d.appendChild(icon("robot", "ic"));
+    d.appendChild(el("span", "", r.said));
+    d.appendChild(el("span", "", "→"));
+    goes(d, r.opens);
     return d;
   }
 
@@ -326,9 +356,9 @@
       if (p === false) return;
       if (!p) { s.appendChild(ctl(el("span", "shot-n", "Image " + (n + 1)), "chat-image:" + key + ":" + r.id + ":" + n)); return; }
       const img = ctl(el("img", "shot"), "chat-image:" + key + ":" + r.id + ":" + n);
-      img.src = p.src; img.alt = "Image " + (n + 1); img.width = p.w; img.height = p.h; img.dataset.pic = n;
+      img.src = p.src; img.alt = r.said || "Image " + (n + 1); img.width = p.w; img.height = p.h; img.dataset.pic = n;
       if (p.anim) img.dataset.anim = "";
-      img.title = "Show it big";
+      img.title = (r.said ? r.said + " · " : "") + "Show it big";
       s.appendChild(img);
     });
     return s;
@@ -430,16 +460,17 @@
     for (const step of list) steps.appendChild(el("span", step.state, step.name));
     return steps;
   }
-  // What happened (`board::Line`), in order: a click opens a line to its exact text. Every word is
+  // What happened (`board::Line`), in order: a click opens a line, to its exact text or to plain words with that
+  // one click further (`raw`). Every word is
   // text, never markup: a model's or another person's. `lineOpen`: those open, by name.
   const lineOpen = new Set();
   function lineList(lines, name, control) {
     const list = el("div", "posts lines");
-    lines.forEach((l, n) => list.appendChild(line(l, name + ":" + n, control(n))));
+    lines.forEach((l, n) => list.appendChild(line(l, name + ":" + (l.name ?? n), control(n))));
     return list;
   }
   function line(l, name, control) {
-    const opens = l.facts.length || l.body != null || l.left != null;
+    const opens = l.facts.length || l.tasks.length || l.body != null || l.left != null;
     const d = el("details", "line " + l.look + (opens ? "" : " flat"));
     d.open = !!opens && lineOpen.has(name);
     d.dataset.line = name;
@@ -452,13 +483,30 @@
       const facts = d.appendChild(el("div", "facts"));
       for (const [k, v] of l.facts) { facts.appendChild(el("span", "k", k)); facts.appendChild(el("span", null, v)); }
     }
+    // A list's tasks: how each stands, its title, its repository dimmer.
+    if (l.tasks.length) {
+      const tasks = d.appendChild(el("div", "facts"));
+      for (const [state, title, repo] of l.tasks) {
+        tasks.appendChild(el("span", "k", state));
+        const t = tasks.appendChild(el("span", null, title));
+        if (repo) t.append(" ", el("span", "repo", repo));
+      }
+    }
     if (l.body != null) d.appendChild(el("pre", null, l.body));
     if (l.left != null) d.appendChild(el("div", "left", l.left));
+    // Its exact words, fence and all, said to be so.
+    if (l.raw != null) {
+      const r = d.appendChild(el("details", "raw"));
+      r.dataset.line = name + ":raw";
+      r.open = lineOpen.has(r.dataset.line);
+      r.appendChild(ctl(el("summary", null, "Exact text the dispatcher was given"), control + ":raw"));
+      r.appendChild(el("pre", null, l.raw));
+    }
     return d;
   }
   // A click on a line's head: its <details> opens after this, and is so when drawn again. False: none's.
   function lineClick(e) {
-    const s = e.target.closest(".line > summary");
+    const s = e.target.closest(".line > summary, .raw > summary");
     if (!s) return false;
     const d = s.parentElement;
     if (d.classList.contains("flat")) e.preventDefault();
@@ -484,7 +532,7 @@
     const words = b.appendChild(el("div", "say"));
     words.dataset.say = r.id;
     blocks(words, p.blocks, { n: 0, bare: true });
-    const name = key + ":" + i;
+    const name = key + ":" + r.id + ":" + i;
     if (p.long && !whole.has(name)) {
       words.classList.add("clip");
       const more = b.appendChild(el("span", "act more", "Show all"));
@@ -501,34 +549,24 @@
       case "message": return ctl(message(r), "chat-message:" + key + ":" + r.id);
       case "say": { const d = el("div", "say"); d.dataset.say = r.id; blocks(d, r.blocks, { n: 0, codes: 0, id: r.id }); if (r.streaming) d.appendChild(el("span", "streaming", "…")); copies(d, r.id); return d; }
       case "group": return group(r);
+      case "activity": return activity(r);
       case "call": return call(r);
       case "note": { const d = el("div", "note"); d.appendChild(document.createTextNode(r.lead + " " + r.text)); return d; }
       case "notice": return r.divider ? el("div", "rule", r.text) : el("div", r.move ? "notice move " + r.move.at : "notice", r.text);
       case "uses": return uses(r);
+      case "acted": return acted(r);
       case "denied": return el("div", "denied", r.line);
       case "answer": return r.stale ? staleCard(r) : answered(r);
     }
     return el("div");
   }
 
-  // ---- A dispatcher's ask: its Send, Drop and Undo; one that only arranged is a line under the rows (`note`) ----
+  // ---- A dispatcher's ask: its Send and Drop ----
 
   // The answers whose mark was drawn: it plays once, as it lands.
   const sealed = new Set();
   const dispatchCtl = (e, d, act) => { e.dataset.dispatch = act; e.dataset.dask = d; return ctl(e, "chat-dispatch:" + key + ":" + act); };
-  function drawPre(p) {
-    noteBox.textContent = "";
-    if (p && p.note) {
-      const n = el("div", "rule said");
-      const s = el("span");
-      s.appendChild(el("b", null, "↳ "));
-      s.appendChild(document.createTextNode(p.note.text));
-      if (p.note.undo) { s.appendChild(document.createTextNode(" ")); s.appendChild(dispatchCtl(el("button", "act undo", p.note.undo), p.note.id, p.note.undo.toLowerCase())); }
-      n.appendChild(s);
-      noteBox.appendChild(n);
-    }
-  }
-  for (const box of [stream, noteBox]) box.addEventListener("mousedown", e => {
+  stream.addEventListener("mousedown", e => {
     const t = e.button === 0 && e.target.closest("[data-dispatch]");
     if (!t) return;
     e.preventDefault();
@@ -548,82 +586,158 @@
   // How long the card still shows (`Life`), its words and its bar: a receipt's runs down, a
   // proposal's steps each second (half a minute of frames for nothing else).
   function slipLife(s) {
-    const l = s.life, v = el("span", "life", !l ? "stays until you close it" : l.paused ? "paused"
+    const l = s.life, v = el("span", "life", !l ? "" : l.paused ? "paused"
       : (l.keeps ? "moves to Needs you" : "closes") + " in " + l.left + " s");
     if (!l) return [v];
-    const bar = el("i", "lifebar" + (l.keeps ? " warn" : "") + (l.keeps || l.paused || reduced() ? "" : " run"));
+    const bar = el("i", "lifebar" + (l.keeps ? " warn" : "") + (s.held || l.paused || reduced() ? "" : " run"));
     bar.style.setProperty("--a", l.left / l.of);
     bar.style.setProperty("--b", Math.max(0, l.left - 1) / l.of);
     return [slipPart(v, "life"), bar];
   }
   let slipDrawn = "";
+  // The card is one element while Ask is open: a step changes what is in it, and its height eases to the
+  // new one, its top edge and width where they were. `slipWrap` is what the panel shows (`ask-slip`): the
+  // card and room round it for its glow, never smaller than the card while it moves.
+  let slipWrap = null, slipCard = null;
+  // The height it eases to; null at rest.
+  let slipTo = null;
+  function slipFit(was) {
+    // Its own height, whatever it eases through: drawn again on the way, it goes on.
+    const now = Math.round(slipCard.lastFlow.offsetTop + slipCard.lastFlow.offsetHeight + 2 * slipCard.clientTop);
+    if (slipTo !== null && Math.abs(now - slipTo) < 2) return;
+    slipCard.style.cssText = "";
+    slipWrap.style.height = "";
+    slipTo = null;
+    if (!was || reduced() || Math.abs(now - was) < 2) return;
+    slipTo = now;
+    slipWrap.style.height = slipWrap.offsetHeight + Math.max(0, was - now) + "px";
+    slipCard.style.height = was + "px";
+    slipCard.offsetHeight;
+    slipCard.style.transition = "height .2s cubic-bezier(.2,.8,.2,1)";
+    slipCard.style.height = now + "px";
+  }
+  const slipFitted = e => {
+    if (e.target !== slipCard || e.propertyName !== "height") return;
+    slipTo = null;
+    slipCard.style.cssText = "";
+    slipWrap.style.height = "";
+    report();
+  };
+  // Dispatched: the mark flies off along the top edge and confetti falls from the seal, once. An idea
+  // kept: stars. Over a card already drawn as done; it takes no click.
+  function slipCheer(kind) {
+    const cheer = el("div", "cheer " + kind);
+    if (kind === "go") cheer.appendChild(el("i", "comet"));
+    const n = kind === "go" ? 18 : 9;
+    for (let i = 0; i < n; i++) {
+      const p = el("i", "bit b" + i % 5, kind === "idea" ? "✦" : null), turn = (i / n) * 2 * Math.PI, far = 26 + (i * 37) % 44;
+      p.style.setProperty("--x", Math.cos(turn) * far * 1.6 + "px");
+      p.style.setProperty("--y", Math.sin(turn) * far * .6 + 14 + "px");
+      p.style.setProperty("--r", (i * 97) % 360 + "deg");
+      cheer.appendChild(p);
+    }
+    slipWrap.appendChild(cheer);
+    setTimeout(() => cheer.remove(), 1100);
+  }
+  // Where typing goes, always said in one place: to the card, the app in front, or ottospace's pane.
+  const AT = { here: "keys here", app: "keys in your app", pane: "keys in your pane" };
+  // What moves while a step stays: its time left, its seconds, the meter as you talk.
+  function slipMoves(a) {
+    const s = a.slip, parts = s.life ? slipLife(s) : [];
+    if (s.step === "asking") parts.push(el("span", "slip-time", s.time));
+    if (s.step === "listening" && a.meter != null) parts.push(slipMeter(a), el("span", "slip-time", a.clock));
+    return parts;
+  }
   function drawSlip(a) {
     const s = a && a.slip;
-    // Only its time moved: the rest stays, its scroll too.
-    const drawn = s ? JSON.stringify({ ...a, slip: { ...s, life: !!s.life } }) : "";
-    const old = [".life", ".lifebar"].map(q => slipBox.querySelector(q));
-    if (s && s.life && drawn === slipDrawn && old[0] && old[1]) return slipLife(s).forEach((e, i) => old[i].replaceWith(e));
-    slipDrawn = drawn;
-    slipBox.textContent = "";
-    if (!s) return;
-    const close = () => slipCtl(el("span", "ib", "×"), s, "close");
-    // Waiting for the dispatcher: one line, out of the way.
-    if (s.step === "asking") {
-      const pill = slipPart(el("div", "slip-pill wait"));
-      const row = el("div", "collapsed");
-      row.appendChild(el("span", "dmark", "↳"));
-      row.appendChild(el("span", "line shimmer", s.line));
-      if (s.time) row.appendChild(el("kbd", null, s.time));
-      row.appendChild(el("span", "text", "“" + s.heard + "”"));
-      row.appendChild(slipCtl(el("span", "later", "Background"), s, "later"));
-      row.appendChild(close());
-      pill.appendChild(row);
-      slipBox.appendChild(pill);
-      return;
+    // Only those moved: the rest stays, its scroll and shimmer too.
+    const drawn = s ? JSON.stringify({ ...a, meter: a.meter != null, clock: 0, slip: { ...s, life: !!s.life, time: 0 } }) : "";
+    if (s && drawn === slipDrawn) {
+      const moves = slipMoves(a), old = moves.map(e => slipBox.querySelector("." + e.classList[0]));
+      if (old.every(Boolean)) {
+        moves.forEach((e, i) => old[i].replaceWith(e));
+        if (s.step === "listening") slipBox.querySelector(".dmark").style.setProperty("--loud", (a.meter || 0) / 5);
+        return;
+      }
     }
-    const held = s.held, listening = s.step === "listening";
-    const card = slipPart(el("div", "c8-card slip" + (held ? " wait" : "")));
-    const head = el("div", "c8-head");
-    head.appendChild(el("span", "dmark" + (listening ? " rec" : ""), listening ? "●" : "↳"));
-    head.appendChild(el("span", "c8-what", s.what));
-    head.appendChild(el("span", "c8-tool", a.loading ? s.status + " · loading " + a.loading : s.status));
-    const more = el("span", "c8-more");
-    if (listening && a.meter != null) { more.appendChild(slipMeter(a)); if (a.clock) more.appendChild(document.createTextNode(a.clock)); }
-    else if (s.time) more.appendChild(document.createTextNode(s.time));
-    more.appendChild(close());
+    slipDrawn = drawn;
+    if (!s) { slipBox.textContent = ""; slipWrap = slipCard = slipTo = null; return; }
+    if (!slipWrap || !slipWrap.isConnected) {
+      slipBox.textContent = "";
+      slipTo = null;
+      slipWrap = slipPart(el("div", "slip-wrap"));
+      slipCard = el("div");
+      slipCard.addEventListener("transitionend", slipFitted);
+      slipWrap.appendChild(slipCard);
+      slipBox.appendChild(slipWrap);
+    }
+    const was = slipCard.childElementCount ? slipCard.getBoundingClientRect().height : 0;
+    const held = s.held, listening = s.step === "listening", asking = s.step === "asking";
+    const done = s.step === "done", failed = s.step === "failed", keys = a.keys || {};
+    // Where the reader was in this ask's lines: from the one open, as others may join above it.
+    const place = list => list.scrollTop - (list.querySelector(".line[open]")?.offsetTop ?? list.offsetTop);
+    const read = slipCard.querySelector(".lines"), from = read && read.dataset.ask === String(s.id) ? place(read) : null;
+    slipCard.className = "c8-card slip " + s.step + (held ? " wait" : "") + (keys.at === "here" ? " here" : "");
+    slipCard.textContent = "";
+    // The head says the step in words: what it asks, does or did.
+    const head = el("div", "slip-head");
+    const fresh = done && !sealed.has("a" + s.id + s.status) && !reduced();
+    let mark;
+    if (done || failed) mark = slipPart(el("span", "seal" + (failed ? " no" : "") + (fresh ? " in" : ""), failed ? "×" : "✓"), "seal");
+    else mark = el("span", "dmark" + (listening ? " rec" : ""), listening ? "●" : "↳");
+    if (listening) mark.style.setProperty("--loud", (a.meter || 0) / 5);
+    head.appendChild(mark);
+    head.appendChild(el("span", "slip-what" + (asking || s.step === "sent" ? " shimmer" : ""), asking ? s.line : s.status));
+    if (a.loading) head.appendChild(el("span", "slip-side", "loading " + a.loading));
+    const more = el("span", "slip-side end");
+    if (listening || asking) more.append(...slipMoves(a));
+    if (keys.at) more.appendChild(el("span", "keys-at " + keys.at, AT[keys.at]));
+    more.appendChild(slipCtl(el("span", "ib", "×"), s, "close"));
     head.appendChild(more);
-    card.appendChild(head);
-    if (s.steps.length) card.appendChild(rounds(s.steps));
-    if (s.replies) card.appendChild(slipPart(el("div", "replies", s.replies), "replies"));
-    // Its newest words in view while it listens (the line scrolls past its cap).
+    slipCard.appendChild(head);
+    if (s.steps.length) slipCard.appendChild(rounds(s.steps));
+    if (s.replies) slipCard.appendChild(slipPart(el("div", "slip-note", s.replies), "replies"));
+    if (s.about) slipCard.appendChild(slipPart(el("div", "slip-note about", s.about), "about"));
     let heard = null;
     if (listening) {
-      heard = card.appendChild(slipPart(el("div", "heard", s.heard), "heard"));
+      heard = slipCard.appendChild(slipPart(el("div", "heard live slip-field", s.heard), "heard"));
       if (s.guess) heard.appendChild(el("i", null, (s.heard ? " " : "") + s.guess));
+      heard.appendChild(el("span", "caret"));
+      if (!s.heard && !s.guess) heard.appendChild(el("i", null, "Say what you need: work to start, a message, an idea…"));
+    } else if (asking && s.heard) slipCard.appendChild(el("div", "heard slip-field", s.heard));
+    const list = s.lines.length ? slipCard.appendChild(lineList(s.lines, "ask:" + s.id, n => "ask-slip:line:" + n)) : null;
+    if (list) list.dataset.ask = s.id;
+    // The foot, on every step: what can be done, each with its key, and how long it stays.
+    const f = el("div", "slip-foot");
+    const act = (label, name, key, prim) => {
+      const b = el("button", "c8-btn" + (prim ? " prim" : ""), label);
+      if (key) { b.appendChild(document.createTextNode(" ")); b.appendChild(el("kbd", null, key)); }
+      f.appendChild(slipCtl(b, s, name));
+    };
+    const hint = (key, label) => { const h = el("span", "keyhint"); h.appendChild(el("kbd", null, key)); h.appendChild(document.createTextNode(" " + label)); f.appendChild(h); };
+    if (held) { act(s.verb, "send", keys.go, true); if (s.offers.includes("here")) act(s.stay, "here"); if (s.offers.includes("task")) act("New task", "task"); act("Drop", "drop", keys.close); }
+    for (const [task, name] of s.choices) act(name, "pick-" + task);
+    if (s.offers.includes("open")) act("Open", "open");
+    if (s.offers.includes("undo")) act("Undo", "undo");
+    if (s.offers.includes("reply")) act("Reply", "reply", "⌘⌘", !asking && !s.choices.length);
+    if (!held && s.offers.includes("task")) act("Make it a task", "task", keys.go);
+    if (listening && keys.go) hint(keys.go, "ask");
+    if (!held) act(listening || asking ? "Cancel" : "Close", "esc", keys.close);
+    if (!listening && !asking) f.appendChild(slipLife(s)[0]);
+    slipCard.lastFlow = slipCard.appendChild(f);
+    if (s.life) slipCard.appendChild(slipLife(s)[1]);
+    if (list) {
+      // No taller than the page leaves it: the foot stays on the card.
+      const rest = f.offsetTop + f.offsetHeight - list.offsetHeight;
+      list.style.maxHeight = Math.max(80, Math.min(380, innerHeight - 42 - rest)) + "px";
+      if (from !== null) list.scrollTop += from - place(list);
     }
-    if (s.lines.length) card.appendChild(lineList(s.lines, "ask:" + s.id, n => "ask-slip:line:" + n)).dataset.ask = s.id;
-    if (held) {
-      const acts = card.appendChild(sendOrDrop((e, act) => slipCtl(e, s, act), a.keys || ""));
-      acts.appendChild(slipLife(s)[0]);
-    } else if (s.choices.length || s.offers.length) {
-      const acts = el("div", "c8-acts");
-      const offer = (label, act, prim) => acts.appendChild(slipCtl(el("button", "c8-btn" + (prim ? " prim" : " deny"), label), s, act));
-      for (const [task, name] of s.choices) offer(name, "pick-" + task);
-      if (s.offers.includes("open")) offer("Open", "open");
-      if (s.offers.includes("reply")) offer("Reply ⌘⌘", "reply", !s.choices.length);
-      if (s.offers.includes("task")) offer("Make it a task", "task");
-      acts.appendChild(el("span", "hint", a.keys || ""));
-      acts.appendChild(slipLife(s)[0]);
-      card.appendChild(acts);
-    } else if (a.keys || !listening) {
-      const f = el("div", "c8-foot");
-      f.appendChild(el("span", "hint", a.keys || ""));
-      if (!listening) f.appendChild(slipLife(s)[0]);
-      card.appendChild(f);
-    }
-    if (s.life) card.appendChild(slipLife(s)[1]);
-    slipBox.appendChild(card);
+    // Its newest words in view while it listens (the line scrolls past its cap).
     if (heard) heard.scrollTop = heard.scrollHeight;
+    slipFit(was);
+    // The one reward, for what it made, the first time it is drawn: never an answer or a filing on its way.
+    if (done) sealed.add("a" + s.id + s.status);
+    if (fresh && s.cheer) slipCheer(s.cheer);
   }
   slipBox.addEventListener("mousedown", e => {
     const t = e.button === 0 && e.target.closest("[data-slip]");
@@ -837,7 +951,7 @@
   // The model's or effort's chip menu (mockup §8.4), opened upward over the transcript: nothing
   // moves. The one it runs on checked, the one picked for the next turn said, when a pick takes effect.
   function menuEl(m) {
-    const d = el("div", "c8-menu c8-up");
+    const d = ctl(el("div", "c8-menu c8-up"), "talk:menu");
     const h = el("div", "h");
     h.appendChild(el("span", null, m.head));
     d.appendChild(h);
@@ -864,7 +978,7 @@
 
   // The composer's @ list (`foot.mention`), upward as the model menu: each agent's dot, name, what it runs.
   function mentionEl(m) {
-    const d = el("div", "c8-menu c8-up");
+    const d = ctl(el("div", "c8-menu c8-up"), "talk:menu");
     m.rows.forEach((r, n) => {
       const i = ctl(el("div", "c8-mi" + (n === m.selected ? " cur" : "")), "talk:mention:" + n);
       i.dataset.mention = n;
@@ -933,7 +1047,7 @@
   // The thinking line: a ticking glyph, the word under a light sweep, the time, how to stop it.
   function think(w) {
     if (w.wakes != null) return asleep(w);
-    // Waiting on a background task, no turn: a breathing ● (`breathe`), its words, its clock; nothing to stop.
+    // Waiting on a background task, or its machine away: a breathing ● (`breathe`), its words, its clock; nothing to stop.
     const d = el("div", w.waits ? "think waits" : "think");
     const g = el("span", "glyph", spun("think", w.waits || reduced()));
     if (!w.waits) g.dataset.spin = "think";
@@ -1178,7 +1292,7 @@
   function queue(q) {
     const d = el("div", "queue");
     const head = el("div", "qhead", "Queued");
-    if (q.when) head.appendChild(el("span", "when", "· " + q.when));
+    if (q.when) head.appendChild(el("span", "when", "· " + q.when)).title = q.tip || "";
     if (q.now) {
       const send = ctl(el("span", "send", "Send now"), "talk:queue-now");
       send.title = q.now; send.dataset.act = "queue_now";
@@ -1208,6 +1322,15 @@
   function draft(f) {
     const t = f.draft;
     const box = ctl(el("span", "text" + (t.keys ? " keys" : "")), "talk:field");
+    // Words being dictated, at the caret as they will land: the draft has them once kept.
+    const said = t.said && (t.said.settled || t.said.guess) ? t.said : null;
+    const heard = before => {
+      const v = ctl(el("span", "heard", (/\S$/.test(before) ? " " : "") + said.settled), "talk:heard");
+      if (said.guess) v.appendChild(el("i", null, (said.settled ? " " : "") + said.guess));
+      box.appendChild(v);
+      box.appendChild(ctl(el("span", "caret"), "talk:caret"));
+    };
+    if (!t.text && said) { heard(""); return box; }
     if (!t.text) {
       box.classList.add("empty");
       box.appendChild(ctl(el("span", "caret"), "talk:caret"));
@@ -1224,7 +1347,8 @@
     const cuts = [...new Set([0, s0, s1, m0, m1, t.caret, t.text.length, ...tags.flatMap(g => [g[0], g[1]])].filter(c => c >= 0 && c <= t.text.length))].sort((a, b) => a - b);
     for (let i = 0; i < cuts.length; i++) {
       const at = cuts[i];
-      if (at === t.caret) box.appendChild(ctl(el("span", s0 === s1 ? "caret" : "caret hide"), "talk:caret"));
+      if (said) { if (at === s1) heard(t.text.slice(0, s0)); }
+      else if (at === t.caret) box.appendChild(ctl(el("span", s0 === s1 ? "caret" : "caret hide"), "talk:caret"));
       if (i + 1 >= cuts.length) break;
       const part = t.text.slice(at, cuts[i + 1]);
       const tag = tagAt(at);
@@ -1240,7 +1364,7 @@
   // The new-task box (`TaskBox`): closed, one line; open, the field in its inset with one row (+, the mic,
   // comment, what it points at, Start), then the dropdowns and the hint. Each control by its native id.
   const TAG = { "#": "t-proj", ">": "t-repo", "@": "t-agent", "%": "t-mach", "+": "t-agent", "^": "t-ref" };
-  const PICK_TIP = { ">": "Where · type > · ⌥⌘N this checkout or its own", "@": "Who · type @", "#": "Project · type #", "~": "When it starts", "!": "Effort · type @agent@high", "?": "Permission mode", "%": "Machine · type %" };
+  const PICK_TIP = { "=": "Its name; none: its page's title", ">": "Where · type >", "@": "Who · type @", "#": "Project · type #", "~": "When it starts", "!": "Effort · type @agent@high", "?": "Permission mode", "%": "Machine · type %" };
   const BOX_CHIPS = 2; // as `chat_page::BOX_CHIPS`
   function boxEl(f) {
     const t = f.task;
@@ -1310,7 +1434,7 @@
       mid.appendChild(more);
     }
     row.appendChild(mid);
-    if (f.start) { const b = ctl(el("span", "start", f.start), "compose-start"); b.dataset.act = "start"; row.appendChild(b); }
+    if (f.start) { const b = ctl(el("span", "start" + (t.waits ? " quiet" : ""), f.start), "compose-start"); b.dataset.act = "start"; row.appendChild(b); }
     // A line that calls several agents: what each step does.
     if (t.call) {
       const steps = inset.appendChild(ctl(el("div", "rounds"), "compose-call"));
@@ -1319,6 +1443,22 @@
     inset.appendChild(row);
     c.appendChild(inset);
     if (t.note) c.appendChild(el("div", "boxnote", t.note));
+    // No room here: what ↵ does, the machine that would start it now, and Start now, over the limit.
+    if (t.waits) {
+      const w = el("div", "boxwaits");
+      w.appendChild(el("span", "w", t.waits.line));
+      if (t.waits.on) {
+        const b = ctl(el("span", "there"), "compose-there");
+        b.appendChild(el("span", "dot")); b.appendChild(el("span", "n", "Start on " + t.waits.on)); b.appendChild(el("kbd", null, "⌃↵"));
+        b.dataset.there = t.waits.on; b.title = "Starts it on " + t.waits.on + ", which takes no place here";
+        w.appendChild(b);
+      }
+      const now = ctl(el("span", "there"), "compose-now");
+      now.appendChild(el("span", "n", "Start now")); now.appendChild(el("kbd", null, "⌘↵"));
+      now.dataset.act = "now"; now.title = "Starts it at once, over the limit";
+      w.appendChild(now);
+      c.appendChild(w);
+    }
     // Each dropdown: what ↵ uses, muted while the default; those with no room behind "…" (`fitBox`).
     const picks = ctl(el("div", "picks"), "compose-tags");
     for (const p of t.picks) {
@@ -1327,14 +1467,14 @@
       if (p.badge) b.appendChild(icon(p.badge, "ti"));
       b.appendChild(el("span", "l", p.label));
       if (p.branch) b.appendChild(el("span", "b", "· " + p.branch));
-      b.dataset.more = p.mark; b.title = PICK_TIP[p.mark];
+      b.dataset.more = p.mark; b.title = PICK_TIP[p.mark] + (p.mark === ">" && t.flips ? " · ⌥⌘N switches it" : "");
       picks.appendChild(b);
     }
     const over = ctl(el("span", "pick over", "…"), "picker:…");
     over.dataset.over = "1"; over.title = "The rest"; over.hidden = true;
     picks.appendChild(over);
     picks.appendChild(el("span", "sp"));
-    if (f.hint) picks.appendChild(el("span", "hint", f.hint));
+    if (f.hint) picks.appendChild(el("span", "hint" + (t.naming ? " keep" : ""), f.hint));
     const tags = ctl(el("span", "ib", "?"), "compose-sheet");
     tags.dataset.act = "sheet"; tags.title = "Tags you can type · ⌘/";
     picks.appendChild(tags);
@@ -1355,7 +1495,7 @@
   }
 
   // The box's row in its width: short of room the hint goes, then its dropdowns into "…", the
-  // defaults before what the user chose; where and who stay longest.
+  // defaults before what the user chose; where and who stay longest. While the name is typed, its keys and it stay.
   function fitBox() {
     const row = foot.querySelector("body.box .picks");
     if (!row) return;
@@ -1366,10 +1506,11 @@
     if (hint) hint.hidden = false;
     over.hidden = true; over.classList.remove("set");
     const tight = () => row.scrollWidth > row.clientWidth + 1;
-    if (tight() && hint) hint.hidden = true;
+    const naming = hint?.classList.contains("keep");
+    if (tight() && hint && !naming) hint.hidden = true;
     const order = ["#", "%", "~", "?", "!", "@"];
     const rank = (p) => order.indexOf(p.dataset.more) + (p.classList.contains("set") ? order.length : 0);
-    for (const p of all.filter((p) => p.dataset.more !== ">").sort((a, b) => rank(a) - rank(b))) {
+    for (const p of all.filter((p) => p.dataset.more !== ">" && !(naming && p.dataset.more === "=")).sort((a, b) => rank(a) - rank(b))) {
       if (!tight()) break;
       over.hidden = false; p.hidden = true;
       if (p.classList.contains("set")) over.classList.add("set");
@@ -1409,7 +1550,12 @@
     const field = el("div", "field");
     if (f.draft) field.appendChild(draft(f));
     else field.appendChild(el("span", "text" + (f.editing ? " editing" : " empty"), f.editing || f.placeholder));
-    if (f.start) { const b = ctl(el("span", "startbtn", f.start), "talk:talk-start"); b.dataset.act = "start"; field.appendChild(b); }
+    if (f.start) {
+      const b = ctl(el("span", "startbtn", f.start), "talk:talk-start");
+      b.dataset.act = "start"; b.title = f.start_tip || "";
+      if (f.start_key) b.appendChild(el("kbd", null, "⌘↵"));
+      field.appendChild(b);
+    }
     if (f.comment) {
       const b = ctl(icon("comment", "mic"), "talk:talk-comment");
       b.dataset.act = "comment";
@@ -1442,24 +1588,18 @@
   }
 
   function offer(f) {
-    if (!f.offer && !f.unread) return null;
+    if (!f.offer) return null;
     const d = el("div", "offerline");
     const link = (cls, text, name, act) => { const a = ctl(el("a", cls, text), "talk:" + name); a.dataset.offer = act; return a; };
     const o = f.offer;
     // Spans, not text nodes: adjacent text is one flex item, with no gap between.
     const say = t => d.appendChild(el("span", "", t));
-    if (o) {
-      say("Hit a usage limit");
-      if (o.resume != null) { say("·"); d.appendChild(link("again", "Resume at " + when(o.resume), "offer-resume", "resume")); }
-      if (o.resuming != null) { say("·"); say("Resumes at " + when(o.resuming)); d.appendChild(link("again", "Cancel", "offer-resume-cancel", "resume-cancel")); }
-      say("·");
-      if (o.restart) d.appendChild(link("again", "Try another account", "offer-restart", "restart"));
-      else say(UNSET);
-    }
-    if (f.unread) {
-      const u = ctl(el("span", "unread", "? " + f.unread[0]), "talk:chat-unread"); u.title = f.unread[1]; u.dataset.act = "unread"; d.appendChild(u);
-      if (f.unread_open) d.appendChild(el("span", "kinds", f.unread[1]));
-    }
+    say("Hit a usage limit");
+    if (o.resume != null) { say("·"); d.appendChild(link("again", "Resume at " + when(o.resume), "offer-resume", "resume")); }
+    if (o.resuming != null) { say("·"); say("Resumes at " + when(o.resuming)); d.appendChild(link("again", "Cancel", "offer-resume-cancel", "resume-cancel")); }
+    say("·");
+    if (o.restart) d.appendChild(link("again", "Try another account", "offer-restart", "restart"));
+    else say(UNSET);
     return d;
   }
 
@@ -1607,9 +1747,18 @@
     });
   }
 
+  // The machine it runs on: its link's dot, its name and state.
+  function machine(m) {
+    const d = el("span", "machine " + m.link);
+    d.appendChild(el("i", "dot"));
+    d.appendChild(document.createTextNode(m.name + " · " + m.said));
+    return d;
+  }
+
   // Where it runs: the place cut to fit, the pull request after it never cut (it is a button).
   function placeLine(h) {
     const p = h.place, line = el("span", "place");
+    if (h.machine) line.appendChild(machine(h.machine));
     if (!p) return line;
     const where = line.appendChild(el("span", "where"));
     where.title = p.full;
@@ -1648,6 +1797,7 @@
     const row = ctl(el("div", "compact"), "talk:head");
     row.appendChild(el("span", LED[h.state]));
     const t = row.appendChild(el("b", null, h.title)); t.title = h.tip; number(h, t);
+    if (h.machine) row.appendChild(machine(h.machine));
     const s = h.status;
     row.appendChild(icon(s.act || STATION_ICON[s.icon] || "tool", "sic" + (s.tone === "wait" ? " wait" : s.tone === "idle" ? " idle" : "")));
     if (s.time) row.appendChild(el("span", null, s.time));
@@ -1725,7 +1875,7 @@
       list.appendChild(el("div", "hint", "esc closes"));
       rows.addEventListener("scroll", report, { passive: true });
     }
-    if (row) row.replaceWith(fresh); else box.querySelector(":scope > .r3").before(fresh);
+    if (row) row.replaceWith(fresh); else box.insertBefore(fresh, box.querySelector(":scope > .r3, :scope > .strip"));
     // Long, the list scrolls within what is left of the page under it (the hint's 30px kept).
     const rows = fresh.querySelector(".fswitch .rows");
     if (rows) rows.style.maxHeight = Math.max(40, Math.min(260, innerHeight - rows.getBoundingClientRect().top - 30)) + "px";
@@ -1750,7 +1900,8 @@
       n.appendChild(el("small", l.state === "need" ? "need" : null, l.line));
       t.appendChild(el("span", LED[l.state]));
     }
-    if (box) box.replaceWith(fresh); else headBox.appendChild(fresh);
+    // Over the tab's own faces and strip: no tab moves as another is picked.
+    if (box) box.replaceWith(fresh); else headBox.insertBefore(fresh, headBox.querySelector(":scope > .faces, :scope > .strip"));
     fitLanes();
   }
   function fitLanes() {
@@ -1765,7 +1916,7 @@
   // across pushes so the line can turn and the dots flare; a change of shape draws it anew.
   function drawHead(h) {
     const first = !head || headOf !== key || !headBox.firstChild;
-    const shape = h && [h.collapsed, h.badge, h.title, h.prompt, h.tip, JSON.stringify(h.place), JSON.stringify(h.controls), h.view, h.drawer, h.pulled, h.strip].join("\u0001");
+    const shape = h && [h.collapsed, h.badge, h.title, h.prompt, h.tip, JSON.stringify(h.place), JSON.stringify(h.machine), JSON.stringify(h.controls), h.view, h.drawer, h.pulled, h.strip].join("\u0001");
     const wasShape = head && head.shape;
     head = h ? { ...h, shape } : null;
     headOf = key;
@@ -1784,7 +1935,7 @@
       av.querySelector(".led").style.opacity = h.state === "done" ? 0 : 1;
       drawDots(box.querySelector(".mx"), h.dots, first);
       drawLine(box.querySelector(".tline"), h.status, first || !lineEl);
-      drawFaces(box, h.faces);
+      drawFaces(box, h.lanes.length ? null : h.faces);
       const was = box.querySelector(":scope > .ctxbar"), bar = ctxBar(h);
       if (was && bar) { was.className = bar.className; was.style.width = bar.style.width; was.title = bar.title; }
       else if (was) was.remove();
@@ -1794,6 +1945,8 @@
       box.replaceWith(fresh);
     }
     drawLanes(h.lanes);
+    // In a call the faces are the picked tab's: under the tabs.
+    drawFaces(headBox, h.lanes.length ? h.faces : null);
     drawTip();
   }
 
@@ -1983,7 +2136,7 @@
     const kept = anchor && rows.get(anchor.id);
     const was = kept ? kept.el.getBoundingClientRect().top : 0;
     const anew = patch.reset || patch.key !== key;
-    if (anew) { rows.clear(); stream.textContent = ""; slipBox.textContent = ""; noteBox.textContent = ""; asksBox.textContent = ""; workingEl = null; droppedEl = null; saidEl = null; card = null; ask = null; menu = null; placed = ""; }
+    if (anew) { rows.clear(); stream.textContent = ""; slipBox.textContent = ""; asksBox.textContent = ""; workingEl = null; droppedEl = null; saidEl = null; card = null; ask = null; menu = null; placed = ""; }
     // The app read these clicks: its rows say how the groups are now.
     for (const [id, h] of held) if (h.n <= (patch.clicks || 0) || patch.key !== key) held.delete(id);
     key = patch.key;
@@ -2082,7 +2235,6 @@
     if ("foot" in patch) drawFoot(patch.foot);
     else if ("card" in patch || patch.proof_thumbs) drawFoot(composer);
     if ("head" in patch) drawHead(patch.head);
-    if ("pre" in patch) drawPre(patch.pre);
     if ("asks" in patch) drawAsks(patch.asks);
     if ("slip" in patch) drawSlip(patch.slip);
     const anchored = kept && rows.get(anchor.id);
@@ -2142,15 +2294,17 @@
       placeTip();
       const clip = scroll.getBoundingClientRect();
       // In the page's order: the head's, the stream's near the view, the dock's, Jump to latest.
-      const all = [...slipBox.querySelectorAll("[data-control]"), ...headBox.querySelectorAll("[data-control]"), ...streamControls(clip), ...noteBox.querySelectorAll("[data-control]"), ...(asksBox.firstChild ? [asksBox, ...asksBox.querySelectorAll("[data-control]")] : []), ...foot.querySelectorAll("[data-control]"), latestEl];
+      const all = [...slipBox.querySelectorAll("[data-control]"), ...headBox.querySelectorAll("[data-control]"), ...streamControls(clip), ...(asksBox.firstChild ? [asksBox, ...asksBox.querySelectorAll("[data-control]")] : []), ...foot.querySelectorAll("[data-control]"), latestEl];
       for (const e of all) {
         // A closed group's calls are laid out, not drawn; one opened before the app read the click
         // is not on show to it yet.
         const calls = e.closest("details > .calls");
         if (calls && (!calls.parentElement.open || held.has(calls.parentElement.dataset.group))) continue;
+        // So is a shut line's exact text.
+        if (e.closest(".line:not([open]) > .raw")) continue;
         const r = e.getBoundingClientRect();
         // The transcript's own are cut by its scroll; the dock's by the page.
-        const list = e.closest(".fswitch .rows, .c8-menu, .c8-opts, .c8-body");
+        const list = e.closest(".fswitch .rows, .c8-menu, .c8-opts, .c8-body, .slip > .lines");
         const by = scroll.contains(e) ? clip : asksBox.contains(e) ? asksBox.getBoundingClientRect() : list ? list.getBoundingClientRect() : view;
         // A question's rows are cut by their own scroll and by the card's.
         const whole = list && list.matches(".c8-opts") ? list.parentElement.getBoundingClientRect() : by;
@@ -2164,6 +2318,8 @@
   }
   scroll.addEventListener("scroll", () => { latest(); report(); }, { passive: true });
   asksBox.addEventListener("scroll", () => report(), { passive: true });
+  // Its lines' own scroll, which does not bubble.
+  slipBox.addEventListener("scroll", () => report(), { passive: true, capture: true });
   addEventListener("resize", () => { cutAsks(); latest(); report(); });
   new ResizeObserver(() => { cutAsks(); latest(); }).observe(asksBox);
 
@@ -2198,6 +2354,8 @@
     }
     const path = e.target.closest("[data-diffpath]");
     if (path) { post({ t: "diff_path", id: +path.dataset.call, file: +path.dataset.diffpath, cmd: e.metaKey }); return; }
+    const step = e.target.closest("[data-step]");
+    if (step && !getSelection().toString()) { post({ t: "step", id: +step.dataset.step }); return; }
     // A block's line opens in place: nothing the app holds, and the view stays where it is.
     if (lineClick(e)) {
       stick(false);
@@ -2227,7 +2385,7 @@
 
   // A line's sneak label, as its click.
   window.chatLine = name => {
-    const at = [...stream.querySelectorAll(".line > summary")].find(s => s.dataset.control === "chat-line:" + name);
+    const at = [...stream.querySelectorAll(".line > summary, .raw > summary")].find(s => s.dataset.control === "chat-line:" + name);
     if (at) at.click();
   };
 
@@ -2243,7 +2401,8 @@
     const act = t.closest("[data-act]"), q = t.closest("[data-queue]"), b = t.closest("[data-brief]"), cp = t.closest("[data-card-proof]");
     const o = t.closest("[data-offer]"), img = t.closest("[data-image]"), c = t.closest("[data-card]");
     const k = t.closest("[data-ask]"), mi = t.closest("[data-menu]"), mn = t.closest("[data-mention]");
-    const mo = t.closest("[data-more]"), ov = t.closest("[data-over]"), tg = t.closest("[data-tag]"), ch = t.closest("[data-chip]");
+    const mo = t.closest("[data-more]"), ov = t.closest("[data-over]"), tg = t.closest("[data-tag]"), ch = t.closest("[data-chip]"), th = t.closest("[data-there]");
+    if (th) { e.preventDefault(); return post({ t: "there", on: th.dataset.there }); }
     if (act || q || b || cp || o || img || c || k || mi || mn || mo || ov || tg || ch) e.preventDefault();
     const ln = t.closest("a[data-link]");
     if (ln) { e.preventDefault(); return askLink(ln, { cmd: e.metaKey }); }

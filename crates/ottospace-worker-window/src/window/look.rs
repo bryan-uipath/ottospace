@@ -91,6 +91,32 @@ pub(crate) fn checkbox(id: impl Into<SharedString>, on: bool, label: impl Into<S
     div().id(id.into()).relative().pl(px(22.)).cursor_pointer().child(mark).child(label.into())
 }
 
+/// Two to four options, one chosen (the app's `ui::dialog::segments`): `segment`s in a well.
+pub(crate) fn segments(options: impl IntoIterator<Item = Stateful<Div>>) -> Div {
+    let well = div().flex().flex_none().p(px(2.)).gap(px(2.)).rounded(px(7.)).bg(rgb(WELL));
+    well.border_1().border_color(rgb(BORDER)).children(options)
+}
+
+/// An option of `segments`. Chosen: a lifted fill, never the accent.
+pub(crate) fn segment(id: impl Into<SharedString>, label: impl Into<SharedString>, on: bool) -> Stateful<Div> {
+    div()
+        .id(id.into())
+        .flex()
+        .items_center()
+        .h(px(CONTROL - 4.))
+        .px(px(9.))
+        .rounded(px(5.))
+        .text_size(px(12.))
+        .text_color(rgb(if on { TEXT } else { MUTED }))
+        .cursor_pointer()
+        // Every option has its edge, so choosing one moves nothing.
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .when(on, |d| d.bg(rgb(SELECTED)).border_color(rgb(BORDER_STRONG)))
+        .hover(|s| s.text_color(rgb(TEXT)))
+        .child(label.into())
+}
+
 /// A screen's card: `title`, one muted line of `purpose`, the body, then the action row.
 pub(crate) fn card(title: impl Into<SharedString>, purpose: Option<SharedString>) -> Div {
     let words = div()

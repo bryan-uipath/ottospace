@@ -1,0 +1,80 @@
+[
+ {
+  "number": 7645,
+  "title": "Hide credentials in telemetry errors",
+  "isDraft": false,
+  "headRefName": "telemetry-7645",
+  "headRepository": {
+   "name": "app"
+  },
+  "headRepositoryOwner": {
+   "login": "o"
+  },
+  "isCrossRepository": false,
+  "baseRefName": "main",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "CLEAN",
+  "reviewDecision": "APPROVED",
+  "statusCheckRollup": [
+   {
+    "name": "build",
+    "status": "COMPLETED",
+    "conclusion": "SUCCESS"
+   }
+  ],
+  "url": "https://github.com/o/app/pull/7645",
+  "headRefOid": "0000000000000000000000000000000000007645"
+ },
+ {
+  "number": 7646,
+  "title": "Then the names in traces",
+  "isDraft": true,
+  "headRefName": "telemetry-7646",
+  "headRepository": {
+   "name": "app"
+  },
+  "headRepositoryOwner": {
+   "login": "o"
+  },
+  "isCrossRepository": false,
+  "baseRefName": "main",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "CLEAN",
+  "reviewDecision": "APPROVED",
+  "statusCheckRollup": [
+   {
+    "name": "build",
+    "status": "COMPLETED",
+    "conclusion": "SUCCESS"
+   }
+  ],
+  "url": "https://github.com/o/app/pull/7646",
+  "headRefOid": "0000000000000000000000000000000000007646"
+ },
+ {
+  "number": 7650,
+  "title": "Tests for both",
+  "isDraft": false,
+  "headRefName": "telemetry-7650",
+  "headRepository": {
+   "name": "app"
+  },
+  "headRepositoryOwner": {
+   "login": "o"
+  },
+  "isCrossRepository": false,
+  "baseRefName": "main",
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "CLEAN",
+  "reviewDecision": "CHANGES_REQUESTED",
+  "statusCheckRollup": [
+   {
+    "name": "build",
+    "status": "COMPLETED",
+    "conclusion": "SUCCESS"
+   }
+  ],
+  "url": "https://github.com/o/app/pull/7650",
+  "headRefOid": "0000000000000000000000000000000000007650"
+ }
+]

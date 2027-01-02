@@ -1,16 +1,18 @@
 //! Later, with a When (`docs/ai/later.md`): a task off the person's plate says when
 //! it comes back and what happens then. Two kinds so far: a task not started yet, filed to start
-//! by itself at a time (`Then::Start`), and a snoozed one, back in view at its time (`Then::Back`).
+//! by itself at a time or once there is room (`Then::Start`), and a snoozed one, back in view at its time (`Then::Back`).
 //!
 //! A start the person is not there for needs their consent, and a task file is not it: anyone
 //! with the tasks folder can write one. The person's own act records an `Arm` beside the tasks
 //! (`<home>/later.json`), a copy of what will run; a task that no longer says it starts nothing.
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 
 use crate::agents::Models;
 use crate::runner::RunnerId;
-use crate::tasks::{Pasted, Task, TaskId};
+use crate::tasks::{Pasted, Queued, Task, TaskId};
 
 /// When it comes back, what then, and where.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,6 +35,8 @@ pub struct Later {
 pub enum When {
     /// At or after this time (milliseconds since 1970).
     At(u64),
+    /// Once fewer tasks run than may at once (`model::room`).
+    Room,
 }
 
 /// What happens at its When.
@@ -61,6 +65,11 @@ impl Later {
         Later { when: When::At(at), then: Then::Start, worktree, missed: false }
     }
 
+    /// To start once there is room, in a new worktree or not.
+    pub fn room(worktree: Option<Fresh>) -> Self {
+        Later { when: When::Room, then: Then::Start, worktree, missed: false }
+    }
+
     /// Snoozed until `at`: back in view then.
     pub fn back_at(at: u64) -> Self {
         Later { when: When::At(at), then: Then::Back, worktree: None, missed: false }
@@ -70,6 +79,7 @@ impl Later {
     pub fn at(&self) -> Option<u64> {
         match self.when {
             When::At(at) => Some(at),
+            When::Room => None,
         }
     }
 }
@@ -173,6 +183,8 @@ pub struct Runs {
     pub note: Option<String>,
     pub routine: Option<String>,
     pub routine_draft: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft_name: Option<String>,
     pub title_generated: bool,
     pub later: Option<Later>,
     /// Its worker and the folder there: a start moved off this Mac, or back, is not the one armed.
@@ -198,6 +210,9 @@ pub struct Runs {
     /// Its permission mode: a start that asks less is not the one armed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission: Option<crate::agents::Permission>,
+    /// Its level on its machine, as its file keeps it: one that no longer asks is not the one armed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<crate::workers::Access>,
     /// Its project, where that says the folder it works in (`Model::notes_dir`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
@@ -211,7 +226,7 @@ pub struct Who {
 }
 
 /// One agent as it would start.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Starts {
     pub name: String,
     /// The runner's name.
@@ -230,7 +245,7 @@ pub struct Starts {
 
 impl Starts {
     /// What of it is not as `armed`: `bob's model`.
-    fn changed(&self, armed: &Starts, models: &Models) -> Option<String> {
+    pub(crate) fn changed(&self, armed: &Starts, models: &Models) -> Option<String> {
         let runner = self.runner.as_deref().and_then(RunnerId::named);
         let effort = |of: &Starts| models.takes(runner?, self.model.as_deref(), &of.efforts);
         let what = match () {
@@ -273,6 +288,7 @@ impl Runs {
             note: task.note.clone(),
             routine: task.routine.clone(),
             routine_draft: task.routine_draft,
+            draft_name: task.draft_name.clone(),
             title_generated: task.title_generated,
             later: task.later.clone(),
             machine: task.machine,
@@ -287,6 +303,7 @@ impl Runs {
             call_mode: task.board.as_ref().and_then(|call| call.mode),
             begun: task.board.as_ref().is_some_and(|call| call.phase != crate::call::Phase::Filed),
             permission: task.permission,
+            access: crate::tasks::stricter::kept(task.access),
             project: task.project.clone().filter(|_| task.dir().is_none()),
         }
     }
@@ -301,6 +318,32 @@ pub struct Arm {
     /// Who it starts. None: armed before this was kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub who: Option<Who>,
+    /// A reply in line's: consent to send these, in that session. None: a start's arm.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sends: Option<Sends>,
+}
+
+/// What a reply in line sends, and all that its agent, resumed for it, reads beside what it runs.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Sends {
+    pub queued: Vec<Queued>,
+    /// The runner and the id of the session it goes on with.
+    pub session: Option<(String, String)>,
+    pub handoff: Option<crate::handoff::Handoff>,
+    pub filed_by: Option<TaskId>,
+    pub loads: bool,
+}
+
+impl Sends {
+    pub fn of(task: &Task) -> Sends {
+        Sends {
+            queued: task.queued.clone(),
+            session: task.session.as_ref().map(|link| (link.runner.clone(), link.id.clone())),
+            handoff: task.handoff.clone(),
+            filed_by: task.filed_by,
+            loads: task.loads,
+        }
+    }
 }
 
 /// A start its time fired, its agent not started yet: who was armed, looked at again as it starts.
@@ -318,9 +361,13 @@ pub struct Fired {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Arms {
     pub arms: Vec<Arm>,
+    /// The replies in line, kept over a restart (`Model::sync_replies`): in `later.json` beside the arms.
+    pub replies: Vec<Arm>,
+    /// Of those, the ones armed before this run: their agent may have changed since.
+    pub restored: BTreeSet<TaskId>,
     /// Tasks started by their When since ottospace started, each with its runner: `AT_ONCE` of a
-    /// runner at work at most.
-    pub started: Vec<(TaskId, RunnerId)>,
+    /// runner at work at most. None: it waited for room, which that is not for.
+    pub started: Vec<(TaskId, Option<RunnerId>)>,
     /// Starts their time fired whose agent waits, for git or its call's members (`Model::later_holds`). Never on
     /// disk: after a restart nothing of them starts.
     pub fired: Vec<Fired>,
@@ -336,10 +383,10 @@ pub struct Arms {
 pub const AT_ONCE: usize = 1;
 
 /// Why a client's request to arm or read the arms is refused.
-pub const SHELLS_ALONE: &str = "only ottospace reads later.json";
+pub const SHELLS_ALONE: &str = "only Taloplex reads later.json";
 
 /// Why a client's time zone is refused: the clock's times are the system's.
-pub const ZONE_SHELLS: &str = "only ottospace reads the time zone";
+pub const ZONE_SHELLS: &str = "only Taloplex reads the time zone";
 
 impl Arms {
     /// `task`'s arm.
@@ -349,8 +396,10 @@ impl Arms {
 
     /// Records the person's consent to `task` as it is now, `who` starting, in place of one before.
     pub fn arm(&mut self, task: &Task, who: Option<Who>, now: u64) {
+        // Changed in line, it keeps its place.
+        let at = self.of(task.id).map_or(now, |arm| arm.at);
         self.disarm(task.id);
-        self.arms.push(Arm { task: task.id, at: now, runs: Runs::of(task), who });
+        self.arms.push(Arm { task: task.id, at, runs: Runs::of(task), who, sends: None });
     }
 
     /// True if there was an arm to drop.
@@ -389,6 +438,15 @@ mod tests {
         tasks.list[0].permission = Some(crate::agents::Permission::Auto);
         assert!(!armed(&arms, &tasks.list[0]));
         tasks.list[0].permission = None;
+        // Nor one that was to ask on its machine; more than that is not in its file, so a restart changes nothing.
+        tasks.list[0].access = Some(crate::workers::Access::Full);
+        assert!(armed(&arms, &tasks.list[0]));
+        tasks.list[0].access = Some(crate::workers::Access::Ask);
+        assert!(!armed(&arms, &tasks.list[0]));
+        arms.arm(&tasks.list[0], None, 1_000);
+        tasks.list[0].access = None;
+        assert!(!armed(&arms, &tasks.list[0]));
+        arms.arm(&tasks.list[0], None, 1_000);
         // Its time moved: armed for another time, not this one.
         tasks.list[0].later = Some(Later::start_at(9_000, None));
         assert!(!armed(&arms, &tasks.list[0]));

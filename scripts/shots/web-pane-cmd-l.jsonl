@@ -1,0 +1,14 @@
+# ⌘L on a focused web page (the web bundle): its address to type, all selected; again, all of what is typed.
+{"env":{"OTTOSPACE_E2E_WEB":"1"}}
+{"write":"page.html","text":"<title>Made up</title><h1>A made-up page</h1>"}
+{"serve":"page.html","as":"URL"}
+{"cmd":"split","kind":"terminal"}
+{"cmd":"key","keys":"cmd-b","as":"user"}
+{"keys_typed":"{URL}"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"sleep_ms":2000}
+{"cmd":"key","keys":"cmd-l","as":"user"}
+{"shot":"selected"}
+{"keys_typed":"example.org/docs"}
+{"cmd":"key","keys":"cmd-l","as":"user"}
+{"shot":"again"}

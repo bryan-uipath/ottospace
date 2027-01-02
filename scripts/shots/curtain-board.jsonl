@@ -1,0 +1,82 @@
+# The Curtain's board, as the other displays have it (`OTTOSPACE_CURTAIN_BOARD`): the command typed (`typing`), then
+# each repository with an agent, the one cursor left at the one whose city shows (`listed`), moved as it changes (`moved`).
+# One task waits in line: 5 run, as many as may (`tasks`: the same counts in the status bar).
+# A shot waits for the window to rest, a blink: asked for as the cursor goes, it has it lit.
+{"env": {"OTTOSPACE_AGENTS_DIR": "{ROOT}/bin", "OTTOSPACE_CURTAIN_BOARD": "1"}}
+{"tree": "repos/app", "files": 60}
+{"commit": "repos/app", "remote": "git@github.com:made-up/app.git"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/app"}
+{"until": "repos_bar.0"}
+{"tree": "repos/web", "files": 60}
+{"commit": "repos/web", "remote": "git@github.com:made-up/web.git"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/web"}
+{"until": "repos_bar.1"}
+{"tree": "repos/tools", "files": 60}
+{"commit": "repos/tools", "remote": "git@github.com:made-up/tools.git"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/tools"}
+{"until": "repos_bar.2"}
+{"cmd": "key", "keys": "cmd-n", "as": "user"}
+{"keys_typed": "tidy the parser >app"}
+{"sleep_ms": 300}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"sleep_ms": 1500}
+{"cmd": "key", "keys": "cmd-n", "as": "user"}
+{"keys_typed": "fix the login loop >app"}
+{"sleep_ms": 300}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"sleep_ms": 1500}
+{"cmd": "key", "keys": "cmd-n", "as": "user"}
+{"keys_typed": "speed up the list >web"}
+{"sleep_ms": 300}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"sleep_ms": 1500}
+{"cmd": "key", "keys": "cmd-n", "as": "user"}
+{"keys_typed": "name the panes >web"}
+{"sleep_ms": 300}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"sleep_ms": 1500}
+{"cmd": "key", "keys": "cmd-n", "as": "user"}
+{"keys_typed": "sort the report >tools"}
+{"sleep_ms": 300}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"sleep_ms": 1500}
+# One waiting on its background task, one in no repository.
+{"cmd": "key", "keys": "cmd-n", "as": "user"}
+{"keys_typed": "watch the build >app"}
+{"sleep_ms": 300}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"sleep_ms": 1500}
+{"cmd": "key", "keys": "cmd-n", "as": "user"}
+{"keys_typed": "plan the week"}
+{"sleep_ms": 300}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"sleep_ms": 1500}
+{"sleep_ms": 2500}
+{"cmd": "key", "keys": "cmd-n", "as": "user"}
+{"keys_typed": "draft the notes"}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"sleep_ms": 1200}
+{"cmd": "section", "section": "tasks"}
+{"sleep_ms": 1500}
+{"shot": "tasks"}
+{"cmd": "key", "keys": "escape", "as": "user"}
+{"sleep_ms": 300}
+{"cmd": "key", "keys": "cmd-shift-p", "as": "user"}
+{"sleep_ms": 500}
+{"keys_typed": "Draw the Curtain"}
+{"sleep_ms": 700}
+{"record": "start"}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"until": "curtain_drawn.board.typing", "is": true}
+{"sleep_ms": 1050}
+{"shot": "typing"}
+{"until": "curtain_drawn.board.typing", "is": false}
+{"sleep_ms": 1500}
+{"until": "curtain_drawn.board.cursor", "is": true}
+{"until": "curtain_drawn.board.cursor", "is": false}
+{"shot": "listed"}
+{"until": "curtain_drawn.board.rows.1.here", "is": true, "timeout_ms": 30000}
+{"until": "curtain_drawn.board.cursor", "is": true}
+{"until": "curtain_drawn.board.cursor", "is": false}
+{"shot": "moved"}
+{"sleep_ms": 3000}

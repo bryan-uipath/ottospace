@@ -1,0 +1,50 @@
+# The Code button (`side_rail` flag) with one display: the panes turn over to the code view, and Esc brings them
+# back. A long task title gives way to the button, its words and its counts. Made-up repository.
+{"env":{"OTTOSPACE_FEATURES":"side_rail,review,changes","OTTOSPACE_E2E_WINDOW":"1512x900"}}
+{"tree": "repos/app", "files": 150}
+{"write": "repos/app/m3/part1/hall.rs", "text": "//! Made up: seats of a small theatre.\n\nuse crate::clock::now_ms;\nuse crate::ledger::{note, Entry};\nuse crate::price::quote;\n\n/// The seats, by row and number.\npub struct Hall {\n    seats: Vec<Seat>,\n}\n\nimpl Hall {\n    /// Holds a free seat.\n    pub fn hold_seat(&mut self, row: u8, number: u8) -> bool {\n        let Some(seat) = self.seat_at(row, number) else { return false };\n        seat.until = 300;\n        true\n    }\n\n    fn seat_at(&mut self, row: u8, number: u8) -> Option<&mut Seat> {\n        self.seats.iter_mut().find(|seat| (seat.row, seat.number) == (row, number))\n    }\n}\n\npub struct Seat {\n    row: u8,\n    number: u8,\n    until: u64,\n}\n"}
+{"write": "repos/app/m5/core/clock.rs", "text": "//! Made up.\n\npub fn now_ms() -> u64 {\n    0\n}\n"}
+{"write": "repos/app/m5/core/ledger.rs", "text": "//! Made up.\n\npub enum Entry {\n    Held(u8, u8, u32),\n}\n\nimpl Entry {\n    pub fn held(row: u8, number: u8, price: u32) -> Self {\n        Entry::Held(row, number, price)\n    }\n}\n\npub fn note(_: Entry) {}\n"}
+{"write": "repos/app/m2/part2/price.rs", "text": "//! Made up.\n\npub fn quote(row: u8) -> u32 {\n    u32::from(row) * 100\n}\n"}
+{"write": "repos/app/m0/ui/box_office.rs", "text": "//! Made up.\n\nuse crate::hall::Hall;\n\npub fn sell(hall: &mut Hall, row: u8) {\n    if hall.hold_seat(row, 1) {\n        println!(\"held\");\n    }\n}\n\npub fn hold_for_phone(hall: &mut Hall, row: u8) {\n    if hall.hold_seat(row, 1) {\n        println!(\"held\");\n    }\n}\n\npub fn swap_seats(hall: &mut Hall, row: u8) {\n    if hall.hold_seat(row, 1) {\n        println!(\"held\");\n    }\n}\n"}
+{"write": "repos/app/m0/part0/kiosk.rs", "text": "//! Made up.\n\nuse crate::hall::Hall;\n\npub fn tap(hall: &mut Hall, row: u8) {\n    if hall.hold_seat(row, 1) {\n        println!(\"held\");\n    }\n}\n\npub fn retry(hall: &mut Hall, row: u8) {\n    if hall.hold_seat(row, 1) {\n        println!(\"held\");\n    }\n}\n"}
+{"write": "repos/app/m0/core/group.rs", "text": "//! Made up.\n\nuse crate::hall::Hall;\n\npub fn hold_row(hall: &mut Hall, row: u8) {\n    if hall.hold_seat(row, 1) {\n        println!(\"held\");\n    }\n}\n"}
+{"write": "repos/app/m1/core/web.rs", "text": "//! Made up.\n\nuse crate::hall::Hall;\n\npub fn checkout(hall: &mut Hall, row: u8) {\n    if hall.hold_seat(row, 1) {\n        println!(\"held\");\n    }\n}\n"}
+{"write": "repos/app/m1/ui/app.rs", "text": "//! Made up.\n\nuse crate::hall::Hall;\n\npub fn pick(hall: &mut Hall, row: u8) {\n    if hall.hold_seat(row, 1) {\n        println!(\"held\");\n    }\n}\n\npub fn again(hall: &mut Hall, row: u8) {\n    if hall.hold_seat(row, 1) {\n        println!(\"held\");\n    }\n}\n"}
+{"write": "repos/app/m4/core/refund.rs", "text": "//! Made up.\n\nuse crate::hall::Hall;\n\npub fn rebook(hall: &mut Hall, row: u8) {\n    if hall.hold_seat(row, 1) {\n        println!(\"held\");\n    }\n}\n"}
+{"commit":"repos/app"}
+{"write": "repos/app/m3/part1/hall.rs", "text": "//! Made up: seats of a small theatre.\n\nuse crate::clock::now_ms;\nuse crate::ledger::{note, Entry};\nuse crate::price::quote;\n\n/// The seats, by row and number.\npub struct Hall {\n    seats: Vec<Seat>,\n}\n\nimpl Hall {\n    /// Holds a free seat.\n    pub fn hold_seat(&mut self, row: u8, number: u8) -> bool {\n        let now = now_ms();\n        let Some(seat) = self.seat_at(row, number) else { return false };\n        if seat.until > now {\n            return false;\n        }\n        seat.until = now + 300_000;\n        note(Entry::held(row, number, quote(row)));\n        true\n    }\n\n    fn seat_at(&mut self, row: u8, number: u8) -> Option<&mut Seat> {\n        let of = |seat: &&mut Seat| seat.row == row && seat.number == number;\n        self.seats.iter_mut().find(of)\n    }\n}\n\npub struct Seat {\n    row: u8,\n    number: u8,\n    until: u64,\n}\n"}
+{"write": "repos/app/m1/core/web.rs", "text": "//! Made up.\n\nuse crate::hall::Hall;\n\npub fn checkout(hall: &mut Hall, row: u8) {\n    if hall.hold_seat(row, 1) {\n        println!(\"held\");\n    }\n}\n\npub fn hold_cart(hall: &mut Hall, row: u8) {\n    if hall.hold_seat(row, 1) {\n        println!(\"held\");\n    }\n}\n"}
+{"commit":"repos/app","branch":"feature","from":"main"}
+{"cmd":"displays_set","displays":[{"uid":"built-in","frame":[0,0,1512,982],"scale":2}],"main":"built-in"}
+{"cmd":"repo_add","path":"{ROOT}/repos/app"}
+{"until":"repos_bar.0"}
+{"cmd":"task_new","line":"Rework zoom and pan so very large boards stay smooth while many people edit them at once, and the minimap follows the viewport >app"}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"cmd":"split"}
+{"cmd":"type","text":"printf 'a terminal of yours\\n'\r"}
+{"until":"code_button.added","exists":true}
+{"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
+{"settle":800}
+{"shot":"panes"}
+{"click":"top:code"}
+{"until":"code_button.on","is":true}
+{"until":"city.picture"}
+{"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
+{"settle":2500}
+{"shot":"code"}
+{"click":"side-rail:file-1"}
+{"until":"rail_review.drawn","is":true}
+{"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
+{"settle":2500}
+{"shot":"diff"}
+{"cmd":"key","keys":"space","as":"user"}
+{"settle":2500}
+{"shot":"space"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"until":"rail_review.page","is":"city"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"until":"code_button.on","is":false}
+{"settle":600}
+{"shot":"back"}

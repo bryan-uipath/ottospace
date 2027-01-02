@@ -704,6 +704,13 @@ pub fn may_pin(found: &[IpAddr]) -> bool {
     !found.is_empty() && found.iter().all(|ip| public_address(*ip))
 }
 
+/// curl's `resolve` for `host` at `pins` alone: `a.example.com:443:1.2.3.4,[2600::1]`. None with no pins.
+pub(crate) fn resolved(host: &str, port: u16, pins: &[IpAddr]) -> Option<String> {
+    let ip = |ip: &IpAddr| if ip.is_ipv6() { format!("[{ip}]") } else { ip.to_string() };
+    let ips: Vec<String> = pins.iter().map(ip).collect();
+    (!ips.is_empty()).then(|| format!("{host}:{port}:{}", ips.join(",")))
+}
+
 /// The config `curl --config -` reads on its standard input: the link is not in its arguments,
 /// so `ps` does not show it. `https:` only, no redirect (one could lead to this machine's
 /// network), no globbing of `[]{}`, a size cap and time limits. The status code goes to stderr
@@ -715,14 +722,7 @@ pub fn curl_config(url: &str, pins: &[IpAddr]) -> Option<String> {
         return None;
     }
     let (host, port) = feed_host(url)?;
-    let ips: Vec<_> = (pins.iter())
-        .map(|ip| match ip {
-            IpAddr::V6(ip) => format!("[{ip}]"),
-            IpAddr::V4(ip) => ip.to_string(),
-        })
-        .collect();
-    let resolve =
-        if ips.is_empty() { String::new() } else { format!("resolve = \"{host}:{port}:{}\"\n", ips.join(",")) };
+    let resolve = resolved(&host, port, pins).map(|to| format!("resolve = \"{to}\"\n")).unwrap_or_default();
     // `joinable` leaves no quote, backslash or space in the link to escape.
     Some(format!(
         "silent\nfail\ngloboff\nproto = \"=https\"\nmax-redirs = 0\nmax-filesize = {}\nconnect-timeout = 10\n\

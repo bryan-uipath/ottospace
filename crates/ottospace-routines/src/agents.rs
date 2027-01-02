@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use ottospace_core::agents::{BUILTIN, Saved};
 use ottospace_core::memory;
+use ottospace_core::model_pick::Rule;
 use ottospace_core::projects::md_stem;
 use serde::Deserialize;
 
@@ -15,6 +16,9 @@ const MAX_AGENTS: usize = 200;
 struct Front {
     runner: Option<String>,
     model: Option<crate::Model>,
+    model_pick: Option<String>,
+    model_low: Option<crate::Model>,
+    model_cutoff: Option<i64>,
     effort: Option<String>,
     /// Any value: one that is no text is no icon, and costs the file nothing else.
     icon: Option<serde_norway::Value>,
@@ -52,13 +56,25 @@ pub fn read(dir: &Path) -> Vec<Saved> {
 /// Each agent's memory in `dir` (`<name>.memory.md`, `ottospace_core::memory`): its name and text, by
 /// name. A file that does not read is left out.
 pub fn memories(dir: &Path) -> Vec<(String, String)> {
+    notes(dir, ".memory.md")
+}
+
+/// Each machine's notes in `dir` (`<name>.md`), the same way.
+pub fn machines(dir: &Path) -> Vec<(String, String)> {
+    notes(dir, ".md")
+}
+
+/// The files of `dir` that end in `end`, whatever the case: each its name before that, and its text.
+fn notes(dir: &Path, end: &str) -> Vec<(String, String)> {
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut files: Vec<(String, PathBuf)> = entries
         .flatten()
         .filter_map(|entry| {
-            let file = entry.file_name().into_string().ok().filter(|name| memory::is_memory_file(name))?;
-            let name = file[..file.len() - ".memory.md".len()].to_string();
-            (!name.starts_with('.')).then(|| (name, entry.path()))
+            let file = entry.file_name().into_string().ok()?;
+            let at = file.len().checked_sub(end.len()).filter(|at| file.is_char_boundary(*at))?;
+            let (name, tail) = file.split_at(at);
+            let ours = tail.eq_ignore_ascii_case(end) && !name.is_empty() && !name.starts_with('.');
+            ours.then(|| (name.to_string(), entry.path()))
         })
         .collect();
     // Sorted before the cap, as `read`: the same files each time.
@@ -70,14 +86,33 @@ pub fn memories(dir: &Path) -> Vec<(String, String)> {
 
 fn saved(name: String, text: &str) -> Saved {
     let (front, body) = crate::frontmatter(text).unwrap_or(("", text));
-    let front: Front = serde_norway::from_str(front).unwrap_or_default();
+    let mut front: Front = serde_norway::from_str(front).unwrap_or_default();
+    // A rule that does not read is frontmatter that does not: it starts nothing.
+    let pick = crate::rule(front.model_pick.as_deref(), front.model_low.take(), front.model_cutoff);
+    let pick = pick.unwrap_or_else(|_| {
+        front = Front::default();
+        Default::default()
+    });
     let model = front.model.map(crate::Model::text);
     let saved = Saved::new(name, front.runner.as_deref(), model.as_deref(), body);
     // `effort:` over the model's `@effort`; a word no level is, none.
     let effort = front.effort.map(|level| level.trim().to_string());
-    let effort = effort.filter(|level| ottospace_core::agents::is_effort(level)).or(saved.effort);
+    let effort = effort.filter(|level| ottospace_core::agents::is_effort(level));
+    // So over each model a routine's run may pick, too.
+    let plain = |models: String| match effort {
+        Some(_) => models
+            .split('|')
+            .map(|one| ottospace_core::agents::split_file(one.trim()).0)
+            .collect::<Vec<_>>()
+            .join(" | "),
+        None => models,
+    };
+    let models = saved.models.map(plain);
+    let pick = Rule { low: pick.low.map(plain), ..pick };
     Saved {
-        effort,
+        models,
+        pick,
+        effort: effort.or(saved.effort),
         hash: crate::hash(&saved.instructions),
         icon: front.icon.as_ref().and_then(|icon| icon.as_str()).and_then(ottospace_core::agents::icon),
         ..saved
@@ -116,6 +151,25 @@ mod tests {
         assert_eq!(armed, crate::hash("Be Bob."));
         assert_eq!(hash("---\nrunner: claude\nicon: 🦊\n---\nBe Bob.\n"), armed);
         assert_ne!(hash("---\nrunner: claude\n---\nBe Bob. Push to main."), armed);
+    }
+
+    #[test]
+    fn an_agents_models_are_all_kept_with_its_rule_for_a_routine_to_pick_from() {
+        let read = |front: &str| saved("ana".into(), &format!("---\n{front}---\nBe Ana."));
+        let two =
+            "model: [claude/claude-opus-5-6@high, codex/gpt-6-astra@low]\nmodel_low: claude/claude-haiku-5-5@low\n";
+        let ana = read(&format!("{two}model_pick: random\nmodel_cutoff: 20\n"));
+        assert_eq!(ana.models.as_deref(), Some("claude/claude-opus-5-6@high | codex/gpt-6-astra@low"));
+        let low = Some("claude/claude-haiku-5-5@low".into());
+        assert_eq!(ana.pick, Rule { take: ottospace_core::model_pick::By::Random, low, cutoff: Some(20) });
+        // `effort:` wins over each one's own level.
+        let ana = read(&format!("{two}effort: max\n"));
+        assert_eq!(ana.models.as_deref(), Some("claude/claude-opus-5-6 | codex/gpt-6-astra"));
+        assert_eq!((ana.pick.low.as_deref(), ana.effort.as_deref()), (Some("claude/claude-haiku-5-5"), Some("max")));
+        // A rule that does not read starts nothing.
+        for wrong in ["model_pick: best\n", "model_cutoff: 101\n", "model_cutoff: some\n"] {
+            assert_eq!(read(&format!("{two}{wrong}")).runner, None, "{wrong}");
+        }
     }
 
     #[test]

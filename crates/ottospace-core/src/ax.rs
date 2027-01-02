@@ -313,6 +313,9 @@ pub struct Target {
     /// a key its pill says.
     #[serde(skip_serializing_if = "shows_none")]
     pub key: Option<Shortcut>,
+    /// On the side rail's display, its frames from that display's top left: labelled after the window's own.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub beside: bool,
 }
 
 fn shows_none(key: &Option<Shortcut>) -> bool {
@@ -363,7 +366,7 @@ pub fn app_targets(pane: PaneId, root: &Node, window: Frame, crop: f64, content:
             let frame = on_pane(g, window, crop, content)?;
             let at = Frame { x: g.x - window.x, y: g.y - window.y, ..g };
             let source = Source::App { pane, path: f.path, role: f.node.role.clone(), at };
-            Some(Target { frame, source, clip: None, key: None })
+            Some(Target { beside: false, frame, source, clip: None, key: None })
         })
         .collect()
 }
@@ -548,6 +551,7 @@ mod tests {
 
     fn own(id: &str, frame: [f64; 4]) -> Target {
         Target {
+            beside: false,
             frame: Frame { x: frame[0], y: frame[1], w: frame[2], h: frame[3] },
             source: Source::Own { id: id.into() },
             clip: None,
@@ -743,12 +747,19 @@ mod tests {
         let targets = vec![
             Labelled {
                 label: "a".into(),
-                target: Target { frame: Frame { x: 10., y: 20., w: 30., h: 12. }, source: app, clip: None, key: None },
+                target: Target {
+                    beside: false,
+                    frame: Frame { x: 10., y: 20., w: 30., h: 12. },
+                    source: app,
+                    clip: None,
+                    key: None,
+                },
                 pill: None,
             },
             Labelled {
                 label: "s".into(),
                 target: Target {
+                    beside: false,
                     frame: Frame { x: 0., y: 40., w: 48., h: 48. },
                     source: Source::Own { id: "rail:apps".into() },
                     clip: None,

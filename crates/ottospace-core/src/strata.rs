@@ -70,7 +70,7 @@ impl Layer {
             Self::Hotspots(min) => (totals.map_or(levels.len(), |t| t.0), min, 0xfbbf24),
             Self::Fixes(min) => (totals.map_or_else(|| fixes(levels), |t| t.1), min, Change::Fix.hue()),
         };
-        if count >= min.get() { colour } else { 0x344357 }
+        if count >= min.get() { colour } else { COLD }
     }
 }
 
@@ -82,7 +82,7 @@ fn layers_count_before_clipping() {
     assert_eq!(levels.len(), 120);
     assert_eq!(Layer::Fixes(30.try_into().unwrap()).tint(&h, "a", levels), Change::Fix.hue());
     assert_eq!(Layer::Hotspots(150.try_into().unwrap()).tint(&h, "a", levels), 0xfbbf24);
-    assert_eq!(Layer::Hotspots(151.try_into().unwrap()).tint(&h, "a", levels), 0x344357);
+    assert_eq!(Layer::Hotspots(151.try_into().unwrap()).tint(&h, "a", levels), COLD);
 }
 
 /// From `git log -z --name-only --format=%x01%ct%x09%s`: each commit a `\x01`, its time, a tab
@@ -161,6 +161,16 @@ fn channels(hex: u32, f: impl Fn(f32) -> f32) -> u32 {
         let c = ((hex >> shift) & 0xff) as f32;
         out | (f(c).round().clamp(0., 255.) as u32) << shift
     })
+}
+
+/// A building no commit, fix or heat marks: slate.
+const COLD: u32 = 0x344357;
+
+/// The colour of a building `share` (0 to 1) as hot as the hottest: slate, violet, coral, by its square root, so
+/// that the warm stand out too. Never amber: that is "needs you".
+pub fn heat(share: f32) -> u32 {
+    let t = share.clamp(0., 1.).sqrt() * 2.;
+    if t < 1. { mix(COLD, 0x8b5cf6, t) } else { mix(0x8b5cf6, 0xfb7185, t - 1.) }
 }
 
 /// `t` of the way from colour `a` to `b`, by channel.

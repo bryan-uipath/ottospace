@@ -36,21 +36,26 @@ pub enum Feature {
     WebDevtools,
     Workers,
     ChangeDots,
-    WarmTarget,
-    SessionSend,
     PrThreads,
     PrPost,
     SideRail,
-    UsageLimits,
-    Themes,
     Calls,
     Apps,
     TerminalEditor,
     NetworkUsage,
+    /// Only the most urgent tasks' commands at full speed while the Mac is busy (`full_speed`).
+    FullSpeed,
+    Language,
+    Factories,
+    /// Agents reach the windows of the apps the user granted, outside panes (`window_read`, `window_look`).
+    DesktopApps,
+    /// They act on them too, at See and act (`window_press`, `window_set`).
+    DesktopAct,
+    ConfigTs,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 18] = [
+pub const ALL: [Feature; 20] = [
     Feature::SideQuestions,
     Feature::Whisper,
     Feature::Remote,
@@ -58,17 +63,19 @@ pub const ALL: [Feature; 18] = [
     Feature::WebDevtools,
     Feature::Workers,
     Feature::ChangeDots,
-    Feature::WarmTarget,
-    Feature::SessionSend,
     Feature::PrThreads,
     Feature::PrPost,
     Feature::SideRail,
-    Feature::UsageLimits,
-    Feature::Themes,
     Feature::Calls,
     Feature::Apps,
     Feature::TerminalEditor,
     Feature::NetworkUsage,
+    Feature::FullSpeed,
+    Feature::Language,
+    Feature::Factories,
+    Feature::DesktopApps,
+    Feature::DesktopAct,
+    Feature::ConfigTs,
 ];
 
 /// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
@@ -119,16 +126,26 @@ pub const RETIRED: &[&str] = &[
     "cookie_import",
     "editor",
     "ghost_cursor",
+    "warm_target",
+    "usage_limits",
+    "themes",
+    "session_send",
 ];
 
 /// Flags of removed features: a setting of one is ignored, never said. e.g. `apps_section`.
 pub const ORPHANED: &[&str] = &["apps_section"];
 
 /// Of `RETIRED`, the flags whose feature was removed.
-const REMOVED: &[&str] = &["multi_monitor", "decisions", "decision_sources"];
+const REMOVED: &[&str] = &["multi_monitor", "decisions", "decision_sources", "marks"];
 
-/// Of `RETIRED`, the flags that are settings now, under `summarize`; until it names one, the flag holds (`settings::Briefing::of`).
-const SETTINGS: &[&str] = &["task_names", "task_summaries", "suggested_reply"];
+/// Of `RETIRED`, the flags that are settings now, and each one's key; until the file has it, an opt-out by
+/// the flag holds (`settings::Briefing::of`, `Settings::read`).
+const SETTINGS: &[(&str, &str)] = &[
+    ("task_names", "summarize.task_names"),
+    ("task_summaries", "summarize.task_summaries"),
+    ("suggested_reply", "summarize.suggested_reply"),
+    ("warm_target", "warm_target"),
+];
 
 impl Feature {
     /// Its key under `features` in `settings.json`.
@@ -141,17 +158,19 @@ impl Feature {
             Feature::WebDevtools => "web_devtools",
             Feature::Workers => "workers",
             Feature::ChangeDots => "change_dots",
-            Feature::WarmTarget => "warm_target",
-            Feature::SessionSend => "session_send",
             Feature::PrThreads => "pr_threads",
             Feature::PrPost => "pr_post",
             Feature::SideRail => "side_rail",
-            Feature::UsageLimits => "usage_limits",
-            Feature::Themes => "themes",
             Feature::Calls => "calls",
             Feature::Apps => "apps",
             Feature::TerminalEditor => "terminal_editor",
             Feature::NetworkUsage => "network_usage",
+            Feature::FullSpeed => "full_speed",
+            Feature::Language => "language",
+            Feature::Factories => "factories",
+            Feature::DesktopApps => "desktop_apps",
+            Feature::DesktopAct => "desktop_act",
+            Feature::ConfigTs => "config_ts",
         }
     }
 
@@ -162,19 +181,21 @@ impl Feature {
             | Feature::Remote
             | Feature::NativeEditing
             | Feature::WebDevtools
-            | Feature::Workers
+            | Feature::SideRail
+            | Feature::TerminalEditor
+            | Feature::NetworkUsage
+            | Feature::FullSpeed
+            | Feature::Language
+            | Feature::Factories
+            | Feature::DesktopApps
+            | Feature::DesktopAct
+            | Feature::ConfigTs => Stage::Experimental,
+            Feature::Workers
             | Feature::ChangeDots
-            | Feature::WarmTarget
-            | Feature::SessionSend
             | Feature::PrThreads
             | Feature::PrPost
-            | Feature::SideRail
-            | Feature::UsageLimits
-            | Feature::Themes
             | Feature::Calls
-            | Feature::Apps
-            | Feature::TerminalEditor
-            | Feature::NetworkUsage => Stage::Experimental,
+            | Feature::Apps => Stage::Preview,
         }
     }
 
@@ -193,23 +214,31 @@ impl Feature {
             Feature::WebDevtools => "Web DevTools for agents",
             Feature::Workers => "Remote workers",
             Feature::ChangeDots => "Change dots in the city",
-            Feature::WarmTarget => "Warm Cargo target in new worktrees",
-            Feature::SessionSend => "Messages between agents",
             Feature::PrThreads => "Pull request threads in diffs",
             Feature::PrPost => "Pull request reviews from diffs",
             Feature::SideRail => "Side rail on a second display",
-            Feature::UsageLimits => "Usage limits in the status bar",
-            Feature::Themes => "Colour themes",
             Feature::Calls => "Several agents on one task",
             Feature::Apps => "Apps",
             Feature::TerminalEditor => "The editor for programs in terminals",
             Feature::NetworkUsage => "Network use in the status bar",
+            Feature::FullSpeed => "Full speed by priority",
+            Feature::Language => "Language servers in the editor",
+            Feature::Factories => "Factories",
+            Feature::DesktopApps => "Agents read your apps' windows",
+            Feature::DesktopAct => "Agents act on your apps' windows",
+            Feature::ConfigTs => {
+                "Your own commands, sections, status bar items, tags, city layers and services (config.ts)"
+            }
         }
     }
 
     /// Its own key, if it has one: ⌘⇧K for `side_questions`.
     pub fn key(self) -> Option<&'static str> {
-        (self == Feature::SideQuestions).then_some("⌘⇧K")
+        match self {
+            Feature::SideQuestions => Some("⌘⇧K"),
+            Feature::Language => Some("⌘Y"),
+            _ => None,
+        }
     }
 
     /// What it does, after its title: no name, no key.
@@ -231,43 +260,49 @@ impl Feature {
                 "A task's agent reads a web pane's console errors and warnings at See and act (design: docs/ai/web-agent-tools.md)"
             }
             Feature::Workers => {
-                "Other machines paired with this Mac run its tasks; a %name tag picks one. Machines pairs a worker by its code and shows it online; a task tagged for it runs there, its approvals answered here. Unfinished: no Run here yet (design: docs/ai/remote-workers/plan.md)"
+                "Other machines paired with this Mac run its tasks; a %name tag picks one. Machines pairs a worker by its code and shows it online; a task tagged for it runs there, its approvals answered here (design: docs/ai/remote-workers/plan.md)"
             }
             Feature::ChangeDots => {
                 "In a review's code city, a changed file too small to see, or in a closed folder, is a dot at its own footprint, the same at every zoom; large enough, its building shows it at its base, its footprint glowing. Off: a closed folder glows whole for the change under it"
-            }
-            Feature::WarmTarget => {
-                "A new worktree of a Rust repository starts with its checkout's `target/`, cloned copy-on-write, so its first build reuses the dependencies built there and stores them once. Skipped while a build runs in that checkout (design: docs/ai/warm-target.md)"
-            }
-            Feature::SessionSend => {
-                "A task's agent drafts a message to another task's agent, or to a session, in any repository; it waits at the foot of its conversation, where only your Send sends it, or Copy copies it for an agent ottospace does not run (design: docs/ai/session-send.md)"
             }
             Feature::PrThreads => {
                 "A pull request's review threads on GitHub shown in its diffs, between the lines they are on, and its description as the first page of Review: read with gh while such a diff or its Review is open, every minute; a settled thread folded. Answering them is `pr_post` (design: docs/ai/editor/plan.md)"
             }
             Feature::PrPost => {
-                "With `pr_threads`: answer a pull request's threads and comment on its lines, kept on this Mac until Submit review, which asks, then posts all of them with gh as one review under your GitHub account. `R` resolves a thread there at once, or reopens it. Never by an agent (design: docs/ai/editor/plan.md)"
+                "With `pr_threads`: answer a pull request's threads and comment on its lines, kept on this Mac until Submit review, which asks, then posts all of them with gh as one review under your GitHub account (a whole stack: one per pull request). `R` resolves a thread there at once, or reopens it. Never by an agent (design: docs/ai/editor/plan.md)"
             }
             Feature::SideRail => {
-                "With a second display, a thin rail at its edge far from ottospace: rest the pointer there and it slides out, with a button for the workspace's code city and changes (it fills that display, under your apps; a changed file's diff opens there, the city a map; click it for vim's keys and comments; the function the caret is in shows who calls it and what it uses, as arcs over the city; the checkout's name lists your other worktrees and repositories to show instead), your pinned apps (`rail_apps`; right-click one to save where its windows go), Comment, New task and a pin. Drag it, or ottospace, onto the other's display and the two swap (design: docs/ai/side-rail/plan.md)"
-            }
-            Feature::UsageLimits => {
-                "The status bar shows how much of its account's plan the shown conversation has used, a bar for each window (5 hours, a week) with a tick at the time gone; amber from 85%, red from 95%. Read from its agent every 2 minutes, with no turn, and as its turns say (design: docs/ai/usage-limits/plan.md)"
-            }
-            Feature::Themes => {
-                "The `theme` setting changes the app's colours: ottospace light, Dark Modern, Dracula, GitHub Light, an installed VS Code theme or a theme's file, dark or light, switched as the settings are saved. What a colour means stays the same (design: docs/ai/theming.md)"
+                "With a second display, a thin rail at its edge far from Taloplex: rest the pointer there and it slides out, with a button that brings Taloplex forward, one for the workspace's code city and changes (it fills that display, under your apps; a changed file's diff opens there, the city a map; click it for vim's keys and comments; the function the caret is in shows who calls it and what it uses, as arcs over the city; the checkout's name lists your other worktrees and repositories to show instead), your pinned apps (`rail_apps`; drag one up or down to reorder them, right-click one to save where its windows go), Comment, New task, the apps agents use in no pane (`desktop_apps`; click one for its task) and a pin. Drag it, or Taloplex, onto the other's display and the two swap. The top row's Code button opens the same code view; with one display, in place of the workspace's panes, and back. `rail_one_display` has the rail at the right edge with one display too (design: docs/ai/side-rail/plan.md)"
             }
             Feature::Calls => {
                 "Two or more @agents tagged in a new task each answer it alone, in a worktree of their own; then the agent in the picker reads them all, makes the change and answers. Each keeps its own tab in the task's conversation (design: docs/ai/agents-call.md)"
             }
             Feature::TerminalEditor => {
-                "A program in a terminal that opens `$EDITOR` (`git commit`, `git rebase -i`, `crontab -e`, ⌃G in an agent's CLI) opens its file in ottospace's editor beside it, and waits. Terminals opened from then on have it as `$EDITOR` in zsh, bash and fish. Done, or closing the pane, lets it go on; Cancel ends it with an error, so git aborts (design: docs/ai/editor/terminal-editor.md)"
+                "A program in a terminal that opens `$EDITOR` (`git commit`, `git rebase -i`, `crontab -e`, ⌃G in an agent's CLI) opens its file in Taloplex's editor beside it, and waits. Terminals opened from then on have it as `$EDITOR` in zsh, bash and fish. Done, or closing the pane, lets it go on; Cancel ends it with an error, so git aborts (design: docs/ai/editor/terminal-editor.md)"
             }
             Feature::NetworkUsage => {
                 "Beside the Mac's load, what it receives and sends now; its hover names the three tasks moving the most, each with its programs. Read every 2 seconds from the kernel's counters: no address is kept, nothing is sent"
             }
+            Feature::FullSpeed => {
+                "While the Mac is busy, only the two most urgent tasks' builds and tests run at full speed; the others' run slower, on the efficiency cores, and their rows say `slowed`. P4 and lower run slower then even if they are the only ones. All run at full speed under the Curtain, none in a call. A task's menu, or the phone's in the status bar, pushes one to full speed; Run slower in a task's menu slows one until you undo it (design: docs/ai/full-speed.md)"
+            }
+            Feature::Language => {
+                "What the word at the caret is, in a diff too (vim's `gh` or `K`), where it is defined (F12, `gd`, ⌘-click) and used (⇧F12, `gr`), what may finish it (⌃Space), its other uses in the file and what is wrong in it (F8), from TypeScript 7's own server, which `editor.language_servers` names. It runs as you and reads the repository's code, so it starts only in one you turned it on for, asked at the first question there (design: docs/ai/language-support/plan.md)"
+            }
+            Feature::Factories => {
+                "The factory files of `~/.ottospace/factories` and of each listed repository's `.ottospace/factories`, in a Factories section: each one's routines, queues, agents and gates and where an item goes next, or what is wrong with it. Turn one on: what its routines find waits in its queue, and ▶ sends a packet to its agent, or the queue does (`release: auto`); reviews and landing don't run yet (design: docs/ai/factories.md)"
+            }
+            Feature::DesktopApps => {
+                "A task's agent reads the window of an app you set to See or more in the status bar's robot, or takes a picture of it, in no pane, while it is in view: on screen and not mostly covered (the Curtain does not count, nor Taloplex's window while it fills the display). It never brings a window forward and takes no focus; each read or picture is a row in the task's conversation (design: docs/ai/desktop-tools.md)"
+            }
+            Feature::DesktopAct => {
+                "With `desktop_apps`: a task's agent presses a control or fills a field in the window of an app you set to See and act in the status bar's robot (those you set before count too), in no pane, its cursor drawn over the window while you see it, and a frame in the task's colour round it until a minute after its last use. Only what shows uncovered (the Curtain does not count, nor Taloplex's window while it fills the display: there only once a picture from before the act is kept for you), never in the window you are in; click into the window to take it back. It takes no focus and no keys, never a password field; each act is a row in the task's conversation (design: docs/ai/desktop-tools.md)"
+            }
+            Feature::ConfigTs => {
+                "TypeScript in `~/.ottospace/config.ts` registers them, run by the bun in the app. It runs as you, so only once you turn it on in the command palette: this version alone, or each save after it too. Its commands are rows of the palette, run by you alone. Skills, a section that comes with Taloplex, needs no flag (design: docs/ai/config-ts/plan.md)"
+            }
             Feature::Apps => {
-                "Small web pages of your own, each a folder of `~/.ottospace/apps` with an `app.json` and an `index.html`, opened in a pane from the Apps section, in the theme's colours, keeping its data on this Mac, with no network. Made there from a sentence or an HTML file, and changed in the pane; a repository's own are in its `.ottospace/apps` (design: docs/ai/apps/plan.md)"
+                "Small web pages of your own, each a folder of `~/.ottospace/apps` with an `app.json` and an `index.html`, opened in a pane from the Apps section, in the theme's colours, keeping its data on this Mac, with no network but the hosts you allow it. Made there from a sentence or an HTML file, and changed in the pane; a repository's own are in its `.ottospace/apps` (design: docs/ai/apps/plan.md)"
             }
         }
     }
@@ -286,17 +321,19 @@ impl Feature {
             Feature::WebDevtools => "feature off: web_devtools",
             Feature::Workers => "feature off: workers",
             Feature::ChangeDots => "feature off: change_dots",
-            Feature::WarmTarget => "feature off: warm_target",
-            Feature::SessionSend => "feature off: session_send",
             Feature::PrThreads => "feature off: pr_threads",
             Feature::PrPost => "feature off: pr_post",
             Feature::SideRail => "feature off: side_rail",
-            Feature::UsageLimits => "feature off: usage_limits",
-            Feature::Themes => "feature off: themes",
             Feature::Calls => "feature off: calls",
             Feature::Apps => "feature off: apps",
             Feature::TerminalEditor => "feature off: terminal_editor",
             Feature::NetworkUsage => "feature off: network_usage",
+            Feature::FullSpeed => "feature off: full_speed",
+            Feature::Language => "feature off: language",
+            Feature::Factories => "feature off: factories",
+            Feature::DesktopApps => "feature off: desktop_apps",
+            Feature::DesktopAct => "feature off: desktop_act",
+            Feature::ConfigTs => "feature off: config_ts",
         }
     }
 }
@@ -352,8 +389,8 @@ pub fn retired(name: &str, retired: &[&str]) -> Option<String> {
     retired.contains(&name).then(|| {
         if REMOVED.contains(&name) {
             format!("{name:?}'s feature was removed: the setting does nothing")
-        } else if SETTINGS.contains(&name) {
-            format!("{name:?} is a setting now: set summarize.{name} instead")
+        } else if let Some((_, key)) = SETTINGS.iter().find(|(flag, _)| *flag == name) {
+            format!("{name:?} is a setting now: set {key} instead")
         } else {
             format!("{name:?} is stable now and has no flag: the setting does nothing")
         }
@@ -422,19 +459,15 @@ mod tests {
             Feature::Remote,
             Feature::NativeEditing,
             Feature::WebDevtools,
-            Feature::Workers,
-            Feature::ChangeDots,
-            Feature::WarmTarget,
-            Feature::SessionSend,
-            Feature::PrThreads,
-            Feature::PrPost,
             Feature::SideRail,
-            Feature::UsageLimits,
-            Feature::Themes,
-            Feature::Calls,
-            Feature::Apps,
             Feature::TerminalEditor,
             Feature::NetworkUsage,
+            Feature::FullSpeed,
+            Feature::Language,
+            Feature::Factories,
+            Feature::DesktopApps,
+            Feature::DesktopAct,
+            Feature::ConfigTs,
         ];
         assert_eq!(Features::default(), Features::all().only(|f| !experimental.contains(&f)), "the previews today");
     }
@@ -460,17 +493,19 @@ mod tests {
                 Feature::WebDevtools,
                 Feature::Workers,
                 Feature::ChangeDots,
-                Feature::WarmTarget,
-                Feature::SessionSend,
                 Feature::PrThreads,
                 Feature::PrPost,
                 Feature::SideRail,
-                Feature::UsageLimits,
-                Feature::Themes,
                 Feature::Calls,
                 Feature::Apps,
                 Feature::TerminalEditor,
                 Feature::NetworkUsage,
+                Feature::FullSpeed,
+                Feature::Language,
+                Feature::Factories,
+                Feature::DesktopApps,
+                Feature::DesktopAct,
+                Feature::ConfigTs,
             ])
         );
         assert_eq!(
@@ -480,22 +515,18 @@ mod tests {
                 .with(Feature::Remote, true)
                 .with(Feature::NativeEditing, true)
                 .with(Feature::WebDevtools, true)
-                .with(Feature::Workers, true)
-                .with(Feature::ChangeDots, true)
-                .with(Feature::WarmTarget, true)
-                .with(Feature::SessionSend, true)
-                .with(Feature::PrThreads, true)
-                .with(Feature::PrPost, true)
                 .with(Feature::SideRail, true)
-                .with(Feature::UsageLimits, true)
-                .with(Feature::Themes, true)
-                .with(Feature::Calls, true)
-                .with(Feature::Apps, true)
                 .with(Feature::TerminalEditor, true)
-                .with(Feature::NetworkUsage, true),
+                .with(Feature::NetworkUsage, true)
+                .with(Feature::FullSpeed, true)
+                .with(Feature::Language, true)
+                .with(Feature::Factories, true)
+                .with(Feature::DesktopApps, true)
+                .with(Feature::DesktopAct, true)
+                .with(Feature::ConfigTs, true),
             Features::all()
         );
-        let list = " network_usage,terminal_editor,apps,calls,themes,usage_limits,side_rail,pr_post,pr_threads,session_send,warm_target,change_dots,workers,web_devtools,native_editing,remote,whisper,side_questions ";
+        let list = " config_ts,desktop_act,desktop_apps,factories,language,full_speed,network_usage,terminal_editor,apps,calls,side_rail,pr_post,pr_threads,change_dots,workers,web_devtools,native_editing,remote,whisper,side_questions ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,place_box,whisper").unwrap(), Features(vec![Feature::Whisper]));
@@ -524,7 +555,10 @@ mod tests {
             let mut m = terminal();
             m.update(set(Features::default()));
             // Its name finds it first in the palette. No client opens it.
-            assert_eq!(crate::commands::rank("features")[0], Command::Features);
+            assert_eq!(
+                crate::commands::rank("features", &[], &[])[0],
+                crate::commands::Row::Command(Command::Features)
+            );
             assert!(m.update(Action::PaletteFeatures.sent_by(Origin::Socket)).is_empty());
             assert!(m.palette.is_none());
             m.update(Action::PaletteFeatures);
@@ -538,19 +572,21 @@ mod tests {
                     ("remote", false),
                     ("native_editing", false),
                     ("web_devtools", false),
-                    ("workers", false),
-                    ("change_dots", false),
-                    ("warm_target", false),
-                    ("session_send", false),
-                    ("pr_threads", false),
-                    ("pr_post", false),
+                    ("workers", true),
+                    ("change_dots", true),
+                    ("pr_threads", true),
+                    ("pr_post", true),
                     ("side_rail", false),
-                    ("usage_limits", false),
-                    ("themes", false),
-                    ("calls", false),
-                    ("apps", false),
+                    ("calls", true),
+                    ("apps", true),
                     ("terminal_editor", false),
-                    ("network_usage", false)
+                    ("network_usage", false),
+                    ("full_speed", false),
+                    ("language", false),
+                    ("factories", false),
+                    ("desktop_apps", false),
+                    ("desktop_act", false),
+                    ("config_ts", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
@@ -585,11 +621,13 @@ mod tests {
         assert_eq!(wrong("whisper", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, change_dots, warm_target, session_send, pr_threads, pr_post, side_rail, usage_limits, themes, calls, apps, terminal_editor, network_usage"
+            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, change_dots, pr_threads, pr_post, side_rail, calls, apps, terminal_editor, network_usage, full_speed, language, factories, desktop_apps, desktop_act, config_ts"
         );
         assert_eq!(wrong("whisper", &serde_json::json!("on")).unwrap(), "\"whisper\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());
         assert!(retired("multi_monitor", RETIRED).unwrap().contains("was removed"));
+        assert!(retired("marks", RETIRED).unwrap().contains("was removed"));
         assert!(retired("task_names", RETIRED).unwrap().contains("a setting now: set summarize.task_names"));
+        assert!(retired("warm_target", RETIRED).unwrap().contains("a setting now: set warm_target instead"));
     }
 }

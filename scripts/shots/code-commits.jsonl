@@ -1,0 +1,42 @@
+# The code view's commits (`side_rail` flag): the whole change, one commit of it from the list, and the next one's diff
+# by `]k`. Made-up repository.
+{"env":{"OTTOSPACE_FEATURES":"side_rail,review,changes","OTTOSPACE_E2E_WINDOW":"1512x900"}}
+{"tree": "repos/app", "files": 150}
+{"write": "repos/app/m3/part1/hall.rs", "text": "//! Made up: seats of a small theatre.\n\nuse crate::clock::now_ms;\nuse crate::ledger::{note, Entry};\nuse crate::price::quote;\n\n/// The seats, by row and number.\npub struct Hall {\n    seats: Vec<Seat>,\n}\n\nimpl Hall {\n    /// Holds a free seat.\n    pub fn hold_seat(&mut self, row: u8, number: u8) -> bool {\n        let Some(seat) = self.seat_at(row, number) else { return false };\n        seat.until = 300;\n        true\n    }\n\n    fn seat_at(&mut self, row: u8, number: u8) -> Option<&mut Seat> {\n        self.seats.iter_mut().find(|seat| (seat.row, seat.number) == (row, number))\n    }\n}\n\npub struct Seat {\n    row: u8,\n    number: u8,\n    until: u64,\n}\n"}
+{"write": "repos/app/m5/core/clock.rs", "text": "//! Made up.\n\npub fn now_ms() -> u64 {\n    0\n}\n"}
+{"write": "repos/app/m5/core/ledger.rs", "text": "//! Made up.\n\npub enum Entry {\n    Held(u8, u8, u32),\n}\n\nimpl Entry {\n    pub fn held(row: u8, number: u8, price: u32) -> Self {\n        Entry::Held(row, number, price)\n    }\n}\n\npub fn note(_: Entry) {}\n"}
+{"write": "repos/app/m2/part2/price.rs", "text": "//! Made up.\n\npub fn quote(row: u8) -> u32 {\n    u32::from(row) * 100\n}\n"}
+{"write": "repos/app/m1/core/web.rs", "text": "//! Made up.\n\nuse crate::hall::Hall;\n\npub fn checkout(hall: &mut Hall, row: u8) {\n    if hall.hold_seat(row, 1) {\n        println!(\"held\");\n    }\n}\n"}
+{"commit":"repos/app"}
+{"write": "repos/app/m1/core/web.rs", "text": "//! Made up.\n\nuse crate::hall::Hall;\n\npub fn checkout(hall: &mut Hall, row: u8) {\n    if hall.hold_seat(row, 1) {\n        println!(\"held\");\n    }\n}\n\npub fn hold_cart(hall: &mut Hall, row: u8) {\n    if hall.hold_seat(row, 1) {\n        println!(\"held\");\n    }\n}\n"}
+{"commit":"repos/app","branch":"feature","from":"main"}
+{"write": "repos/app/m3/part1/hall.rs", "text": "//! Made up: seats of a small theatre.\n\nuse crate::clock::now_ms;\nuse crate::ledger::{note, Entry};\nuse crate::price::quote;\n\n/// The seats, by row and number.\npub struct Hall {\n    seats: Vec<Seat>,\n}\n\nimpl Hall {\n    /// Holds a free seat.\n    pub fn hold_seat(&mut self, row: u8, number: u8) -> bool {\n        let now = now_ms();\n        let Some(seat) = self.seat_at(row, number) else { return false };\n        if seat.until > now {\n            return false;\n        }\n        seat.until = now + 300_000;\n        note(Entry::held(row, number, quote(row)));\n        true\n    }\n\n    fn seat_at(&mut self, row: u8, number: u8) -> Option<&mut Seat> {\n        let of = |seat: &&mut Seat| seat.row == row && seat.number == number;\n        self.seats.iter_mut().find(of)\n    }\n}\n\npub struct Seat {\n    row: u8,\n    number: u8,\n    until: u64,\n}\n"}
+{"commit":"repos/app","message":"Price a seat by its row"}
+{"write": "repos/app/m3/part1/aisle.rs", "text": "//! Made up: the way to a seat.\n\npub struct Aisle {\n    pub row: u8,\n}\n\nimpl Aisle {\n    pub fn steps(&self) -> u32 {\n        u32::from(self.row) * 2\n    }\n}\n"}
+{"write": "repos/app/m2/part2/price.rs", "text": "//! Made up.\n\n/// The front rows cost more.\npub fn quote(row: u8) -> u32 {\n    u32::from(30 - row.min(20)) * 100\n}\n"}
+{"commit":"repos/app","message":"Show the way to a seat, and what the front rows cost by how near they are"}
+{"cmd":"displays_set","displays":[{"uid":"built-in","frame":[0,0,1512,982],"scale":2}],"main":"built-in"}
+{"cmd":"repo_add","path":"{ROOT}/repos/app"}
+{"until":"repos_bar.0"}
+{"cmd":"open_repo","path":"{ROOT}/repos/app"}
+{"until":"code_button.added","exists":true}
+{"settle":4000}
+{"click":"top:code"}
+{"until":"code_button.on","is":true}
+{"until":"city.picture"}
+{"until":"rail_review.commits","is":3}
+{"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
+{"settle":5000}
+{"shot":"all"}
+{"click":"side-rail:commit-2"}
+{"until":"rail_review.commit","exists":true}
+{"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
+{"settle":2500}
+{"shot":"one"}
+{"click":"side-rail:file-1"}
+{"until":"rail_review.drawn","is":true}
+{"cmd":"key","keys":"] k","as":"user"}
+{"until":"rail_review.commit","is":"Show the way to a seat, and what the front rows cost by how near they are"}
+{"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
+{"settle":2500}
+{"shot":"next"}

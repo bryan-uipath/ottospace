@@ -2,10 +2,11 @@
 //! none. `Policy::decide` answers each request: a job's start, a runner's permission request, a
 //! change of the policy. What nothing on this machine enforces is refused or asked on the main.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use ottospace_core::paths::inside;
-use ottospace_core::workers::HOME_ALIAS;
+use ottospace_core::workers::{Access, HOME_ALIAS};
 use serde::{Deserialize, Serialize};
 
 use crate::Origin;
@@ -22,8 +23,22 @@ pub const SHELL_BY_MAIN: &str = "Let the Mac approve shell commands. They run as
 /// Its line with the box unchecked: each command asked here (not built: refused).
 pub const SHELL_HERE: &str = "shell: each command asked here";
 
-/// Its line with `full`: the whole grant.
-pub const FULL: &str = "FULL ACCESS: agents do anything this account can, unasked";
+/// A runner's line with `Access::Full`, after its name: the whole grant.
+pub const FULL: &str = "FULL ACCESS: does anything this account can, unasked";
+/// With `Access::Auto`: no folder holds what it runs.
+pub const AUTO: &str = "AUTO: runs what it judges safe unasked, in any folder of this account";
+/// Codex's: its sandbox holds what it writes.
+pub const AUTO_HELD: &str =
+    "AUTO: reads any file and writes in its task's folder, agents' instructions there too, unasked, with no network";
+/// With `raises`.
+pub const RAISES: &str = "TASKS: a Mac set up over your SSH may give a task more than its agent has here";
+/// The one runner a worker had before levels: a policy saved with `full` alone gave it to that one.
+const FIRST: &str = "claude";
+
+/// As `Policy::raises` names a main by its key.
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
 
 /// The one permission mode a job may name: `bypassPermissions`.
 pub const BYPASS: &str = "bypass";
@@ -81,10 +96,22 @@ impl Shell {
 #[serde(default)]
 pub struct Policy {
     pub folders: Vec<Folder>,
-    /// *Full access*: this user's home folder, as `HOME_ALIAS`. A job then does what the user can, unasked: any
-    /// file, command or address. For a machine kept for agents, and only this machine's user's to give.
+    /// This user's home folder, as `HOME_ALIAS`: there while Claude has `Access::Full`, and all a worker before
+    /// levels reads of them, as Claude's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub full: Option<Folder>,
+    /// The same, while another runner has it and Claude has not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<Folder>,
+    /// What each runner, by its name, does unasked; one not in it asks. `Full`: what the user can, any file,
+    /// command or address. For a machine kept for agents, and only this machine's user's to give.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub access: BTreeMap<String, Access>,
+    /// The mains (`hex`) whose user may give a job more than that as they start it: one that is this user
+    /// already (it set this machine up over their SSH), or that this machine's user says. `false`: said not to, and
+    /// a set-up again keeps it so. Less always may.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub raises: BTreeMap<String, bool>,
     pub shell: Shell,
     /// The worker's user lets the main approve each command (`Shell::Ask`). Unsandboxed, one runs
     /// as the user, with the account's reach: so only a local grant (pairing's *Allow*, the window).
@@ -106,6 +133,9 @@ impl Default for Policy {
         Self {
             folders: Vec::new(),
             full: None,
+            home: None,
+            access: BTreeMap::new(),
+            raises: BTreeMap::new(),
             shell: Shell::Ask,
             // Shown checked on the pairing screen: *Allow* there is the grant.
             main_approves_shell: true,
@@ -132,13 +162,13 @@ pub struct Host {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Request<'a> {
     /// A job's start, in the folder `alias`, under the main's `policy_rev`. `mode`: the runner's
-    /// permission mode: none (it asks), or `BYPASS`. Any other is refused: a mode that edits
+    /// permission mode: none (its runner's level), a level (`job_level`), or `BYPASS`. Any other is refused: a mode that edits
     /// unasked would pass a read-only folder.
     /// `data`: the worker's own folder (canonical), which no granted folder may hold or be in.
-    Start { alias: &'a str, mode: Option<&'a str>, policy_rev: u64, data: &'a str },
+    Start { runner: &'a str, alias: &'a str, mode: Option<&'a str>, policy_rev: u64, data: &'a str },
     /// A running job's runner asks the user (its permission request), in its folder `alias`,
     /// which was `bound` (a path) when the job was accepted.
-    Tool { alias: &'a str, bound: &'a str, tool: Tool<'a> },
+    Tool { runner: &'a str, alias: &'a str, bound: &'a str, tool: Tool<'a> },
     /// The policy replaced by this one; `data` as for `Start`.
     Change { new: &'a Policy, data: &'a str },
 }
@@ -194,7 +224,7 @@ pub enum Why {
     /// The policy changed since the main chose.
     Stale,
     Bypass,
-    /// A permission mode other than none or `BYPASS`.
+    /// A permission mode other than none, a level it may have, or `BYPASS`.
     Mode,
     ReadOnly,
     ShellOff,
@@ -237,7 +267,69 @@ impl Why {
 impl Policy {
     /// The folder granted as `alias`, whatever its case: as the main matches it (`>App` is `app`).
     pub fn folder(&self, alias: &str) -> Option<&Folder> {
-        self.folders.iter().chain(&self.full).find(|f| f.alias.eq_ignore_ascii_case(alias))
+        self.folders.iter().chain(self.whole()).find(|f| f.alias.eq_ignore_ascii_case(alias))
+    }
+
+    /// What `runner` may do unasked.
+    pub fn level(&self, runner: &str) -> Access {
+        let saved_before = self.access.is_empty() && self.full.is_some() && runner == FIRST;
+        if saved_before { Access::Full } else { self.access.get(runner).copied().unwrap_or_default() }
+    }
+
+    /// Whether `by`'s user may give a job more than its runner's level. With the shell off, as `check` has it: none.
+    pub fn raised(&self, by: Origin) -> bool {
+        self.shell != Shell::Off && matches!(by, Origin::Main(main) if self.raises.get(&hex(&main)) == Some(&true))
+    }
+
+    /// What a job of `runner` may do unasked, started with `mode`: a level of its own, else its runner's.
+    /// `None`: not a level, or more than this machine lets a job have.
+    pub fn job_level(&self, runner: &str, mode: Option<&str>, by: Origin) -> Option<Access> {
+        let had = self.level(runner);
+        let Some(mode) = mode else { return Some(had) };
+        Access::named(mode).filter(|a| *a <= had || self.raised(by))
+    }
+
+    /// This, as a job of `runner` started with `mode` has it: what it may no longer have, it asks for.
+    pub fn of_job(&self, runner: &str, mode: Option<&str>, by: Origin) -> Self {
+        let own = mode.filter(|mode| Access::named(mode).is_some());
+        let level = self.job_level(runner, own, by).unwrap_or_default();
+        let mut of = self.clone();
+        of.access.insert(FIRST.into(), self.level(FIRST));
+        of.access.insert(runner.into(), level);
+        of
+    }
+
+    /// Whether a runner has all of it.
+    pub fn gives_all(&self) -> bool {
+        self.level(FIRST) == Access::Full || self.access.values().any(|a| *a == Access::Full)
+    }
+
+    /// `runner` at `level`, the rest as they were. `home`: this user's own, given while one has all.
+    pub fn set_level(&mut self, runner: &str, level: Access, home: Folder) {
+        let first = self.level(FIRST);
+        self.access.insert(FIRST.into(), first);
+        self.access.insert(runner.into(), level);
+        self.access.retain(|_, a| *a != Access::Ask);
+        self.full = None;
+        self.give_home(home);
+    }
+
+    /// `home` where the levels have it.
+    pub fn give_home(&mut self, home: Folder) {
+        let (first, any) = (self.level(FIRST) == Access::Full, self.gives_all());
+        self.full = first.then(|| home.clone());
+        self.home = (any && !first).then_some(home);
+    }
+
+    /// The home folder, while a runner has all of it.
+    pub fn whole(&self) -> Option<&Folder> {
+        self.full.as_ref().or(self.home.as_ref())
+    }
+
+    /// Every runner asks again, and no job has more.
+    pub fn ask_first(&mut self) {
+        (self.full, self.home, self.access) = (None, None, BTreeMap::new());
+        self.raises.values_mut().for_each(|on| *on = false);
     }
 
     pub fn decide(&self, request: &Request, origin: Origin, host: Host) -> Decision {
@@ -248,20 +340,26 @@ impl Policy {
                 Err(why) => Decision::Deny(why),
             },
             Request::Start { policy_rev, .. } if policy_rev != self.rev => Decision::Deny(Why::Stale),
-            Request::Start { alias, mode, data, .. } => match (self.folder(alias), self.check(host, data)) {
+            // The home folder is a runner's that has all of it.
+            Request::Start { runner, alias, mode, .. }
+                if alias == HOME_ALIAS && self.job_level(runner, mode, origin) != Some(Access::Full) =>
+            {
+                Decision::Deny(Why::Alias)
+            }
+            Request::Start { runner, alias, mode, data, .. } => match (self.folder(alias), self.check(host, data)) {
                 (None, _) => Decision::Deny(Why::Alias),
                 // What it restricts can no longer be enforced here (the sandbox went).
                 (_, Err(why)) => Decision::Deny(why),
-                (Some(_), Ok(())) if mode.is_none() => Decision::Allow,
+                (Some(_), Ok(())) if self.job_level(runner, mode, origin).is_some() => Decision::Allow,
                 (Some(f), Ok(())) if mode == Some(BYPASS) && f.bypass && host.sandbox => Decision::Allow,
                 (Some(_), Ok(())) if mode == Some(BYPASS) => Decision::Deny(Why::Bypass),
                 (Some(_), Ok(())) => Decision::Deny(Why::Mode),
             },
-            Request::Tool { alias, bound, tool } => match self.folder(alias) {
+            Request::Tool { runner, alias, bound, tool } => match self.folder(alias) {
                 None => Decision::Deny(Why::Alias),
                 // The alias now names another folder than the job's.
                 Some(folder) if folder.path != bound => Decision::Deny(Why::Stale),
-                Some(folder) => self.tool(folder, tool, host),
+                Some(folder) => self.tool(self.level(runner) == Access::Full, folder, tool, host),
             },
         };
         match decision {
@@ -270,10 +368,10 @@ impl Policy {
         }
     }
 
-    fn tool(&self, folder: &Folder, tool: Tool, host: Host) -> Decision {
+    fn tool(&self, full: bool, folder: &Folder, tool: Tool, host: Host) -> Decision {
         match tool {
-            Tool::Files { path, .. } if self.full.is_some() && Path::new(path).is_absolute() => Decision::Allow,
-            Tool::Shell | Tool::Network if self.full.is_some() => Decision::Allow,
+            Tool::Files { path, .. } if full && Path::new(path).is_absolute() => Decision::Allow,
+            Tool::Shell | Tool::Network if full => Decision::Allow,
             // Sandbox or not: approving on the main never reaches past the folder.
             Tool::Files { path, .. } if !Path::new(path).is_absolute() || !inside(&folder.path, path) => {
                 Decision::Deny(Why::OutsideFolder)
@@ -347,12 +445,16 @@ impl Policy {
             }
         }
         // It holds the worker's own files, as an unasked command reaches them wherever it starts.
-        if self.full.as_ref().is_some_and(|f| f.alias != HOME_ALIAS || !is_plain_absolute(&f.path)) {
+        if self.full.iter().chain(&self.home).any(|f| f.alias != HOME_ALIAS || !is_plain_absolute(&f.path)) {
             return Err(Why::Invalid("full access is to the home folder alone"));
         }
-        // One of the two is not meant: the stricter stands.
-        if self.full.is_some() && self.shell == Shell::Off {
-            return Err(Why::Invalid("the shell is off: full access needs it on"));
+        let first = self.level(FIRST) == Access::Full;
+        if self.full.is_some() != first || self.home.is_some() != (self.gives_all() && !first) {
+            return Err(Why::Invalid("the home folder is given with full access alone"));
+        }
+        // One of the two is not meant: the stricter stands. Nor is a read-only folder held from either.
+        if self.shell == Shell::Off && (self.whole().is_some() || self.access.values().any(|a| *a != Access::Ask)) {
+            return Err(Why::Invalid("the shell is off: full access and auto need it on"));
         }
         if self.shell == Shell::Allowed && !host.sandbox {
             return Err(Why::Unenforced);
@@ -369,6 +471,18 @@ impl Policy {
         Ok(())
     }
 
+    /// What runs unasked, a line each: what `ask_first` takes back.
+    pub fn given(&self) -> Vec<String> {
+        let runners = ottospace_core::runner::RunnerId::ALL.map(|r| r.name());
+        let given = runners.iter().filter_map(|r| match self.level(r) {
+            Access::Ask => None,
+            Access::Auto if *r == "codex" => Some(format!("{r}: {AUTO_HELD}")),
+            Access::Auto => Some(format!("{r}: {AUTO}")),
+            Access::Full => Some(format!("{r}: {FULL}")),
+        });
+        given.chain(self.raises.values().any(|on| *on).then(|| RAISES.to_string())).collect()
+    }
+
     /// What it allows, a line each: the pairing screen shows them.
     pub fn lines(&self) -> Vec<String> {
         let mut lines: Vec<String> = self
@@ -382,12 +496,9 @@ impl Policy {
         if lines.is_empty() {
             lines.push("no folders".into());
         }
-        if self.full.is_some() {
-            lines.insert(0, FULL.into());
-        }
+        lines.splice(0..0, self.given());
         lines.push(
             match self.shell {
-                _ if self.full.is_some() => "shell: unasked",
                 Shell::Off => "shell: off",
                 Shell::Ask if self.main_approves_shell => SHELL_BY_MAIN,
                 Shell::Ask => SHELL_HERE,
@@ -523,7 +634,7 @@ mod tests {
         let p = Policy::default();
         assert_eq!((p.folders.len(), p.apps.len(), p.shell), (0, 0, Shell::Ask));
         assert_eq!(p.offline_limit, OFFLINE_LIMIT);
-        let start = Request::Start { alias: "app", mode: None, policy_rev: 0, data: DATA };
+        let start = Request::Start { runner: "claude", alias: "app", mode: None, policy_rev: 0, data: DATA };
         assert_eq!(p.decide(&start, MAIN, HERE), Decision::Deny(Why::Alias));
     }
 
@@ -547,13 +658,14 @@ mod tests {
     #[test]
     fn a_start_names_a_granted_alias_and_the_current_revision() {
         let p = Policy { rev: 3, ..policy() };
-        let start = |alias, policy_rev| Request::Start { alias, mode: None, policy_rev, data: DATA };
+        let start = |alias, policy_rev| Request::Start { runner: "claude", alias, mode: None, policy_rev, data: DATA };
         assert_eq!(p.decide(&start("app", 3), MAIN, HERE), Decision::Allow);
         assert_eq!(p.decide(&start("App", 3), MAIN, HERE), Decision::Allow, "as the main matches it");
         assert_eq!(p.decide(&start("app", 2), MAIN, HERE), Decision::Deny(Why::Stale));
         assert_eq!(p.decide(&start("/code/app", 3), MAIN, HERE), Decision::Deny(Why::Alias));
         assert_eq!(p.decide(&start("gone", 2), MAIN, HERE), Decision::Deny(Why::Stale), "the revision first");
-        let edits = Request::Start { alias: "app", mode: Some("acceptEdits"), policy_rev: 3, data: DATA };
+        let edits =
+            Request::Start { runner: "claude", alias: "app", mode: Some("acceptEdits"), policy_rev: 3, data: DATA };
         assert_eq!(p.decide(&edits, MAIN, HERE), Decision::Deny(Why::Mode));
     }
 
@@ -561,11 +673,11 @@ mod tests {
     fn bypass_needs_the_folders_leave_and_a_sandbox() {
         let mut p = policy();
         p.folders[0].bypass = true;
-        let start = Request::Start { alias: "app", mode: Some(BYPASS), policy_rev: 0, data: DATA };
+        let start = Request::Start { runner: "claude", alias: "app", mode: Some(BYPASS), policy_rev: 0, data: DATA };
         assert_eq!(p.decide(&start, MAIN, HERE), Decision::Deny(Why::Unenforced), "no sandbox");
         let sandboxed = Host { sandbox: true, ..HERE };
         assert_eq!(p.decide(&start, MAIN, sandboxed), Decision::Allow);
-        let docs = Request::Start { alias: "docs", mode: Some(BYPASS), policy_rev: 0, data: DATA };
+        let docs = Request::Start { runner: "claude", alias: "docs", mode: Some(BYPASS), policy_rev: 0, data: DATA };
         assert_eq!(p.decide(&docs, MAIN, sandboxed), Decision::Deny(Why::Bypass));
     }
 
@@ -583,7 +695,7 @@ mod tests {
     fn the_shell_is_asked_on_the_main() {
         let p = shell_on();
         let app = at("app");
-        let shell = Request::Tool { alias: "app", bound: &app, tool: Tool::Shell };
+        let shell = Request::Tool { runner: "claude", alias: "app", bound: &app, tool: Tool::Shell };
         assert_eq!(p.decide(&shell, MAIN, HERE), Decision::AskMain);
         assert_eq!(p.decide(&shell, MAIN, Host { local_ui: false, ..HERE }), Decision::AskMain);
         let allowed = Policy { shell: Shell::Allowed, ..shell_on() };
@@ -601,7 +713,7 @@ mod tests {
     fn only_the_workers_user_lets_the_main_approve_commands() {
         let mut p = Policy { main_approves_shell: false, ..shell_on() };
         let app = at("app");
-        let shell = Request::Tool { alias: "app", bound: &app, tool: Tool::Shell };
+        let shell = Request::Tool { runner: "claude", alias: "app", bound: &app, tool: Tool::Shell };
         assert_eq!(p.decide(&shell, MAIN, HERE), Decision::AskLocal);
         let headless = Host { local_ui: false, ..HERE };
         assert_eq!(p.decide(&shell, MAIN, headless), Decision::Deny(Why::NobodyHere));
@@ -623,7 +735,7 @@ mod tests {
         let bound = p.folders[0].path.clone();
         let alias = p.folders[0].alias.clone();
         let says = |p: &Policy, alias: &str, bound: &str, tool| {
-            p.decide(&Request::Tool { alias, bound, tool }, main, Host::default())
+            p.decide(&Request::Tool { runner: "claude", alias, bound, tool }, main, Host::default())
         };
         let outside = at("etc/hosts");
         for tool in [Tool::Shell, Tool::Network, Tool::Files { path: &outside, write: true }] {
@@ -632,10 +744,11 @@ mod tests {
         }
         assert_eq!(says(&p, &alias, &bound, Tool::Other), Decision::AskMain);
         assert_eq!(says(&p, &alias, &bound, Tool::App("com.example.app")), Decision::Deny(Why::App));
-        assert_eq!(p.lines()[0], FULL);
-        assert!(!folds(FULL) && !folds("shell: unasked"));
+        assert_eq!(p.lines()[0], format!("claude: {FULL}"));
+        assert!(!folds(&p.lines()[0]));
         let start = |p: &Policy| {
-            let request = Request::Start { alias: HOME_ALIAS, mode: None, policy_rev: p.rev, data: &data };
+            let request =
+                Request::Start { runner: "claude", alias: HOME_ALIAS, mode: None, policy_rev: p.rev, data: &data };
             p.decide(&request, main, Host::default())
         };
         assert_eq!(start(&p), Decision::Allow);
@@ -648,6 +761,70 @@ mod tests {
         assert!(shell_on().change(off, Origin::Local, Host::default(), &data).is_err());
     }
 
+    /// A job's own level: less than its runner's always, more only where this machine lets one.
+    #[test]
+    fn a_job_may_have_less_and_more_only_where_let() {
+        let home = Folder { alias: HOME_ALIAS.into(), path: at("home"), write: true, bypass: false };
+        let mut p = shell_on();
+        p.set_level("claude", Access::Auto, home);
+        let main = Origin::Main([1; 32]);
+        let level = |p: &Policy, mode| p.job_level("claude", mode, main);
+        assert_eq!((level(&p, None), level(&p, Some("ask"))), (Some(Access::Auto), Some(Access::Ask)));
+        assert_eq!((level(&p, Some("full")), level(&p, Some("acceptEdits"))), (None, None));
+        let shell = |p: &Policy, mode| {
+            let of = p.of_job("claude", mode, main);
+            let request = Request::Tool { runner: "claude", alias: "app", bound: &at("app"), tool: Tool::Shell };
+            of.decide(&request, main, Host::default())
+        };
+        assert_eq!(shell(&p, Some("full")), Decision::AskMain, "not let: it asks");
+        p.raises.insert(hex(&[1; 32]), true);
+        assert_eq!(p.job_level("claude", Some("full"), Origin::Main([2; 32])), None, "that main's alone");
+        assert_eq!((level(&p, Some("full")), shell(&p, Some("full"))), (Some(Access::Full), Decision::Allow));
+        assert_eq!(shell(&p, None), Decision::AskMain, "its own alone");
+        assert_eq!(p.of_job("codex", Some("full"), main).level("claude"), Access::Auto);
+        p.shell = Shell::Off;
+        assert_eq!((level(&p, Some("full")), level(&p, Some("ask"))), (None, Some(Access::Ask)));
+    }
+
+    /// Each runner has its own level: one's full access gives another nothing, its home folder neither.
+    #[test]
+    fn a_runners_level_is_its_own() {
+        let home = || Folder { alias: HOME_ALIAS.into(), path: at("home"), write: true, bypass: false };
+        let (main, data) = (Origin::Main([1; 32]), at("home/worker"));
+        // Saved before levels: full access, to the one runner there was.
+        let mut p = Policy { full: Some(home()), ..shell_on() };
+        assert_eq!((p.level("claude"), p.level("codex")), (Access::Full, Access::Ask));
+        p.set_level("codex", Access::Auto, home());
+        assert_eq!((p.level("claude"), p.level("codex")), (Access::Full, Access::Auto));
+        let shell = |p: &Policy, runner| {
+            let request = Request::Tool { runner, alias: "app", bound: &at("app"), tool: Tool::Shell };
+            p.decide(&request, main, Host::default())
+        };
+        // What auto still asks is the main's to answer.
+        assert_eq!((shell(&p, "claude"), shell(&p, "codex")), (Decision::Allow, Decision::AskMain));
+        let start = |p: &Policy, runner| {
+            let request = Request::Start { runner, alias: HOME_ALIAS, mode: None, policy_rev: p.rev, data: &data };
+            p.decide(&request, main, Host::default())
+        };
+        assert_eq!((start(&p, "claude"), start(&p, "codex")), (Decision::Allow, Decision::Deny(Why::Alias)));
+        assert_eq!(p.lines()[..2], [format!("claude: {FULL}"), format!("codex: {AUTO_HELD}")]);
+        // The last to have all of it takes the home folder with it.
+        p.set_level("claude", Access::Ask, home());
+        assert_eq!((p.level("claude"), p.level("codex"), &p.full), (Access::Ask, Access::Auto, &None));
+        // Another's is no older worker's to read as Claude's.
+        p.set_level("codex", Access::Full, home());
+        assert_eq!((&p.full, p.folder(HOME_ALIAS)), (&None, Some(&home())));
+        assert!(shell_on().change(p.clone(), Origin::Local, Host::default(), &data).is_ok());
+        p.set_level("codex", Access::Auto, home());
+        assert_eq!(p.whole(), None);
+        // Auto writes unasked: never beside a folder only the shell's being off keeps read-only.
+        let mut off = policy();
+        off.set_level("claude", Access::Auto, home());
+        assert!(matches!(policy().change(off, Origin::Local, Host::default(), DATA), Err(Why::Invalid(_))));
+        p.ask_first();
+        assert_eq!((p.level("codex"), p.gives_all()), (Access::Ask, false));
+    }
+
     /// A command could write a read-only folder: one needs the shell off, or a sandbox.
     #[test]
     fn a_read_only_folder_needs_the_shell_off() {
@@ -656,7 +833,7 @@ mod tests {
         assert_eq!(p.change(asked.clone(), Origin::Local, HERE, DATA), Err(Why::ReadOnlyShell));
         assert_eq!(p.change(asked.clone(), Origin::Local, Host { sandbox: true, ..HERE }, DATA), Ok(1));
         // Saved before this rule: a start is refused.
-        let start = Request::Start { alias: "app", mode: None, policy_rev: 0, data: DATA };
+        let start = Request::Start { runner: "claude", alias: "app", mode: None, policy_rev: 0, data: DATA };
         assert_eq!(Policy { rev: 0, ..asked }.decide(&start, MAIN, HERE), Decision::Deny(Why::ReadOnlyShell));
         assert_eq!(policy().decide(&start, MAIN, HERE), Decision::Allow);
     }
@@ -665,7 +842,12 @@ mod tests {
     fn files_follow_the_folder_and_apps_the_list_and_the_lock() {
         let p = Policy { apps: vec!["com.apple.TextEdit".into()], ..policy() };
         let (app, docs) = (at("app"), at("docs"));
-        let tool = |alias, tool| Request::Tool { alias, bound: if alias == "docs" { &docs } else { &app }, tool };
+        let tool = |alias, tool| Request::Tool {
+            runner: "claude",
+            alias,
+            bound: if alias == "docs" { &docs } else { &app },
+            tool,
+        };
         let (a, d) = (at("app/src/a.rs"), at("docs/a.md"));
         let files = |path, write| Tool::Files { path, write };
         assert_eq!(p.decide(&tool("app", files(&a, true)), MAIN, HERE), Decision::AskMain);
@@ -689,13 +871,23 @@ mod tests {
             [at("etc/passwd"), at("app/../docs/x"), at("app/src/../../x"), at("app2/x"), at("ap"), "x".into()]
         {
             for write in [false, true] {
-                let req = Request::Tool { alias: "app", bound: &own, tool: Tool::Files { path: &outside, write } };
+                let req = Request::Tool {
+                    runner: "claude",
+                    alias: "app",
+                    bound: &own,
+                    tool: Tool::Files { path: &outside, write },
+                };
                 for host in [HERE, sandboxed] {
                     assert_eq!(p.decide(&req, MAIN, host), Decision::Deny(Why::OutsideFolder), "{outside}");
                 }
             }
         }
-        let req = Request::Tool { alias: "app", bound: &own, tool: Tool::Files { path: &own, write: true } };
+        let req = Request::Tool {
+            runner: "claude",
+            alias: "app",
+            bound: &own,
+            tool: Tool::Files { path: &own, write: true },
+        };
         assert_eq!(p.decide(&req, MAIN, HERE), Decision::AskMain, "the folder itself");
     }
 
@@ -708,7 +900,12 @@ mod tests {
         moved.folders[1] = Folder { alias: "docs".into(), path: new.clone(), write: true, bypass: false };
         p.change(moved, Origin::Local, HERE, DATA).unwrap();
         let file = at("docs/a.md");
-        let req = Request::Tool { alias: "docs", bound: &old, tool: Tool::Files { path: &file, write: true } };
+        let req = Request::Tool {
+            runner: "claude",
+            alias: "docs",
+            bound: &old,
+            tool: Tool::Files { path: &file, write: true },
+        };
         assert_eq!(p.decide(&req, MAIN, HERE), Decision::Deny(Why::Stale));
     }
 
@@ -717,7 +914,7 @@ mod tests {
         let mut p = policy();
         let sandboxed = Host { sandbox: true, ..HERE };
         p.change(Policy { network: false, ..policy() }, Origin::Local, sandboxed, DATA).unwrap();
-        let start = Request::Start { alias: "app", mode: None, policy_rev: 1, data: DATA };
+        let start = Request::Start { runner: "claude", alias: "app", mode: None, policy_rev: 1, data: DATA };
         assert_eq!(p.decide(&start, MAIN, sandboxed), Decision::Allow);
         assert_eq!(p.decide(&start, MAIN, HERE), Decision::Deny(Why::Unenforced));
     }
@@ -740,10 +937,10 @@ mod tests {
         p.change(with(&format!("{DATA}-files")), Origin::Local, HERE, DATA).unwrap();
         assert!(matches!(p.change(policy(), Origin::Local, HERE, ""), Err(Why::Invalid(_))), "home unknown");
         // At a start too: a folder that came to hold it (or a policy saved before this rule).
-        let start = Request::Start { alias: "app", mode: None, policy_rev: p.rev, data: DATA };
+        let start = Request::Start { runner: "claude", alias: "app", mode: None, policy_rev: p.rev, data: DATA };
         assert_eq!(p.decide(&start, MAIN, HERE), Decision::Allow);
         let inner = format!("{}{}x", p.folders[0].path, std::path::MAIN_SEPARATOR);
-        let moved = Request::Start { alias: "app", mode: None, policy_rev: p.rev, data: &inner };
+        let moved = Request::Start { runner: "claude", alias: "app", mode: None, policy_rev: p.rev, data: &inner };
         assert!(matches!(p.decide(&moved, MAIN, HERE), Decision::Deny(Why::Invalid(_))));
     }
 
@@ -807,13 +1004,16 @@ mod tests {
                         new.main_approves_shell = r.coin();
                         new.network = r.coin();
                         let home = Folder { alias: HOME_ALIAS.into(), path: at(""), write: true, bypass: false };
-                        new.full = (r.below(4) == 0).then_some(home);
+                        let level = Access::ALL[r.below(3) as usize];
+                        new.set_level(["claude", "codex"][r.below(2) as usize], level, home);
                         new.folders.iter_mut().for_each(|f| f.bypass = r.coin());
                         let res = p.change(new, origin, host, DATA);
                         assert!(origin == Origin::Local || res == Err(Why::FromMain), "seed {seed} step {step}");
                         assert_eq!(p.rev, before.rev + u64::from(res.is_ok()), "seed {seed} step {step}");
                         assert!(res.is_ok() || p == before, "seed {seed} step {step}");
-                        assert!(p.full.is_none() || p.shell != Shell::Off, "seed {seed} step {step}");
+                        let given = ["claude", "codex"].iter().any(|r| p.level(r) != Access::Ask);
+                        assert!(!given || p.shell != Shell::Off, "seed {seed} step {step}");
+                        assert_eq!(p.whole().is_some(), p.gives_all(), "seed {seed} step {step}");
                         let ro = p.folders.iter().any(|f| !f.write);
                         assert!(
                             res.is_err() || host.sandbox || !ro || p.shell == Shell::Off,
@@ -823,8 +1023,13 @@ mod tests {
                     }
                     1 => {
                         let mode = [None, Some(BYPASS), Some("acceptEdits")][r.below(3) as usize];
-                        let start =
-                            Request::Start { alias, mode, policy_rev: p.rev - r.below(2).min(p.rev), data: DATA };
+                        let start = Request::Start {
+                            runner: "claude",
+                            alias,
+                            mode,
+                            policy_rev: p.rev - r.below(2).min(p.rev),
+                            data: DATA,
+                        };
                         let d = p.decide(&start, origin, host);
                         assert!(mode.is_none() || host.sandbox || d != Decision::Allow, "seed {seed} step {step}");
                         d
@@ -835,10 +1040,10 @@ mod tests {
                         let tool =
                             [files, Tool::Shell, Tool::Network, Tool::App("a"), Tool::Other][r.below(5) as usize];
                         let bound = at(["app", "docs"][r.below(2) as usize]);
-                        let d = p.decide(&Request::Tool { alias, bound: &bound, tool }, origin, host);
+                        let d = p.decide(&Request::Tool { runner: "claude", alias, bound: &bound, tool }, origin, host);
                         assert!(p.folder(alias).is_some_and(|f| f.path == bound) || matches!(d, Decision::Deny(_)));
                         // Full access asks for no file, command or address.
-                        if p.full.is_some() && !matches!(tool, Tool::App(_) | Tool::Other) {
+                        if p.level("claude") == Access::Full && !matches!(tool, Tool::App(_) | Tool::Other) {
                             assert!(d == Decision::Allow || p.folder(alias).is_none_or(|f| f.path != bound));
                             continue;
                         }

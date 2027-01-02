@@ -23,7 +23,7 @@ supported later. This note is colour themes alone: no extension code runs, no ic
 | Surface | Its colours | Follows `theme.rs`? |
 |---|---|---|
 | Native UI | `theme::X`: 1,337 colour uses in 75 files, 978 of them exactly `rgb(theme::X)` | yes |
-| Its exceptions | hex in `city_gpu.rs`, `city.rs`, `curtain.rs`, `viewer.rs` (`FLOOR`, `ONLY_ME`), `bug.rs`, `comment.rs`, `finish.rs` (`DONE`), `progress.rs`; 22 `black()`/`white()` veils and shadows | no |
+| Its exceptions | hex in `boxes_gpu.rs`, `city_gpu.rs`, `city.rs`, `curtain.rs`, `viewer.rs` (`FLOOR`, `ONLY_ME`), `bug.rs`, `comment.rs`, `finish.rs` (`DONE`), `progress.rs`; 22 `black()`/`white()` veils and shadows | no |
 | Terminal | text, ground and 16 ANSI colours from the `Theme` (slice 4); the 256 cube is xterm's | yes |
 | Code | `highlight::colour`: 11 `Token`s onto UI tokens, e.g. a keyword is `VISUAL` | yes, by look |
 | Conversation page | variables from the `Theme` (`chat_page::theme_vars`, slice 3) and mixes of them; was 122 literals, its brand `#22d3ee`, the app's `#00b8db` | yes |
@@ -353,7 +353,7 @@ Each is one PR and works alone.
 | 3 | The conversation page's literals to variables, made by the core | the page's cyan may become the app's | `chat-page` pictures |
 | 4 | The palette in `Theme`; the terminal's reader answers from `look::theme`; a cell's default ground by name; `tone` by index | a phone's ANSI green says green, not cyan | unit tests (an inverse cell, a made-up palette asked by OSC 4) |
 | 5 | `theme_vscode::File`, pure, with fixtures of made-up themes; contrast rules; the property test. Not wired | nothing | `cargo test` |
-| 6a | The `theme` setting, dark only, behind a `themes` flag: a file or a bundled one, switched live: views, terminals, the conversation page. A light file is refused until 9 | dark themes | pictures of two themes; e2e: change the setting, read the ground in the state |
+| 6a | The `theme` setting, dark only: a file or a bundled one, switched live: views, terminals, the conversation page. A light file is refused until 9 | dark themes | pictures of two themes; e2e: change the setting, read the ground in the state |
 | 6b | The city's ground, an inspected roof, reports. Done's seal stays ours: it says done | these follow too | city and report pictures |
 | 7a | Color Theme…, with preview: ours, those bundled, the file the settings name | the list | e2e: highlight, Esc, choose |
 | 7b | Installed VS Code themes in it, light ones left out until 9a | more rows, each with its extension; one that cannot be used says so | e2e with made-up folders |

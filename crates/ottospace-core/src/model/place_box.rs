@@ -39,7 +39,10 @@ impl Model {
         // The user's own box, not in the editor: with tabs in panes a client's and ⌃G's are centred too, never placed.
         let own = self.compose_centred && !self.edits_compose();
         let here = || self.empty_place();
-        own && self.compose_centred() && self.compose_to.as_ref().is_some_and(|(tab, _)| here() == Some(*tab))
+        // Under the code view the place is not drawn: the box is centred over it.
+        own && !self.code_here()
+            && self.compose_centred()
+            && self.compose_to.as_ref().is_some_and(|(tab, _)| here() == Some(*tab))
     }
 
     /// The user's `action` takes the place or the view from the box at its foot (`beside_box`).
@@ -71,7 +74,7 @@ impl Model {
         let free = self.compose.is_none()
             && self.mode() == Mode::Normal
             && !self.holds_keyboard()
-            && self.mark_input.is_none()
+            && self.inline_input.is_none()
             && matches!(self.focus_target(), super::zones::Target::Pane(_) | super::zones::Target::Nothing);
         if here.is_some() && origin == Origin::User && free {
             self.by_user = true;
@@ -213,7 +216,7 @@ mod tests {
             body: None,
             by: None,
         });
-        m.update(Action::RepoNewTask { path: "/code/app".into(), axis: Axis::Right });
+        m.update(Action::RepoNewTask { path: "/code/app".into(), axis: Some(Axis::Right) });
         assert_eq!((m.panes.len(), m.compose_placed()), (0, true));
     }
 

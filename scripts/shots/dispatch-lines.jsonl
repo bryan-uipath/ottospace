@@ -2,7 +2,7 @@
 # Ask's card (`card`, `card_open`), then in the task it filed: what it was given (`given`), its answer
 # and where the task went (`answer`). Its fixtures are dispatch-block's.
 {"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1","OTTOSPACE_SAY":"{ROOT}/router.sh"}}
-{"write":"home/settings.json","first":true,"text":"{\"repos\": [\"{ROOT}/repos/app\"], \"conversation_view\": \"native\", \"restore_layout\": false, \"theme\": \"ottospace\", \"features\": {\"themes\": true}}"}
+{"write":"home/settings.json","first":true,"text":"{\"repos\": [\"{ROOT}/repos/app\"], \"conversation_view\": \"native\", \"restore_layout\": false, \"theme\": \"ottospace\"}"}
 {"write":"home/tasks/1.json","first":true,"text":"{\"id\": 1, \"title\": \"move the made-up return path to the session\", \"state\": \"captured\", \"priority\": 3, \"repo\": \"{ROOT}/repos/app\", \"handoff\": {\"at\": 1797695292918, \"runner\": \"claude\", \"replaced\": 0, \"summary\": \"The return path is in the session; the redirect test passes.\", \"decisions\": [\"The session, not the URL: shorter links\"], \"open\": [\"A test for a user with no session\"], \"verify\": [\"cargo test -p app login\"], \"files\": [\"src/login.rs\"]}}"}
 {"cmd":"split","kind":"empty"}
 {"cmd":"ask_bar","text":"fix the made-up login redirect in app, it drops the return path"}

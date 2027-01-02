@@ -10,12 +10,17 @@ use gpui::{AnyView, Context, Div, FontWeight, Rems, Stateful, TextRun, Window, d
 use ottospace_core::activity::{Level, ago};
 use ottospace_core::awake::{Hold, Mode, Power};
 use ottospace_core::features::Feature;
+use ottospace_core::full_speed::{Heard, Pace, Watch};
 use ottospace_core::limits::{Bar, Shown};
 use ottospace_core::load::{Heat, cores_text, ram_text};
 use ottospace_core::model::Owner;
+use ottospace_core::model::language::{Doing, Status, Step};
 use ottospace_core::row_menu::MenuOf;
-use ottospace_core::status_bar::{self, Agents, Fit, Heavy, Holder, LimitsForm, Meeting, Part, Place, Usage, Widths};
+use ottospace_core::status_bar::{
+    self, Agents, Fit, Heavy, Holder, LimitsForm, Meeting, Part, Place, Root, Usage, Widths,
+};
 use ottospace_core::tasks::Group;
+use ottospace_core::transcript::clean;
 use ottospace_core::{Action, Kind, theme};
 
 use crate::look::rgb;
@@ -24,8 +29,8 @@ use crate::{Mark, Tooltip, Workspace, cut_text, mark, now_ms};
 /// How long `git status` may take.
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// Between segments (`gap_3`), and an icon with its gap.
-const GAP: f32 = 12.;
-const ICON: f32 = 12. + 6.;
+pub(crate) const GAP: f32 = 12.;
+pub(crate) const ICON: f32 = 12. + 6.;
 
 /// A folder's checkout: the branch, and whether it has changes not committed.
 #[derive(Clone, Debug, PartialEq)]
@@ -113,10 +118,20 @@ pub struct UsageReader {
     reads: Receiver<Sample>,
     /// The power source and the battery's charge, sent when either changed; none in a test run.
     pub(crate) power: Receiver<(Power, Option<u8>)>,
-    /// The processes to weigh, by the space they count toward: set from the main thread.
-    roots: std::sync::Arc<std::sync::Mutex<Vec<(Owner, i32)>>>,
+    /// The processes to weigh, and to slow: set from the main thread.
+    roots: std::sync::Arc<std::sync::Mutex<Vec<Root>>>,
     /// Whether the network is read (`network_usage`): set from the main thread.
     network: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Whether a live item is given the load (`own_status.rs`): each change is sent, not only what the bar shows.
+    pub(crate) whole: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Whether what a closed terminal or agent left running stays slowed (a call is on): set from the main thread.
+    slow: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Whether a call is on, sent on a change; none in a test run.
+    pub(crate) call: Receiver<bool>,
+    /// Whose agents' commands load the Mac, sent on a change (`full_speed`).
+    pub(crate) work: Receiver<Heard>,
+    /// How many processes are slowed.
+    slowed: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     _alive: Sender<()>,
 }
 
@@ -125,10 +140,18 @@ impl UsageReader {
         let (alive, stop) = std::sync::mpsc::channel::<()>();
         let (done, reads) = std::sync::mpsc::channel();
         let (powered, power) = std::sync::mpsc::channel();
-        let roots = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(Owner, i32)>::new()));
+        let roots = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Root>::new()));
         let weighing = roots.clone();
         let network = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let networked = network.clone();
+        let whole = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let wholly = whole.clone();
+        let slow = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let slowing = slow.clone();
+        let slowed = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = slowed.clone();
+        let (heard, call) = std::sync::mpsc::channel();
+        let (weighed, work) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut last_power = None;
             let mut read_power = move || {
@@ -150,16 +173,33 @@ impl UsageReader {
             let cores = std::thread::available_parallelism().map_or(1, usize::from);
             let mut moved = ottospace_mac::network::Sampler::default();
             let mut sent = None;
+            let (mut watch, mut last_work) = (Watch::default(), Heard::default());
+            let (mut last_call, mut giving) = (false, crate::call_mode::GivesWay::default());
             while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = stop.recv_timeout(USAGE_EVERY) {
                 if system {
                     read_power();
                 }
+                if system && let Some(now) = crate::call_mode::hear().filter(|now| *now != last_call) {
+                    last_call = now;
+                    let _ = heard.send(now);
+                    ottospace_mac::wake::nudge();
+                }
                 let mut usage = if system { sampler.sample() } else { Usage::default() };
                 let roots = weighing.lock().map(|roots| roots.clone()).unwrap_or_default();
+                let pids: Vec<(i32, bool)> = roots.iter().map(|root| (root.pid, root.slow)).collect();
+                let count = giving.sweep(&pids, slowing.load(std::sync::atomic::Ordering::Relaxed));
+                counted.store(count, std::sync::atomic::Ordering::Relaxed);
                 let now = ottospace_mac::process::ticks();
-                let (spaces, trees): (Vec<_>, Vec<_>) =
-                    roots.into_iter().map(|(space, pid)| (space, ottospace_mac::process::tree(pid))).unzip();
+                let trees: Vec<_> = roots.iter().map(|root| ottospace_mac::process::tree(root.pid)).collect();
                 let cpu = shares.since(now, cores, &trees);
+                let load = if system { usage.cpu } else { test_usage().cpu };
+                let work = watch.look(&crate::call_mode::loads(&roots, &trees, &cpu), load);
+                if last_work != work {
+                    last_work = work.clone();
+                    let _ = weighed.send(work);
+                    ottospace_mac::wake::nudge();
+                }
+                let spaces: Vec<Owner> = roots.into_iter().map(|root| root.space).collect();
                 // A test run reaches no network: its terminals' loopback counts, the Mac's rates do not.
                 let rates = if networked.load(std::sync::atomic::Ordering::Relaxed) {
                     moved.sample(!system)
@@ -191,7 +231,8 @@ impl UsageReader {
                 );
                 // The hover's rates are finer than the bar's.
                 let rates = usage.network.map(|(down, up)| [down, up].map(status_bar::rate_text));
-                let shown = Some((usage.parts(), rates, usage.memory, heats(&usage.cores), lines));
+                let whole = wholly.load(std::sync::atomic::Ordering::Relaxed).then(|| usage.clone());
+                let shown = Some((usage.parts(), rates, usage.memory, heats(&usage.cores), lines, whole));
                 if sent != shown {
                     sent = shown;
                     if done.send((usage, heavy, busy, moving)).is_err() {
@@ -202,7 +243,7 @@ impl UsageReader {
                 }
             }
         });
-        Self { reads, power, roots, network, _alive: alive }
+        Self { reads, power, roots, network, whole, slow, call, work, slowed, _alive: alive }
     }
 }
 
@@ -238,14 +279,18 @@ pub(crate) fn width_at(window: &Window, text: &str, size: Rems) -> f32 {
 
 /// The segments to draw, shortened to fit.
 pub struct Segments {
+    /// Those of `config.ts`, left of the load.
+    pub items: Vec<Stateful<Div>>,
     pub limits: Option<Stateful<Div>>,
     pub usage: Option<Stateful<Div>>,
     pub place: Option<Stateful<Div>>,
+    pub language: Option<Stateful<Div>>,
     pub meeting: Option<Stateful<Div>>,
     pub pages: Option<Stateful<Div>>,
     pub agents: Stateful<Div>,
     pub notices: Stateful<Div>,
     pub awake: Stateful<Div>,
+    pub call: Stateful<Div>,
     pub apps: Stateful<Div>,
     pub fit: Fit,
 }
@@ -254,6 +299,10 @@ impl Workspace {
     /// Where the focused pane is (`status_bar::place`).
     pub(crate) fn status_place(&self) -> Option<Place> {
         let pane = self.model.status_pane();
+        // On a machine: its name, no folder of this Mac's.
+        if let Some(machine) = pane.and_then(|p| self.model.shell_title(p.id)) {
+            return Some(Place::App(machine));
+        }
         let cwd = pane.filter(|p| p.kind == Kind::Terminal).and_then(|p| self.terminals.get(&p.id)?.cwd());
         status_bar::place(pane, cwd.as_deref())
     }
@@ -316,6 +365,7 @@ impl Workspace {
         if let Ok(mut held) = reader.roots.lock() {
             *held = roots;
         }
+        reader.slow.store(self.model.call_mode.on(), std::sync::atomic::Ordering::Relaxed);
     }
 
     /// The meeting the bar names now.
@@ -395,6 +445,8 @@ impl Workspace {
             usage: usage_width,
             cores: cores_width,
             network: network_width,
+            items: self.item_widths(window),
+            built_in: self.model.status_items(now_ms()).last().is_some_and(|place| place.built_in),
             folder: place_width(false),
             folder_name: place_width(true),
             meeting: meeting_width(false),
@@ -406,26 +458,61 @@ impl Workspace {
             limits_fuller: limits_width(LimitsForm::Fuller),
         };
         // The bar's padding, the gaps between what it holds and the line before the agents.
-        let shown = 5 + usize::from(place.is_some()) + usize::from(meeting.is_some()) + 1;
+        let shown = 6 + usize::from(place.is_some()) + usize::from(meeting.is_some()) + 1;
         // The pages agents use behind: never left out, so its room is taken first.
         let pages = self.pages_text();
         let middle = middle + pages.as_ref().map_or(0., |text| width(window, text) + ICON + GAP);
-        // The load's gap is in its width: it may be left out. So is the time left; the bell, the cup
-        // and the robot are not.
-        let room = f32::from(window.viewport_size().width) - 16. - GAP * (shown - 1) as f32 - 1. - middle - 36.;
+        // The file's language server: as `pages`.
+        let language = self.model.language_status();
+        let middle = middle + language.as_ref().map_or(0., |s| width(window, &s.text()).min(LANGUAGE) + GAP);
+        // The load's gap is in its width: it may be left out. So is the time left; the bell, the
+        // phone, the cup and the robot are not.
+        let room = f32::from(window.viewport_size().width) - 16. - GAP * (shown - 1) as f32 - 1. - middle - 48.;
         let fit = status_bar::fit(room, widths);
         Segments {
+            items: self.item_segments(fit.items_hidden, window, cx),
             limits: limits.map(|shown| self.limits_segment(&shown, fit.limits)),
             usage: (usage_width > 0. && !fit.usage_hidden).then(|| self.usage_segment(&fit)),
             place: place.map(|place| self.place_segment(&place, fit.folder_name, cx)),
+            language: language.map(|status| self.language_segment(status, cx)),
             meeting: meeting.map(|meeting| self.meeting_segment(&meeting, fit.meeting_short, cx)),
             pages: pages.map(|text| self.pages_segment(text, cx)),
             agents: self.agents_segment(agents, fit.agents_short, cx),
             notices: self.notices_segment(cx),
             awake: self.awake_segment(left.filter(|_| !fit.awake_left_hidden), cx),
+            call: self.call_segment(cx),
             apps: self.apps_segment(cx),
             fit,
         }
+    }
+
+    /// The focused file's language server and what it is at: `TypeScript`, `TypeScript: starting…`. One that is
+    /// off or stopped starts at a click.
+    fn language_segment(&self, status: Status, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (color, tip) = match &status {
+            Status::Off(why) => (theme::MUTED, format!("TypeScript's language server is off: {why}")),
+            Status::Placing => (theme::MUTED, "Reading this file".into()),
+            Status::Runs(Doing::Ready) => (theme::MUTED, "TypeScript's language server is ready".into()),
+            Status::Runs(_) => (theme::WARNING, "TypeScript's language server: answers may take a while".into()),
+            Status::Finds(_) => (theme::MUTED, "In this file\nClick to go to the next · F8".into()),
+            Status::Stopped(why) => (theme::ERROR, format!("TypeScript's language server stopped: {}", clean(why))),
+        };
+        let starts = status.starts();
+        let tip = if starts { format!("{tip}\nClick to start it") } else { tip };
+        div()
+            .id("status-language")
+            .relative()
+            .flex_none()
+            .max_w(px(LANGUAGE))
+            .text_color(rgb(color))
+            .child(cut_text(status.text()))
+            .child(mark(&self.marks, Mark::StatusLanguage))
+            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
+            .when(starts || matches!(status, Status::Finds(_)), |d| {
+                d.cursor_pointer()
+                    .child(self.controls.mark("status:language"))
+                    .on_click(cx.listener(|this, _, window, cx| this.click_status("language", window, cx)))
+            })
     }
 
     /// The load's figures the bar has room for.
@@ -512,7 +599,7 @@ impl Workspace {
             let color = theme::level(load);
             let dot = (n > 0).then(|| div().text_color(rgb(theme::BORDER_STRONG)).child("·"));
             // Beside the CPU's figure, the first.
-            let cores = dots.take().map(|c| core_dots(c, c.len().div_ceil(dot_rows(c.len()))));
+            let cores = dots.take().and_then(|c| core_dots(c));
             dot.into_iter().chain([div().text_color(rgb(color)).child(text)]).chain(cores)
         });
         let (busiest, heaviest) =
@@ -571,7 +658,7 @@ impl Workspace {
             let color = match part {
                 Part::NeedsYou => theme::task(Group::NeedsYou),
                 Part::Working | Part::Terminal => theme::task(Group::Running),
-                Part::None => theme::MUTED,
+                Part::Quiet | Part::Queued | Part::None => theme::MUTED,
             };
             let div = div().flex_none().text_color(rgb(color)).child(text);
             match part {
@@ -593,6 +680,17 @@ impl Workspace {
                         )
                         .into_any_element()
                 }
+                Part::Queued => div
+                    .id("status-queued")
+                    .relative()
+                    .child(self.controls.mark("status:queued"))
+                    .hover(|d| d.text_color(rgb(theme::TEXT)))
+                    .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("Task limits: how many run at once".into()))))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.click_status("queued", window, cx)
+                    }))
+                    .into_any_element(),
                 _ => div.into_any_element(),
             }
         });
@@ -602,7 +700,12 @@ impl Workspace {
                 .then(|| div().flex_none().text_color(rgb(theme::BORDER_STRONG)).child("·").into_any_element());
             dot.into_iter().chain([part])
         });
-        let tip = format!("{} · ⌘J goes to the next that needs you", agents.text(false));
+        let tip = match agents == Agents::default() {
+            true => "Task limits: how many run at once".to_string(),
+            false => {
+                format!("{} · ⌘J goes to the next that needs you · right-click: task limits", agents.text(false))
+            }
+        };
         let segment = div()
             .id("status-agents")
             .relative()
@@ -613,14 +716,17 @@ impl Workspace {
             .children(parts)
             .child(mark(&self.marks, Mark::StatusAgents))
             .children(self.all_clear_words());
-        match agents == Agents::default() {
-            true => segment,
-            false => segment
-                .child(self.controls.mark("status:agents"))
-                .cursor_pointer()
-                .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
-                .on_click(cx.listener(|this, _, window, cx| this.click_status("agents", window, cx))),
-        }
+        // With none at all there is no next to go to: a click opens the limits, as the right one does.
+        let click = if agents == Agents::default() { "queued" } else { "agents" };
+        segment
+            .child(self.controls.mark("status:agents"))
+            .cursor_pointer()
+            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
+            .on_click(cx.listener(move |this, _, window, cx| this.click_status(click, window, cx)))
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(|this, _, window, cx| this.click_status("queued", window, cx)),
+            )
     }
 
     /// How many pages agents use off show: `1 page behind`.
@@ -693,6 +799,30 @@ impl Workspace {
             .on_click(cx.listener(|this, _, window, cx| this.click_status("awake", window, cx)))
     }
 
+    /// The phone: lit while agents' commands give way to a call, grey in Auto with none, crossed out
+    /// when Off. A click opens its menu.
+    fn call_segment(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let call = self.model.call_mode;
+        let slowed = self.model.paced().iter().filter(|(_, pace)| *pace == Pace::Slowed).count();
+        let color = if call.on() || slowed > 0 { theme::APP } else { theme::MUTED };
+        let off = call.mode == ottospace_core::call_mode::Mode::Off;
+        let path = if off { "icons/phone-off.svg" } else { "icons/phone.svg" };
+        let tip = match slowed {
+            _ if call.on() => "Call mode: agents' commands run slower".to_string(),
+            0 => "Call mode".into(),
+            n => format!("Call mode: {n} slowed"),
+        };
+        div()
+            .id("status-call")
+            .relative()
+            .flex_none()
+            .cursor_pointer()
+            .child(svg().path(path).size(px(12.)).text_color(rgb(color)))
+            .child(self.controls.mark("status:call"))
+            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
+            .on_click(cx.listener(|this, _, window, cx| this.click_status("call", window, cx)))
+    }
+
     /// The bell: the notices said before. No badge: it asks for nothing. Dimmed while there are none.
     fn notices_segment(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let none = self.model.notice_log.past().next().is_none();
@@ -736,6 +866,18 @@ impl Workspace {
                     self.dispatch(Action::CalendarJoin { id }, self.input, window, cx);
                 }
             }
+            "language" => {
+                let step = match self.model.language_status() {
+                    Some(Status::Finds(_)) => Step::Problem { delta: 1 },
+                    Some(status) if status.starts() => Step::Start,
+                    _ => return,
+                };
+                // The keyboard may be in the sidebar or a conversation: the word asked about is the file's.
+                if let Some(pane) = self.model.status_pane().map(|pane| pane.id) {
+                    self.dispatch(Action::Focus { pane }, self.input, window, cx);
+                }
+                self.dispatch(Action::Language(step), self.input, window, cx);
+            }
             "agents" => self.next_task(window, cx),
             "pages" => {
                 if let Some((pane, _)) = self.model.pages_behind().into_iter().next() {
@@ -748,8 +890,13 @@ impl Workspace {
                 self.dispatch(Action::Tick { now: now_ms() }, ottospace_core::Origin::System, window, cx);
                 self.open_row_menu(MenuOf::Awake, false, window, cx)
             }
+            "call" => self.open_row_menu(MenuOf::CallMode, false, window, cx),
+            "queued" => self.open_row_menu(MenuOf::Limits, false, window, cx),
             "notices" => self.show_notices(false, window, cx),
             "apps" => self.open_row_menu(MenuOf::DesktopApps, false, window, cx),
+            _ if let Some(at) = name.strip_prefix("item-").and_then(|at| at.parse().ok()) => {
+                self.click_status_item(at, window, cx)
+            }
             _ => {}
         }
         cx.notify();
@@ -777,12 +924,27 @@ impl Workspace {
             "mode": drawn(Mark::StatusMode),
             "resting": drawn(Mark::StatusResting),
             "place": place.map(|p| serde_json::json!({ "text": self.place_line(&p, fit.folder_name), "rect": drawn(Mark::StatusPlace) })),
+            // Its words only in a test run: some are the server's own.
+            "language": self.model.language_status().map(|status| serde_json::json!({
+                "state": match status {
+                    Status::Placing => "placing",
+                    Status::Off(_) => "off",
+                    Status::Runs(Doing::Starting) => "starting",
+                    Status::Runs(Doing::Working(_)) => "working",
+                    Status::Runs(Doing::Ready) | Status::Finds(_) => "ready",
+                    Status::Stopped(_) => "stopped",
+                },
+                "text": test.then(|| status.text()),
+                "rect": drawn(Mark::StatusLanguage),
+            })),
             "meeting": self.status_meeting().map(|_| serde_json::json!({ "rect": drawn(Mark::StatusMeeting), "join": join })),
             "agents": {
                 "text": agents.text(fit.agents_short),
                 "rect": drawn(Mark::StatusAgents),
                 "working": agents.working,
                 "in_terminal": agents.in_terminal,
+                "background": agents.background,
+                "queued": agents.queued,
                 "needs_you": agents.needs_you,
                 "terminal": self.controls.bounds("status:terminal").map(crate::rect),
             },
@@ -823,10 +985,21 @@ impl Workspace {
                 "held": match self.model.awake.held { Hold::None => "none", Hold::System => "system", Hold::Unlocked => "unlocked" },
                 "left": self.awake_left().filter(|_| !fit.awake_left_hidden),
             }),
+            // Call mode: `on` while agents' commands give way, and how many processes do.
+            "call": serde_json::json!({
+                "rect": self.controls.bounds("status:call").map(crate::rect),
+                "mode": self.model.call_mode.mode,
+                "on": self.model.call_mode.on(),
+                "paced": self.model.paced().into_iter().map(|(_, pace)| pace).collect::<Vec<_>>(),
+                "slowed": self.usage_reader.as_ref().map_or(0, |r| r.slowed.load(std::sync::atomic::Ordering::Relaxed)),
+            }),
             "shrink": fit.steps(),
         })
     }
 }
+
+/// The language server's widest, in points: its own words may be long.
+const LANGUAGE: f32 = 220.;
 
 /// A limit's bar, in points.
 const LIMIT_TRACK: f32 = 56.;
@@ -889,11 +1062,12 @@ fn dots_width(cores: &[u8]) -> f32 {
     }
 }
 
-/// A dot for each core, `wide` to a row, coloured by how pegged it is.
-pub(crate) fn core_dots(cores: &[u8], wide: usize) -> Div {
+/// A dot for each core, or another's share of 100, coloured by how pegged it is; none of none.
+pub(crate) fn core_dots(cores: &[u8]) -> Option<Div> {
     let dot = |c: &u8| div().size(px(DOT)).flex_none().rounded_full().bg(rgb(theme::heat(Heat::of(*c))));
     let row = |row: &[u8]| div().flex().gap(px(DOT_GAP)).children(row.iter().map(dot));
-    div().flex_none().flex().flex_col().gap(px(DOT_GAP)).children(cores.chunks(wide.max(1)).map(row))
+    let rows = cores.chunks(cores.len().div_ceil(dot_rows(cores.len())).max(1)).map(row);
+    (!cores.is_empty()).then(|| div().flex_none().flex().flex_col().gap(px(DOT_GAP)).children(rows))
 }
 
 /// Each core's dot in a word, for the state and to see one change.

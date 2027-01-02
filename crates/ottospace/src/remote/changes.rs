@@ -65,7 +65,7 @@ fn file(task: u32, ask: &ChangeAsk, roots: &[String], path: &str) -> Reply {
         return said(404, "not found");
     };
     let full = format!("{}/{}", ask.root.trim_end_matches('/'), file.path);
-    let base = Base { root: ask.root.clone(), base, from: file.from.clone(), head: None };
+    let base = Base { root: ask.root.clone(), base, from: file.from.clone(), ..Default::default() };
     match crate::viewer::base_patch(&full, &base, roots) {
         // Another file's patch (a rename's old path is now a folder): not this file's lines.
         Ok(Some(patch)) if patch.from != file.from => said(503, "git could not read the diff"),

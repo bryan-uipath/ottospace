@@ -165,6 +165,18 @@ impl Workspace {
         Some(self.model.chat(subject)?.transcript.dial_ended(crate::now_ms(), self.model.watched_ended(subject)))
     }
 
+    /// As the header shows it: while a call's members work, the one at work's by its name, the context
+    /// still the task's (as `chat_page_head`).
+    fn head_dial(&self, subject: &Subject) -> Option<Dial> {
+        let own = self.dial_of(subject);
+        let Some((of, name)) = self.model.call_at_work(subject) else { return own };
+        let mut dial = self.dial_of(&of)?;
+        dial.lines.now = dial.lines.now.map(|now| format!("{name}: {now}"));
+        (dial.context, dial.level, dial.ring) =
+            own.map_or((None, Level::Calm, None), |own| (own.context, own.level, own.ring));
+        Some(dial)
+    }
+
     fn glyph(&self, subject: &Subject, dial: &Dial, text: f32) -> Div {
         let glyph = self.model.runner_of(subject).map_or("•", |runner| runner.spec().glyph);
         div()
@@ -287,7 +299,7 @@ impl Workspace {
 
     /// The marker beside the header's badge while the dial is collapsed; a click opens it.
     pub(crate) fn dial_marker(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let dial = self.dial_of(subject).filter(|_| self.model.dial_collapsed(subject))?;
+        let dial = self.head_dial(subject).filter(|_| self.model.dial_collapsed(subject))?;
         let tip: gpui::SharedString =
             [dial.lines.now.clone(), dial.ring.clone()].into_iter().flatten().collect::<Vec<_>>().join("\n").into();
         Some(
@@ -309,7 +321,7 @@ impl Workspace {
     /// used (dimmer when not lit), filled while a call runs there, with a bar under it for its
     /// use; a red dot for a failure since the user's last message.
     pub(crate) fn talk_lights(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Div> {
-        let dial = self.dial_of(subject).filter(|_| !self.model.dial_collapsed(subject))?;
+        let dial = self.head_dial(subject).filter(|_| !self.model.dial_collapsed(subject))?;
         let picture = match subject.task().and_then(|id| self.task_badge(id, PICTURE)) {
             Some(badge) => badge,
             None => div()
@@ -392,7 +404,9 @@ impl Workspace {
         let row = div().flex().items_center().min_w_0().child(lights).children(number);
         let column = div().flex_1().min_w_0().flex().flex_col().gap(px(5.)).child(status).child(row);
         let row = div().flex().items_center().gap_2().child(picture).child(column);
-        Some(div().py_1().flex().flex_col().gap_1().child(row).children(self.faces_row(subject, None, cx)))
+        // In a call they are the picked tab's, under the tabs (`lane_tabs`).
+        let faces = self.model.lanes(subject).is_empty().then(|| self.faces_row(subject, None, cx)).flatten();
+        Some(div().py_1().flex().flex_col().gap_1().child(row).children(faces))
     }
 
     /// Under the picture while the sub-agents of `level` (`None`: the agent's own) run: a face
@@ -514,10 +528,10 @@ impl Workspace {
 
     /// True while the open conversation's lights show a station lit: its timer needs a tick.
     pub(crate) fn lights_lit(&self) -> bool {
-        let Some(subject) = &self.model.talk_lane() else {
+        let Some(subject) = &self.model.talk_lane().map(|lane| self.model.hosted(&lane)) else {
             return false;
         };
-        self.dial_of(subject).filter(|_| !self.model.dial_collapsed(subject)).is_some_and(|dial| dial.lit)
+        self.head_dial(subject).filter(|_| !self.model.dial_collapsed(subject)).is_some_and(|dial| dial.lit)
     }
 
     /// What the state reply says of a conversation's dial: its structure and counts.

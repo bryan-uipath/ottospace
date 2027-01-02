@@ -1,0 +1,15 @@
+# Names for `#` from `config.ts` (`config_ts` flag), read by the app's own bun: the question, then the box's list with the notes' project first.
+{"env":{"OTTOSPACE_FEATURES":"config_ts"}}
+{"cmd":"split","kind":"empty"}
+{"settle":1500}
+{"cmd":"key","keys":"cmd-shift-p c o n f i g . t s enter","as":"user"}
+{"until":"state.confirm.config_ts","is":true}
+{"settle":300}
+{"shot":"ask"}
+{"cmd":"key","keys":"cmd-enter","as":"user"}
+{"until":"config_ts.tags.0.read","is":true}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"settle":300}
+{"cmd":"key","keys":"B o o k space i t space # o f f","as":"user"}
+{"settle":500}
+{"shot":"names"}

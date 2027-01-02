@@ -1,0 +1,23 @@
+#!/usr/bin/python3
+# A made-up worker of the home given: answers its control socket with two jobs in the folder given after it, one in a turn, one asking.
+import json, os, socket, sys
+
+home = os.path.join(sys.argv[1], "worker")
+os.makedirs(home, exist_ok=True)
+os.chdir(home)  # a socket's path is short
+jobs = [
+    {"id": str(n), "main": "studio", "main_key": "00", "alias": "app", "running": True, "lease_left": None,
+     "cwd": sys.argv[2], "turn": True, "waiting": n}
+    for n in (0, 1)
+]
+policy = {"rev": 1, "folders": [], "shell": "off", "main_approves_shell": False, "apps": [], "network": False,
+          "offline_limit": 60000}
+reply = {"ok": True, "text": "", "state": {"mains": [], "jobs": jobs, "policy": policy, "locked": False}}
+listener = socket.socket(socket.AF_UNIX)
+listener.bind("control.sock")
+listener.listen()
+while True:
+    asked, _ = listener.accept()
+    asked.recv(4096)
+    asked.sendall((json.dumps(reply) + "\n").encode())
+    asked.close()

@@ -25,6 +25,8 @@ pub struct SavedComment {
     pub diff: bool,
     #[serde(default)]
     pub base: Option<String>,
+    #[serde(default)]
+    pub compared: Option<crate::review::Base>,
     pub rows: [u32; 2],
     pub said: Vec<String>,
     pub sent: usize,
@@ -104,7 +106,8 @@ impl Model {
     /// lists. None of a pull request whose review is on its way or may be there: back after a
     /// restart, they would be posted twice.
     pub(crate) fn comments_that_fit(&self) -> [Vec<usize>; 2] {
-        let going = self.posting.iter().chain(self.review_left.iter().map(|left| &left.submission));
+        // One that waits behind it is not on its way yet.
+        let going = self.posting.first().into_iter().chain(self.review_left.iter().map(|left| &left.submission));
         let going: Vec<&Of> = going.map(|submission| &submission.of).collect();
         let free = |of: Option<&Of>| of.is_none_or(|of| !going.iter().any(|on| same_pr(on, of)));
         let kept = |space: &Owner| !matches!(space, Owner::Session { .. } | Owner::Home);
@@ -139,6 +142,7 @@ impl Model {
             shown: c.shown,
             diff: c.diff,
             base: c.base,
+            compared: c.compared,
             rows: c.rows,
             said: c.said,
             sent: c.sent,
@@ -173,6 +177,7 @@ impl Model {
                 shown: c.shown,
                 diff: c.diff,
                 base: c.base,
+                compared: c.compared,
                 rows: c.rows,
                 said: c.said,
                 sent: c.sent,
@@ -186,6 +191,7 @@ impl Model {
                 outdated: c.outdated,
                 tour: false,
                 github: None,
+                spots: c.spot.iter().cloned().collect(),
                 spot: c.spot,
             });
         }

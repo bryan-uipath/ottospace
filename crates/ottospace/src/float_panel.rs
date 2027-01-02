@@ -6,10 +6,12 @@
 //! when, is the caller's.
 
 use gpui::{
-    AnyElement, AnyWindowHandle, Bounds, Context, Render, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowKind, WindowOptions, div, point, prelude::*, px, size,
+    AnyElement, AnyView, AnyWindowHandle, Bounds, Context, Entity, Render, StyleRefinement, WeakEntity, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, point, prelude::*, px, size,
 };
 use ottospace_core::ax::Frame;
+use ottospace_core::cadence;
+use ottospace_core::model::city::At;
 
 use crate::{Marks, Workspace, ns_view};
 
@@ -27,6 +29,8 @@ struct View {
     ws: WeakEntity<Workspace>,
     draw: Draw,
     at: usize,
+    /// A redraw is on its way (`backdrop_told`).
+    waits: bool,
 }
 
 impl Render for View {
@@ -35,6 +39,40 @@ impl Render for View {
         let drawn = self.ws.update(cx, |ws, cx| draw(ws, at, window, cx));
         drawn.unwrap_or_else(|_| div().into_any_element())
     }
+}
+
+/// The backdrop's root: `View` drawn again only when told (`backdrop_told`). GPUI draws a window again whenever
+/// an entity it read changes, here the workspace: at each key.
+struct Backdrop(Entity<View>);
+
+impl Render for Backdrop {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        AnyView::from(self.0.clone()).cached(StyleRefinement::default().size_full())
+    }
+}
+
+/// The workspace changed: the backdrop is drawn again, a little later while the person types in the main window,
+/// unless its city's camera moves (`]t`), or a pane is there: it may be what they type in.
+fn backdrop_told(view: &mut View, cx: &mut Context<View>) {
+    if view.ws.upgrade().is_some_and(|ws| ws.read(cx).city_easing(At::Rail) || ws.read(cx).model.stage().is_some()) {
+        return cx.notify();
+    }
+    if view.waits {
+        return;
+    }
+    let since = ottospace_mac::app_input::last().map(|at| at.elapsed());
+    if !cadence::backdrop_waits(since) {
+        return cx.notify();
+    }
+    view.waits = true;
+    cx.spawn(async move |view, cx| {
+        cx.background_executor().timer(cadence::BACKDROP_TYPING).await;
+        let _ = view.update(cx, |view, cx| {
+            view.waits = false;
+            cx.notify();
+        });
+    })
+    .detach();
 }
 
 /// One panel: closed, opening, or open at `frame`.
@@ -54,12 +92,10 @@ pub(crate) struct Panel {
     pub(crate) level: Option<i64>,
     /// The side rail's code: under every app's window (`ottospace_mac::window::backdrop_panel`).
     pub(crate) backdrop: bool,
-    /// The side rail's, it takes clicks from the start; it is drawn again whenever the workspace is.
-    pub(crate) clicks: bool,
     /// Keys it takes while key (Ask's ↵ and Esc), set before it opens.
     pub(crate) keys: Option<Keys>,
-    /// It takes text: every ⌘ key pressed in it (the rest reach its own handlers), and it is drawn
-    /// again whenever the workspace is.
+    /// It takes text: every ⌘ key pressed in it (the rest reach its own handlers), and clicks from
+    /// the start; it is drawn again whenever the workspace is (the backdrop: `backdrop_told`).
     pub(crate) typed: Option<Typed>,
     /// Every key pressed in it, caught before ottospace's bindings: ⌘Q meant for the app under it
     /// never quits ottospace.
@@ -82,6 +118,13 @@ impl Panel {
     /// Where it shows, once it has drawn what it shows (its marks noted).
     pub(crate) fn drawn(&self) -> Option<Frame> {
         self.frame.filter(|_| self.handle.is_some() && !self.marks.borrow().is_empty())
+    }
+
+    /// Drawn again after the step, a backdrop kept as it was drawn too.
+    pub(crate) fn redraw(&self, cx: &mut Context<Workspace>) {
+        if let Some(handle) = self.handle {
+            cx.defer(move |cx| drop(handle.update(cx, |_, window, _| window.refresh())));
+        }
     }
 
     /// Open at `want`, moved there, or closed (`None`); drawn again with `redraw`. Windows open
@@ -114,7 +157,7 @@ impl Panel {
                 if moved {
                     place(handle, frame, cx);
                 }
-                cx.defer(move |cx| drop(handle.update(cx, |_, window, _| window.refresh())));
+                self.redraw(cx);
             }
             Some(_) => {}
             None if !self.opening => {
@@ -161,18 +204,33 @@ fn open(ws: WeakEntity<Workspace>, frame: Frame, at: usize, draw: Draw, slot: Sl
     let view = ws.clone();
     let kind = ws.update(cx, |ws, _| {
         let panel = slot(ws, at);
-        (panel.cover, panel.rail, panel.backdrop, panel.clicks, panel.level, panel.keys, panel.typed)
+        (panel.cover, panel.rail, panel.backdrop, panel.level, panel.keys, panel.typed)
     });
-    let (cover, rail, backdrop, clicks, level, keys, typed) = kind.unwrap_or_default();
-    let opened = cx.open_window(options, move |_, cx| {
+    let (cover, rail, backdrop, level, keys, typed) = kind.unwrap_or_default();
+    let content = move |cx: &mut gpui::App| {
         cx.new(|cx| {
-            if let Some(ws) = view.upgrade().filter(|_| typed.is_some() || clicks) {
-                cx.observe(&ws, |_, _, cx| cx.notify()).detach();
+            if let Some(ws) = view.upgrade().filter(|_| typed.is_some() || cover) {
+                // The Curtain's, while it shows a city: its pictures and agents come with the workspace's frames.
+                let shows = move |ws: &Workspace| !cover || ws.cover_city(at);
+                cx.observe(&ws, move |view, ws, cx| match backdrop {
+                    true => backdrop_told(view, cx),
+                    false if shows(ws.read(cx)) => cx.notify(),
+                    false => {}
+                })
+                .detach();
             }
-            View { ws: view, draw, at }
+            View { ws: view, draw, at, waits: false }
         })
-    });
-    let handle: Option<AnyWindowHandle> = opened.ok().map(Into::into);
+    };
+    let handle: Option<AnyWindowHandle> = if backdrop {
+        let root = |_: &mut Window, cx: &mut gpui::App| {
+            let view = content(cx);
+            cx.new(|_| Backdrop(view))
+        };
+        cx.open_window(options, root).ok().map(Into::into)
+    } else {
+        cx.open_window(options, |_, cx| content(cx)).ok().map(Into::into)
+    };
     let intercept = handle.zip(keys).map(|(handle, keys)| {
         let ws = ws.clone();
         cx.intercept_keystrokes(move |event, window, cx| {
@@ -206,12 +264,17 @@ fn open(ws: WeakEntity<Workspace>, frame: Frame, at: usize, draw: Draw, slot: Sl
                     (_, true) => unsafe {
                         ottospace_mac::window::rail_panel(view);
                         // One that takes text takes clicks.
-                        ottospace_mac::window::click_through(view, typed.is_none() && !clicks);
+                        ottospace_mac::window::click_through(view, typed.is_none());
                         if backdrop {
                             ottospace_mac::window::backdrop_panel(view);
                         }
                     },
                     _ => unsafe { ottospace_mac::window::float_panel(view) },
+                }
+                // Ask's: its card draws its own edge.
+                if keys.is_some() {
+                    // SAFETY: as above.
+                    unsafe { ottospace_mac::window::bare_panel(view) };
                 }
                 if let Some(level) = level {
                     // SAFETY: as above.

@@ -1,0 +1,3 @@
+{
+  "nextTide": "```typescript\nfunction nextTide(tides: Tide[], after: Date): Tide | undefined\n```\n\nThe first tide after a time, or none in the table.\n\n- `tides`: in order, as `readTable` gives them\n- `after`: a moment in the harbour's own time\n\n```typescript\nnextTide(table, new Date())?.height;\n```"
+}

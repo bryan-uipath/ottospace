@@ -1,4 +1,5 @@
 # A diff with its changes of white space, then without (`gw`), the header saying how many. Made-up code.
+{"env": {"OTTOSPACE_FEATURES": "-side_rail"}}
 {"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub struct Store {\n    next: u32,\n}\n\npub fn open(path: &str) -> Option<Store> {\n    let text = read(path)?;\n    let next = count(&text);\n    note(\"opened\", path);\n    Some(Store { next })\n}\n"}
 {"commit": "repos/notes", "remote": "git@github.com:o/notes.git"}
 {"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub struct Store {\n    next: u32,\n}\n\npub fn open(path: &str) -> Option<Store> {\n    if exists(path) {\n        let text = read(path)?;\n        let next = count(&text);\n        note(\"opened\", path);\n        return Some(Store { next });\n    }\n    None\n}\n"}
@@ -7,7 +8,7 @@
 {"until": "repos_bar.0"}
 {"settle": 1000}
 {"cmd": "open_repo", "path": "{ROOT}/repos/notes"}
-{"cmd": "key", "keys": "cmd-shift-g", "as": "user"}
+{"cmd": "section", "section": "changes", "as": "user"}
 {"until": "changes_bar.branch", "is": "read"}
 {"settle": 800}
 {"cmd": "key", "keys": "enter", "as": "user"}

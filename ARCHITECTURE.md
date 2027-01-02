@@ -39,10 +39,11 @@ name. Speaking each CLI's protocol is `ottospace-agents`' job, one `Wire` per ru
 | `crates/ottospace-mac` | macOS calls: AX window control, SCK lookup, display geometry, HID clicks, crash recovery |
 | `crates/ottospace-sessions` | Reads Claude Code and Codex session files, read-only: sessions of a directory, events, snapshot. See `docs/ai/sessions.md` |
 | `crates/ottospace-agents` | Speaks to Claude Code (`claude -p`, stream-json) and Codex (`codex app-server`) in their structured modes: starts, sends, reads events; the native conversation runs on it. See `docs/ai/agent-runners.md` |
-| `crates/ottospace-routines` | Reads routine files (ottobot's skill format) in `~/.ottospace/routines`, read-only, and each cron's next fire. See `docs/ai/routines.md` |
+| `crates/ottospace-routines` | Reads routine files (ottobot's skill format) in `~/.ottospace/routines`, read-only, and each cron's next fire. See `docs/ai/routines.md`. Also factory files, `docs/ai/factories.md` |
 | `crates/ottospace-link` | Remote workers' link: frames, Noise handshakes, pairing rules, wire messages. Pure; the app depends on it. See `docs/ai/remote-workers/plan.md` |
 | `crates/ottospace-remote` | Remote devices' dev transport (`remote` flag): plain HTTP and WebSocket on the addresses the shell gives, the token in each path, the change feed, a phone's page. No TLS, model or files |
 | `crates/ottospace-moves` | A moved task's work: taken from a checkout and landed in a repository, by git. The app and the worker use it. See `docs/ai/remote-workers/plan.md` §11 |
+| `crates/ottospace-lsp` | Speaks to language servers (TypeScript 7, rust-analyzer): starts one, keeps its copy of the open files the same as ours, asks, stops it. The app's editor (`language` flag) runs TypeScript's. See `docs/ai/language-support/plan.md` |
 | `crates/ottospace-worker-core` | A remote worker's rules: policy and its decisions, the job journal's table, leases, pending approvals. Pure; `ottospace-worker` runs on it. See `docs/ai/remote-workers/plan.md` |
 | `crates/ottospace-worker` | The remote worker's binary (macOS, Windows and Linux): pairing at its console, the dialer, the job journal, the runner under a guard (Windows: a Job Object), ending a job's processes, a control socket (Windows: a named pipe). Tested over loopback against a small main (`tests/loopback.rs`) |
 | `crates/ottospace-worker-window` | The remote worker's window (GPUI, macOS and Windows): pairing, the policy editor, jobs with Stop, Remove a main, the lock. Talks to the running worker over its control socket |
@@ -69,6 +70,11 @@ name. Speaking each CLI's protocol is `ottospace-agents`' job, one `Wire` per ru
   requests and clones through the user's own `gh` (fixed argv), a 127.0.0.1 listener for a web
   pane's DevTools, and behind their flags the remote-device listener (`remote`) and the paired
   workers' listener (`workers`), each on loopback and the interfaces the user named.
+- **`config.ts`** (`config_ts` flag): the user's own code, run by the app's `bun` as them, with their files and
+  network. Only the text the person turned on runs (by SHA-256, from a private copy); no client or agent turns it on,
+  or runs a command of it.
+  The app's own `config.builtins.ts` is its code. Its sections (Skills) are there with the flag off too, their rows read once at the start, then while
+  one is open; its commands need the flag, and are run by the person alone too.
 
 ## How it is tested
 

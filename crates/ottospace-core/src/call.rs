@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::tasks::TaskId;
+use crate::tasks::{Pasted, TaskId};
 
 /// The most agents in one call, its mediator not counted.
 pub const MOST: usize = 4;
@@ -25,6 +25,8 @@ const MOST_POSTS: usize = 60;
 pub enum Phase {
     /// Filed: its task's start begins it.
     Filed,
+    /// A round in a running task (`Round`): its agent saves a handoff for the members first.
+    Handoff,
     /// Each member works alone, none told of another's words.
     Apart,
     /// The members are through: they stop and their clean worktrees go.
@@ -41,6 +43,11 @@ impl Phase {
     pub fn waits(self) -> bool {
         matches!(self, Phase::Apart | Phase::Closing)
     }
+
+    /// Not over, nor paused: another round waits for it.
+    pub fn goes(self) -> bool {
+        self.waits() || matches!(self, Phase::Handoff | Phase::Answer)
+    }
 }
 
 /// What a member came to.
@@ -56,10 +63,13 @@ pub enum Seat {
     Out(String),
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Member {
     /// As tagged, its effort apart: `bob`, `claude-opus-5-5`.
     pub name: String,
+    /// The alias it was tagged by (`opus`), its model settled in `name`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alias: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
     /// The permission mode the user picked for the call, where its runner takes one: its agent starts in it.
@@ -82,7 +92,13 @@ pub struct Member {
 
 impl Member {
     pub fn new(name: String, effort: Option<String>) -> Self {
-        Self { name, effort, mode: None, task: None, seat: Seat::Making, spent: 0, left: Vec::new(), memory: None }
+        let (alias, mode, task, memory) = (None, None, None, None);
+        Self { name, alias, effort, mode, task, seat: Seat::Making, spent: 0, left: Vec::new(), memory }
+    }
+
+    /// As the user tagged it: `opus`, else `bob`.
+    pub fn called(&self) -> &str {
+        self.alias.as_deref().unwrap_or(&self.name)
     }
 
     /// Nothing more is waited for from it.
@@ -104,8 +120,28 @@ pub struct Post {
     pub text: String,
 }
 
+/// What a call in a running task answers: the user's message that tagged its members.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Round {
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<Pasted>,
+    /// The user's messages over it then: its board is under it (`Model::lane_rows`).
+    #[serde(default)]
+    pub before: Option<u32>,
+    /// When the task's handoff then was saved: only a newer one is for the members.
+    #[serde(default)]
+    pub was: Option<u64>,
+    /// Its agent saved one for them.
+    #[serde(default)]
+    pub handed: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Call {
+    /// A running task's round; none: the call its task started with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub round: Option<Round>,
     pub phase: Phase,
     pub members: Vec<Member>,
     #[serde(default)]
@@ -132,6 +168,7 @@ pub struct Call {
 impl Call {
     pub fn new(members: Vec<Member>) -> Self {
         Self {
+            round: None,
             phase: Phase::Filed,
             members,
             posts: Vec::new(),
@@ -178,6 +215,14 @@ impl Call {
         }
     }
 
+    /// An old round's words, dropped: who was in it stays, for their worktrees and its board.
+    pub(crate) fn forget(&mut self) {
+        self.posts.iter_mut().for_each(|post| post.text = "No longer kept: too many rounds since.".into());
+        if let Some(round) = &mut self.round {
+            (round.message, round.images) = (String::new(), Vec::new());
+        }
+    }
+
     /// Read back from its task's file: `member` says whether an id is a member of this task.
     /// Under way when ottospace quit, it is paused; nothing in it starts by itself.
     pub(crate) fn restored(&mut self, member: impl Fn(TaskId) -> bool) {
@@ -188,8 +233,9 @@ impl Call {
         match self.phase {
             // Answered, a later turn of its agent's cut by the quit.
             Phase::Answer if self.answered => self.end(Phase::Over, "stopped", self.began),
-            Phase::Apart | Phase::Closing | Phase::Answer => self.end(Phase::Paused, "ottospace quit", self.began),
-            Phase::Over => self.end(Phase::Over, "stopped", self.began),
+            Phase::Apart | Phase::Closing | Phase::Answer => self.end(Phase::Paused, "Taloplex quit", self.began),
+            // No member was called yet.
+            Phase::Handoff | Phase::Over => self.end(Phase::Over, "stopped", self.began),
             Phase::Paused => self.end(Phase::Paused, "stopped", self.began),
             // Not begun: only who it calls counts.
             Phase::Filed => {
@@ -199,6 +245,41 @@ impl Call {
             }
         }
     }
+}
+
+/// Whose words a round's own turn is drawn as.
+pub(crate) const TALOPLEX: &str = "Taloplex";
+
+/// What Taloplex adds to a round's message, or sends by itself, starts and ends with these.
+const TOLD: &str = "<taloplex-round>\n";
+const TOLD_END: &str = "\n</taloplex-round>";
+
+/// `words` to the task's agent, after the user's `message` (maybe none).
+pub(crate) fn told(message: &str, words: &str) -> String {
+    let gap = if message.is_empty() { "" } else { "\n\n" };
+    format!("{message}{gap}{TOLD}{words}{TOLD_END}")
+}
+
+/// What `told` wrote, apart: the user's message and Taloplex's words. `None`: any other text.
+pub(crate) fn heard(text: &str) -> Option<(&str, &str)> {
+    let (message, words) = text.strip_suffix(TOLD_END)?.split_once(TOLD)?;
+    Some((message.strip_suffix("\n\n").unwrap_or(message), words))
+}
+
+/// `paths` of the checkout at `top`, apart: those a handoff's `items` name, and the rest. An item names one:
+/// the longest, as `a b.md` is not `a`.
+pub fn named_files(items: &[String], top: &str, paths: Vec<String>) -> (Vec<String>, Vec<String>) {
+    let named = |item: &String| paths.iter().filter(|path| names_file(item, top, path)).max_by_key(|path| path.len());
+    let named: Vec<String> = items.iter().filter_map(named).cloned().collect();
+    paths.into_iter().partition(|path| named.contains(path))
+}
+
+/// A handoff's `item` names the file at `path` of the checkout at `top`: `docs/plan.md: the proposal`.
+fn names_file(item: &str, top: &str, path: &str) -> bool {
+    let item = item.trim().trim_start_matches('`');
+    let item = item.strip_prefix(top).map_or(item, |rest| rest.trim_start_matches('/'));
+    let rest = item.strip_prefix("./").unwrap_or(item).strip_prefix(path);
+    rest.is_some_and(|rest| rest.chars().next().is_none_or(|c| c.is_whitespace() || "`:,(".contains(c)))
 }
 
 /// A task's call in the state: where it is and who is in it, never a word of theirs.
@@ -242,6 +323,30 @@ mod tests {
         let seen: Vec<_> = call.posts.iter().map(|p| (p.n, p.by, p.text.len() <= MOST_TEXT + 12)).collect();
         assert_eq!(seen, [(1, Some(2), true), (0, None, true), (2, Some(3), true)]);
         assert!(call.posts[0].text == "one" && call.posts[2].text.ends_with("… (cut)"));
+    }
+
+    #[test]
+    fn taloplexs_words_come_apart_from_the_users() {
+        for message in ["", "@a @b review\n\nthis"] {
+            assert_eq!(heard(&told(message, "Save a handoff.")), Some((message, "Save a handoff.")));
+        }
+        assert_eq!(heard("say <taloplex-round>"), None);
+    }
+
+    #[test]
+    fn a_handoffs_item_names_a_file_by_its_whole_path() {
+        let names = |item: &str| names_file(item, "/code/app", "docs/plan.md");
+        for item in ["docs/plan.md", "`docs/plan.md`", "docs/plan.md: the proposal", "/code/app/docs/plan.md:12"] {
+            assert!(names(item), "{item}");
+        }
+        assert!(!["docs/plan.mdx", "plan.md", "see docs/plan.md", "/code/docs/plan.md"].into_iter().any(names));
+    }
+
+    #[test]
+    fn a_handoffs_item_brings_one_file() {
+        let paths = ["proposal", "proposal draft.md", "notes.txt"].map(String::from).to_vec();
+        let (with, left) = named_files(&["proposal draft.md: read this".to_string()], "/code/app", paths);
+        assert_eq!((with, left), (vec!["proposal draft.md".into()], vec!["proposal".into(), "notes.txt".into()]));
     }
 
     #[test]

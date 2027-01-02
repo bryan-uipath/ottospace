@@ -1,0 +1,33 @@
+# A reply to an idle task (P4) while as many tasks run as may (`max_running_tasks`, 1 here) and a P2 waits: what the
+# box says before ↵, then the reply in line behind the P2, its task under Later. chat-page-queue's stand-in `claude`.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1"}}
+{"write":"home/settings.json","first":true,"text":"{\"repos\": [\"{ROOT}/repos/app\"], \"conversation_view\": \"native\", \"session_dirs\": {\"claude\": [\"{ROOT}/sessions/claude\"]}, \"restore_layout\": false, \"max_running_tasks\": {\"working\": 1}}"}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"tidy the changelog >app p4"}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.replies","len":1}
+{"until":"drawer.page.foot.draft","is":true}
+{"cmd":"task_new","line":"fix the retry loop >app"}
+{"section":"tasks"}
+{"click":"task:2","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.2.replies","len":1}
+{"until":"drawer.page.foot.draft","is":true}
+{"click":"talk:field"}
+{"cmd":"key","keys":"g o space o n enter","as":"user"}
+{"until":"drawer.page.rows.working","is":true}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"cmd":"key","keys":"s t o p space t h e space c r a s h space p 2 enter","as":"user"}
+{"settle":500}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:field"}
+{"cmd":"key","keys":"l i s t space t h e space f i x e s space f i r s t","as":"user"}
+{"settle":500}
+{"shot":"box"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"section":"tasks"}
+{"settle":800}
+{"shot":"sent"}

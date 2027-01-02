@@ -82,8 +82,9 @@ impl Workspace {
     pub(crate) fn render_fly(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let size = window.viewport_size();
         let (w, h) = (f32::from(size.width), f32::from(size.height));
-        // The box at an empty place's foot is the place's own (`home::place_box`).
-        if self.model.compose_placed() {
+        // The editor alone on the display (`render_editor_zen`) is drawn in the box's place; the box at an
+        // empty place's foot is the place's own (`home::place_box`).
+        if self.model.editor_zen || self.model.compose_placed() {
             self.fly.now = None;
             return None;
         }
