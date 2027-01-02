@@ -44303,6 +44303,29 @@ fn apps_section_asks_for_all_an_app_lists_in_one_dialog_as_it_opens() {
     assert_eq!(lines(), want([false, true, true]), "a client's click is not the user's");
     otto.user_click(switch(2));
     assert_eq!(lines(), want([false, true, false]));
+    // Back from behind another tab, its moment starts anew. A slow machine's click may come after it: then again.
+    let at_switch = switch(2);
+    otto.user_key("cmd-t");
+    otto.user_key("escape");
+    let soon = (0..5).any(|_| {
+        otto.user_key("cmd-2");
+        otto.wait_for("the other tab", |_| bar()["cards"][0]["allow"].is_null().then_some(()));
+        let (before, back) = (lines(), Instant::now());
+        otto.user_key("cmd-1");
+        otto.user_click(at_switch);
+        let soon = back.elapsed() < Duration::from_millis(500);
+        assert!(!soon || lines() == before, "a click as it came back");
+        soon
+    });
+    assert!(soon, "no click came within its moment");
+    std::thread::sleep(Duration::from_millis(700));
+    let before = lines();
+    otto.user_click(at_switch);
+    assert_ne!(lines(), before, "and after it");
+    if lines() != want([false, true, false]) {
+        otto.user_click(at_switch);
+    }
+    assert_eq!(lines(), want([false, true, false]));
     otto.user_click(at(rect(&bar()["cards"][0]["allow"]), 0.5, 0.5));
     let kept = otto.wait_for("the answers", |_| {
         serde_json::from_str::<Value>(&std::fs::read_to_string(home.join("apps.json")).ok()?).ok()
