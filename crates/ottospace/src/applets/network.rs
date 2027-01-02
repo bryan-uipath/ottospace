@@ -153,20 +153,31 @@ struct Laid {
     cut: usize,
 }
 
+/// How far past an edge still counts as inside: one pixel of the display, as layout rounds to it. A whole point at 1x.
+fn slack(scale: f32) -> gpui::Pixels {
+    px(1.01 / scale)
+}
+
+/// Whether `bounds` is inside `mask` from left to right, and on every side.
+fn on_show(bounds: gpui::Bounds<gpui::Pixels>, mask: gpui::Bounds<gpui::Pixels>, scale: f32) -> (bool, bool) {
+    let slack = slack(scale);
+    let across = bounds.left() >= mask.left() - slack && bounds.right() <= mask.right() + slack;
+    (across, across && bounds.top() >= mask.top() - slack && bounds.bottom() <= mask.bottom() + slack)
+}
+
 /// Notes in `laid` whether what it covers is whole on show: line `at`, or (none) a part that never scrolls.
 fn lays(laid: &Rc<RefCell<Laid>>, at: Option<usize>) -> impl IntoElement + use<> {
     let laid = laid.clone();
     let note = move |bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, _: &mut gpui::App| {
         let mask = window.content_mask().bounds;
-        // One pixel of the display: layout rounds to it, a whole point where the scale is 1.
-        let slack = px(1.0 / window.scale_factor());
-        let across = bounds.left() >= mask.left() - slack && bounds.right() <= mask.right() + slack;
-        let whole = across && bounds.top() >= mask.top() - slack && bounds.bottom() <= mask.bottom() + slack;
+        let (across, whole) = on_show(bounds, mask, window.scale_factor());
         let mut laid = laid.borrow_mut();
         match at {
             Some(at) if whole => laid.whole.push(at),
             // Scrolled out of view, it may yet be; taller than its room, never.
-            Some(_) => laid.cut += usize::from(!across || bounds.size.height > mask.size.height + slack),
+            Some(_) => {
+                laid.cut += usize::from(!across || bounds.size.height > mask.size.height + slack(window.scale_factor()))
+            }
             None => laid.cut += usize::from(!whole),
         }
     };
@@ -804,5 +815,15 @@ pub(super) mod tests {
         assert!(began.elapsed() < Duration::from_secs(10), "taken back, it ends");
         std::fs::write(&curl, "#!/bin/sh\nhead -c 6000000 /dev/zero | tr '\\0' a\nprintf 200 >&2\n").unwrap();
         assert_eq!(go(false).err(), Some(Refused::TooBig));
+    }
+
+    /// A row laid out one pixel past its list is whole at 1x as at 2x; two pixels past, it is not.
+    #[test]
+    fn a_line_one_pixel_past_its_list_is_on_show_at_any_scale() {
+        let at = |bottom: f32| gpui::bounds(gpui::point(px(0.), px(0.)), gpui::size(px(100.), px(bottom)));
+        for scale in [1., 2.] {
+            let past = |pixels: f32| on_show(at(50. + pixels / scale), at(50.), scale);
+            assert_eq!([past(0.), past(1.), past(2.)], [(true, true), (true, true), (true, false)], "at {scale}x");
+        }
     }
 }
