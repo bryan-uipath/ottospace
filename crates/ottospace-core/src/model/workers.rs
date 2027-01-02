@@ -2794,7 +2794,7 @@ pub(super) mod tests {
 
     /// ⌘↵ pairs once Pair has been on show a moment from `now`, and not before.
     fn pairs_at(m: &mut Model, now: u64) -> bool {
-        m.pair_seen(now);
+        m.keys_seen(Some(now));
         let moment = crate::copy_ask::GUARD_MS;
         assert!(!m.pair_key(now + moment - 1), "before its moment");
         m.pair_key(now + moment)
@@ -2845,6 +2845,23 @@ pub(super) mod tests {
         assert!(!pairs_at(&mut m, 0));
     }
 
+    /// The user is on the rail as a client opens the list: that list is the client's, whatever they name in it.
+    #[test]
+    fn a_list_a_client_opens_from_the_users_rail_pairs_nothing() {
+        let mut m = allowed_from(Section::Repos);
+        m.update(Action::LeaveList);
+        m.set_sidebar(None);
+        m.rail_focus = Some(crate::model::zones::RailFocus::Left(Section::Repos));
+        assert_eq!((m.mode(), m.list), (Mode::List, None));
+        m.update(Action::FocusList.sent_by(Origin::Socket));
+        assert!(m.list.is_some());
+        if m.sidebar() != Some(Section::Machines) {
+            m.update(Action::ToggleSection { section: Section::Machines });
+        }
+        assert_eq!((m.sidebar(), m.mode()), (Some(Section::Machines), Mode::List));
+        assert!(!pairs_at(&mut m, 0));
+    }
+
     /// What the user opens over the digits takes ⌘↵, and their moment starts again as it closes.
     #[test]
     fn what_covers_the_digits_keeps_pair_from_the_keys() {
@@ -2870,14 +2887,14 @@ pub(super) mod tests {
     fn the_moment_before_pair_starts_as_machines_comes_on_show() {
         let mut m = allowed_from(Section::Repos);
         for at in [9_000, 20_000] {
-            m.pair_seen(at - 5_000);
+            m.keys_seen(Some(at - 5_000));
             m.update(Action::ToggleSection { section: Section::Machines });
             assert_eq!((m.sidebar(), m.mode()), (Some(Section::Machines), Mode::List));
             assert!(pairs_at(&mut m, at));
             // Machines still beside a pane the user went to: no digits there, until they are back in the list.
             m.update(Action::LeaveList);
             m.set_sidebar(Some(Section::Machines));
-            m.pair_seen(at + 1_000);
+            m.keys_seen(Some(at + 1_000));
             assert_eq!((m.sidebar(), m.list), (Some(Section::Machines), None));
             m.update(Action::FocusList);
             assert!(pairs_at(&mut m, at + 5_000));

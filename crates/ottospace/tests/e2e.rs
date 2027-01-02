@@ -1644,6 +1644,7 @@ fn a_terminal_programs_copy_waits_in_its_header_and_only_the_users_click_or_key_
     let _ = otto.raw(r#"{"cmd":"key","keys":"cmd-alt-c"}"#);
     assert!(state(&otto)["state"]["copy_asks"]["1"].is_object(), "a client's key");
     otto.user_click(at(otto.bounds(&[1])[0], 0.5, 0.8));
+    std::thread::sleep(std::time::Duration::from_millis(600));
     otto.user_key("cmd-alt-c");
     otto.wait_for("the key's copy", |o| (state(o)["copied"] == "key-clip").then_some(()));
     // A program asking to read the clipboard gets no answer, and no pill.
