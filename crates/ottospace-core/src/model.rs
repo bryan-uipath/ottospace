@@ -21989,7 +21989,6 @@ mod tests {
                 uses: Vec::new(),
                 stamp: "a".into(),
                 draft: false,
-                keeps: false,
                 repo: None,
                 repository: None,
             }),

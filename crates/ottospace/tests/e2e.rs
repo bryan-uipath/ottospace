@@ -44161,7 +44161,11 @@ fn apps_section_keeps_a_repositorys_answers_for_all_its_worktrees() {
         otto.wait_for("its dialog gone", |o| (bar(o)["cards"] == json!([])).then_some(()));
     };
     let (first, body) = open(&main);
-    assert!(card(first)["why"].is_null());
+    let asked = card(first);
+    assert!(asked["why"].is_null() && stores().is_empty());
+    // Nothing is saved yet: the yes is for what either worktree saves later, and says so.
+    let goes = "It can send what it has, and anything it saves in any worktree, to api.example.com.";
+    assert_eq!(asked["goes"], goes);
     press("allow", first);
     otto.user_click(body);
     got(json!([1, 200]));

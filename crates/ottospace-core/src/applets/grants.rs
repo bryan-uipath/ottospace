@@ -220,8 +220,6 @@ pub struct Use {
     pub stamp: String,
     /// Its page is a draft in Design, `uses` the draft's.
     pub draft: bool,
-    /// It keeps something already.
-    pub keeps: bool,
     /// The repository it is of, by name.
     pub repo: Option<String>,
     /// For a repository's: the app in that very repository, whichever worktree it is in, as the shell found it. Its
@@ -275,7 +273,6 @@ pub struct Card {
     /// A draft's: the hosts its app lists, which may ask for them later.
     apps: Vec<String>,
     draft: bool,
-    keeps: bool,
     repo: Option<String>,
     repository: Option<String>,
     /// The user allowed it something for other files, and has not answered for these.
@@ -309,18 +306,20 @@ impl Card {
         self.lines.iter().all(|asked| asked.seen)
     }
 
-    /// Where what it has could go, by every line together, the first few of each by name.
+    /// Where what it has could go, by every line together, the first few of each by name. What it saves, whether or not
+    /// it has yet: a yes outlasts this dialog, and a repository's is for the same files in every worktree, each with
+    /// data of its own.
     pub fn goes(&self) -> String {
         let hosts: Vec<&str> = self.lines.iter().map(|asked| asked.line.host.as_str()).collect();
         let had = self.allowed.iter().map(|line| line.host.as_str()).filter(|host| !hosts.contains(host));
         let had: Vec<&str> = had.collect();
-        let has = if self.keeps { "what it has and already keeps" } else { "what it has" };
+        let trees = if self.repo.is_some() { " in any worktree" } else { "" };
         let any = if hosts.len() > 1 { "any of these you allow: " } else { "" };
         let some = |hosts: &[&str]| match hosts.get(NAMED..).map_or(0, <[&str]>::len) {
             0 => hosts.join(", "),
             more => format!("{} and {more} more", hosts[..NAMED].join(", ")),
         };
-        let mut said = format!("It can send {has} to {any}{}", some(&hosts));
+        let mut said = format!("It can send what it has, and anything it saves{trees}, to {any}{}", some(&hosts));
         if !had.is_empty() {
             said += &format!("; and to {}, which you already allowed", some(&had));
         }
@@ -422,7 +421,6 @@ impl Model {
             allowed,
             apps,
             draft: asks.draft,
-            keeps: asks.keeps,
             repo: asks.repo,
             repository: asks.repository,
             changed,
@@ -431,10 +429,6 @@ impl Model {
         let up = at.map(|at| self.applets.cards.remove(at));
         if let Some(up) = &up {
             let same = up.is_of(&card);
-            // Kept before it opened: what its page keeps since moves no button under the user's pointer.
-            if asks.call.is_some() && same && up.draft == card.draft {
-                card.keeps = up.keeps;
-            }
             for was in &up.lines {
                 let Some(now) = card.lines.iter_mut().find(|now| now.line == was.line) else {
                     was.refuse(Refused::NotApproved, effects);
@@ -682,7 +676,7 @@ mod tests {
     fn asks(pane: PaneId, n: u64, uses: Vec<Line>) -> Use {
         let call = Called { n, host: "a.example.com".into(), writes: false };
         let (app, stamp) = ("wheel".into(), "one".into());
-        Use { call: Some(call), pane, app, uses, stamp, draft: false, keeps: false, repo: None, repository: None }
+        Use { call: Some(call), pane, app, uses, stamp, draft: false, repo: None, repository: None }
     }
 
     /// `asks` for another host, or to write.
@@ -825,7 +819,7 @@ mod tests {
         assert_eq!(up(&m, pane)[0].0, "read api.github.com as you", "what carries the login first");
         assert_eq!(
             m.applets.cards[0].goes(),
-            "It can send what it has to any of these you allow: api.github.com, a.example.com, b.example.com and 6 more."
+            "It can send what it has, and anything it saves, to any of these you allow: api.github.com, a.example.com, b.example.com and 6 more."
         );
         let sees = |m: &mut Model, rows: Vec<usize>| {
             let n = m.applets.cards[0].n;
@@ -927,15 +921,19 @@ mod tests {
         let until = "Allowed until you take it back.";
         assert_eq!(
             said(&[gh(Access::Read)], &plain),
-            ["Let “Wheel” read GitHub as you?", "It can send what it has to api.github.com.", until]
+            [
+                "Let “Wheel” read GitHub as you?",
+                "It can send what it has, and anything it saves, to api.github.com.",
+                until
+            ]
         );
         assert_eq!(said(&[gh(Access::Write)], &plain)[0], "Let “Wheel” change things on GitHub as you?");
         assert_eq!(said(&[b.clone()], &plain)[0], "Let “Wheel” read and change things on b.example.com?");
         assert_eq!(
-            said(&[a.clone(), b.clone()], &|asks| (asks.keeps, asks.repo) = (true, Some("canvas".into()))),
+            said(&[a.clone(), b.clone()], &|asks| asks.repo = Some("canvas".into())),
             [
                 "What may “Wheel” from canvas do?",
-                "It can send what it has and already keeps to any of these you allow: a.example.com, b.example.com.",
+                "It can send what it has, and anything it saves in any worktree, to any of these you allow: a.example.com, b.example.com.",
                 "Allowed until its files change."
             ]
         );
@@ -945,8 +943,11 @@ mod tests {
         );
         // One allowed before counts, one blocked does not.
         for (yes, goes) in [
-            (true, "It can send what it has to a.example.com; and to b.example.com, which you already allowed."),
-            (false, "It can send what it has to a.example.com."),
+            (
+                true,
+                "It can send what it has, and anything it saves, to a.example.com; and to b.example.com, which you already allowed.",
+            ),
+            (false, "It can send what it has, and anything it saves, to a.example.com."),
         ] {
             let (mut m, pane) = open(vec![b.clone()]);
             opens(&mut m, pane, &[b.clone()]);
@@ -966,7 +967,7 @@ mod tests {
         let (a, b) = (line("a.example.com", Access::Read), line("b.example.com", Access::Read));
         let (mut m, pane) = open(vec![a.clone(), b]);
         ask(&mut m, Use { draft: true, ..asks(pane, 1, vec![a]) });
-        let goes = "It can send what it has to a.example.com; the app itself also lists b.example.com.";
+        let goes = "It can send what it has, and anything it saves, to a.example.com; the app itself also lists b.example.com.";
         assert_eq!(m.applets.cards[0].goes(), goes);
     }
 
@@ -978,10 +979,9 @@ mod tests {
         ask(&mut m, asks(pane, 1, vec![a.clone(), b.clone()]));
         switch(&mut m, pane, 1);
         let first = was(&m);
-        // It keeps something since it opened: no other dialog for that.
-        ask(&mut m, Use { keeps: true, ..asks(pane, 2, vec![a.clone(), b.clone()]) });
-        assert_eq!(was(&m), first);
-        ask(&mut m, Use { call: None, keeps: true, ..asks(pane, 0, vec![a.clone(), b.clone()]) });
+        ask(&mut m, asks(pane, 2, vec![a.clone(), b.clone()]));
+        assert_eq!(was(&m), first, "another call is no other dialog");
+        ask(&mut m, Use { call: None, draft: true, ..asks(pane, 0, vec![a.clone(), b.clone()]) });
         assert_ne!(was(&m), first);
         for late in [
             Action::AppletAnswer { pane, n: first, allowed: Some(true) },
