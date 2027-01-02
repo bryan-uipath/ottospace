@@ -1,6 +1,7 @@
 //! Layers of the code city that `config.ts`, or `config.builtins.ts`, registers (`cityLayer` in `taloplex.ts`). The file
 //! gives pins, or heat; Taloplex draws them. Off until the user picks one, for one checkout, until Taloplex quits. It is read as it
-//! is picked, on Refresh and once `config.ts` is another. Titles, pins and links are never in the state. Design:
+//! is picked, on Refresh and once `config.ts` is another. A repository's own `.ottospace/config.ts` gives some too, in its
+//! cities alone (`RepoFile`). Titles, pins and links are never in the state. Design:
 //! `docs/ai/code-city/layers/plan.md`.
 
 use std::collections::{BTreeMap, HashMap};
@@ -92,6 +93,18 @@ pub struct Shown<'a> {
     pub id: u16,
     pub layer: &'a OwnLayer,
     pub built_in: bool,
+    /// The folder of the repository whose own file it is of.
+    pub repo: Option<&'a str>,
+}
+
+/// A repository's own `.ottospace/config.ts`. One that fails keeps the layers it had, which read nothing until it is right:
+/// a save halfway turns none off.
+#[derive(Debug)]
+struct RepoFile {
+    hash: String,
+    /// What this text said, once it ran.
+    ran: Option<Result<(), String>>,
+    layers: Vec<OwnLayer>,
 }
 
 /// A layer picked for a checkout.
@@ -116,10 +129,18 @@ pub struct On {
 
 #[derive(Debug, Default)]
 pub(crate) struct OwnLayers {
+    /// Each layer's `named`, its number its place.
     titles: Vec<String>,
+    /// By the repository's folder: those whose city was on show.
+    repos: BTreeMap<String, RepoFile>,
     /// By checkout and layer.
     on: BTreeMap<(String, u16), On>,
     asks: u64,
+}
+
+/// What a layer's number is of: a repository's `Errors` is not yours. No title has a line's end.
+fn named(title: &str, repo: Option<&str>) -> String {
+    repo.map_or_else(|| title.into(), |repo| format!("{title}\n{repo}"))
 }
 
 /// `all` as kept: the first `MOST`, cut and on one line.
@@ -191,19 +212,51 @@ fn secure(url: &str) -> Option<String> {
 }
 
 impl Model {
-    /// The layers there are now, as `own_sections`.
+    /// The layers there are now, as `own_sections`, then each repository's own.
     pub fn own_layers(&self) -> Vec<Shown<'_>> {
         let (theirs, ours) = (self.config_ts_layers(), self.config_ts_layers_built_in());
-        let id = |title: &str| self.own_layers.titles.iter().position(|known| known == title);
-        own_sections::placed(theirs, ours, |a, b| a.title == b.title)
-            .filter_map(|(layer, built_in)| Some(Shown { id: u16::try_from(id(&layer.title)?).ok()?, layer, built_in }))
-            .collect()
+        let id = |own: &OwnLayer, repo: Option<&str>| {
+            let name = named(&own.title, repo);
+            self.own_layers.titles.iter().position(|known| *known == name).and_then(|at| u16::try_from(at).ok())
+        };
+        let placed = own_sections::placed(theirs, ours, |a, b| a.title == b.title)
+            .filter_map(|(layer, built_in)| Some(Shown { id: id(layer, None)?, layer, built_in, repo: None }));
+        let repos = self.own_layers.repos.iter().flat_map(|(repo, file)| {
+            let repo = Some(repo.as_str());
+            file.layers
+                .iter()
+                .filter_map(move |layer| Some(Shown { id: id(layer, repo)?, layer, built_in: false, repo }))
+        });
+        placed.chain(repos).collect()
+    }
+
+    /// The listed repository the checkout at `folder` is of.
+    pub fn layers_repo(&self, folder: &str) -> Option<&crate::repos::Repo> {
+        self.repos.iter().find(|repo| super::worktrees::paths(repo).any(|path| path == folder))
+    }
+
+    /// Why the own file of the repository of `folder` fails now, and that file.
+    pub fn repo_layers_failed(&self, folder: &str) -> Option<(String, &str)> {
+        let repo = self.layers_repo(folder)?;
+        let why = self.own_layers.repos.get(&repo.path)?.ran.as_ref()?.as_ref().err()?;
+        Some((format!("{}/.ottospace/config.ts", repo.path), why))
+    }
+
+    /// The text `own` is of, as it is now (none: built in), and what that said as it ran: none yet.
+    fn layer_text(&self, own: &Shown<'_>) -> (Option<String>, Option<Result<(), String>>) {
+        match own.repo.map(|repo| &self.own_layers.repos[repo]) {
+            Some(file) => (Some(file.hash.clone()), file.ran.clone()),
+            None if own.built_in => (None, Some(Ok(()))),
+            None => (self.config_ts.on.clone(), (!self.config_ts_pending()).then_some(Ok(()))),
+        }
     }
 
     /// Those of the cities of the checkout at `folder`: not one for another repository.
     pub fn own_layers_at(&self, folder: &str) -> Vec<Shown<'_>> {
-        let of = self.repos.iter().find(|repo| super::worktrees::paths(repo).any(|path| path == folder));
-        let here = |own: &Shown<'_>| own.layer.repo.as_deref().is_none_or(|only| of.is_some_and(|of| of.path == only));
+        let of = self.layers_repo(folder);
+        let here = |own: &Shown<'_>| {
+            own.repo.or(own.layer.repo.as_deref()).is_none_or(|only| of.is_some_and(|of| of.path == only))
+        };
         self.own_layers().into_iter().filter(here).collect()
     }
 
@@ -259,12 +312,15 @@ impl Model {
             }
             Step::LayerPins { ask, now, said } => {
                 // Off since, asked again or of a text no longer on: another answer is on its way, or none is wanted.
-                let now_on = &self.config_ts.on;
-                let waits = |on: &On| on.reading && on.ask == ask && (on.hash.is_none() || on.hash == *now_on);
-                let Some(id) = self.own_layers.on.iter().find(|(_, on)| waits(on)).map(|((_, id), _)| *id) else {
+                let waits = |on: &On| on.reading && on.ask == ask;
+                let asked = self.own_layers.on.iter().find(|(_, on)| waits(on));
+                let Some((own, hash)) = asked.and_then(|((_, id), on)| Some((self.own_layer(*id)?, &on.hash))) else {
                     return;
                 };
-                let heat = self.own_layer(id).filter(|own| own.layer.heat).map(|own| own.layer.title.clone());
+                if self.layer_text(&own).0 != *hash {
+                    return;
+                }
+                let heat = own.layer.heat.then(|| own.layer.title.clone());
                 let Some(((folder, _), on)) = self.own_layers.on.iter_mut().find(|(_, on)| waits(on)) else {
                     return;
                 };
@@ -277,6 +333,29 @@ impl Model {
                     }
                     Err(why) => on.failed = Some(truncate(&one_line(&why), TEXT)),
                 }
+            }
+            Step::RepoRead { repo, hash } => match hash {
+                // Not listed by now, or as it was.
+                Some(_) if !self.repos.iter().any(|of| of.path == repo) => {}
+                Some(hash) if self.own_layers.repos.get(&repo).is_some_and(|file| file.hash == hash) => {}
+                Some(hash) => {
+                    let layers = self.own_layers.repos.remove(&repo).map(|file| file.layers).unwrap_or_default();
+                    let file = RepoFile { hash: hash.clone(), ran: None, layers };
+                    self.own_layers.repos.insert(repo.clone(), file);
+                    effects.push(Effect::ConfigTsRepo { repo, hash });
+                }
+                None => drop(self.own_layers.repos.remove(&repo)),
+            },
+            Step::RepoRan { repo, hash, said } => {
+                let Some(file) = self.own_layers.repos.get_mut(&repo).filter(|file| file.hash == hash) else { return };
+                file.ran = Some(match said {
+                    // In no other repository's city, whatever it says.
+                    Ok(all) => {
+                        file.layers = registered(all).into_iter().map(|own| OwnLayer { repo: None, ..own }).collect();
+                        Ok(())
+                    }
+                    Err(why) => Err(truncate(&one_line(&why), TEXT)),
+                });
             }
             Step::PinOpen { folder, layer, read, pin, browser, beside } => {
                 // Read again since it was drawn: the pin at that place may be another.
@@ -301,37 +380,47 @@ impl Model {
     /// until it answers.
     fn layer_read(&mut self, folder: String, layer: u16, action: Option<String>, effects: &mut Vec<Effect>) {
         let Some(own) = self.own_layer(layer) else { return };
+        let (hash, ran) = self.layer_text(&own);
         // A text that has not said yet what it registers is not asked: `own_layers_settle` is, once it has.
-        if self.config_ts_pending() && !own.built_in {
+        let (title, heat, repo) = (own.layer.title.clone(), own.layer.heat, own.repo.map(String::from));
+        let Some(ran) = ran else {
+            // Picked by then, it is on: of no text yet.
+            let on = self.own_layers.on.entry((folder, layer)).or_default();
+            (on.hash, on.ground, on.reading) = (None, heat, true);
+            return;
+        };
+        if let Err(why) = ran {
+            let on = self.own_layers.on.entry((folder, layer)).or_default();
+            (on.hash, on.ground, on.reading, on.failed) = (hash, heat, false, Some(why));
             return;
         }
-        let (title, hash) = (own.layer.title.clone(), if own.built_in { None } else { self.config_ts.on.clone() });
-        let heat = own.layer.heat;
         self.own_layers.asks += 1;
         let ask = self.own_layers.asks;
         let on = self.own_layers.on.entry((folder.clone(), layer)).or_default();
         (on.ask, on.reading, on.hash, on.ground) = (ask, true, hash.clone(), heat);
-        effects.push(Effect::ConfigTsPins { hash, title, folder, ask, action });
+        effects.push(Effect::ConfigTsPins { hash, repo, title, folder, ask, action });
     }
 
     /// After what is registered changed: numbers for new titles, those gone off, and those of another text read again.
     pub(super) fn own_layers_settle(&mut self, effects: &mut Vec<Effect>) {
+        // One no longer listed, or `config_ts` off.
+        let listed = self.features.on(crate::features::Feature::ConfigTs);
+        let repos = &self.repos;
+        self.own_layers.repos.retain(|path, _| listed && repos.iter().any(|repo| repo.path == *path));
         let all = self.config_ts_layers().iter().chain(self.config_ts_layers_built_in());
-        let new: Vec<String> = all.map(|own| own.title.clone()).collect();
+        let mut new: Vec<String> = all.map(|own| own.title.clone()).collect();
+        for (repo, file) in &self.own_layers.repos {
+            new.extend(file.layers.iter().map(|own| named(&own.title, Some(repo))));
+        }
         own_sections::number(&mut self.own_layers.titles, new);
-        let live: BTreeMap<u16, bool> = self.own_layers().iter().map(|own| (own.id, own.built_in)).collect();
         // One that gives another kind now is off too: heat takes a ground's place, by the user's pick alone.
         let heat: BTreeMap<u16, bool> = self.own_layers().iter().map(|own| (own.id, own.layer.heat)).collect();
         // And one for another repository now.
         let here = |(folder, id): &&(String, u16)| self.city_layer_on(folder, *id).is_some();
         let here: Vec<_> = self.own_layers.on.keys().filter(here).cloned().collect();
         self.own_layers.on.retain(|at, on| here.contains(at) && heat.get(&at.1) == Some(&on.ground));
-        let now = self.config_ts.on.clone();
-        let other = |(at, on): (&(String, u16), &On)| {
-            let built_in = live.get(&at.1) == Some(&true);
-            let hash = if built_in { &None } else { &now };
-            (on.hash != *hash).then(|| at.clone())
-        };
+        let now: BTreeMap<u16, _> = self.own_layers().iter().map(|own| (own.id, self.layer_text(own).0)).collect();
+        let other = |(at, on): (&(String, u16), &On)| (now.get(&at.1) != Some(&on.hash)).then(|| at.clone());
         let again: Vec<(String, u16)> = self.own_layers.on.iter().filter_map(other).collect();
         for (folder, layer) in again {
             self.layer_read(folder, layer, None, effects);
@@ -444,6 +533,7 @@ mod tests {
     fn read(hash: &str, ask: u64) -> [Effect; 1] {
         [Effect::ConfigTsPins {
             hash: Some(hash.into()),
+            repo: None,
             title: "Sentry".into(),
             folder: DIR.into(),
             ask,
@@ -580,6 +670,7 @@ mod tests {
         pick(&mut m);
         let ran = Effect::ConfigTsPins {
             hash: Some("a".into()),
+            repo: None,
             title: "Sentry".into(),
             folder: DIR.into(),
             ask: 2,
@@ -633,6 +724,100 @@ mod tests {
         // The file now says another repository: off where it was.
         assert!(run(&mut m, "b", "/else/app").is_empty());
         assert!(m.city_layer_on("/code/app-fix", 1).is_none());
+    }
+
+    #[test]
+    fn a_repositorys_own_file_gives_its_cities_layers_and_one_that_fails_keeps_them() {
+        let mut m = Model::default();
+        let of = |path: &str| {
+            let (name, path) = ("fix".into(), path.to_string());
+            let tree = crate::repos::Worktree { name, path: format!("{path}-fix"), branch: None, locked: false };
+            crate::repos::Repo { name: "app".into(), path, branch: None, worktrees: vec![tree] }
+        };
+        let list = |m: &mut Model, repos| m.update(Action::SetRepos { repos }.sent_by(Origin::System));
+        list(&mut m, vec![of(DIR), of("/else/app")]);
+        on(&mut m, "a", &["Sentry"]);
+        let text = |m: &mut Model, hash: &str| step(m, Step::RepoRead { repo: DIR.into(), hash: Some(hash.into()) });
+        let ran =
+            |m: &mut Model, hash: &str, said| step(m, Step::RepoRan { repo: DIR.into(), hash: hash.into(), said });
+        let layers = |titles: &[&str]| -> Result<Vec<OwnLayer>, String> {
+            let own = |title: &&str| OwnLayer {
+                title: title.to_string(),
+                repo: Some("/else/app".into()),
+                ..Default::default()
+            };
+            Ok(titles.iter().map(own).collect())
+        };
+        assert_eq!(text(&mut m, "r"), [Effect::ConfigTsRepo { repo: DIR.into(), hash: "r".into() }]);
+        assert!(text(&mut m, "r").is_empty(), "once a text");
+        ran(&mut m, "r", layers(&["Sentry", "Tests"]));
+        let there = |m: &Model, dir: &str| -> Vec<_> {
+            m.own_layers_at(dir).iter().map(|own| (own.id, own.layer.title.clone(), own.repo.is_some())).collect()
+        };
+        let all = vec![(0, "Sentry".into(), false), (1, "Sentry".into(), true), (2, "Tests".into(), true)];
+        assert_eq!(there(&m, DIR), all, "yours is not replaced");
+        assert_eq!((there(&m, "/code/app-fix"), there(&m, "/else/app").len()), (all, 1), "its worktree too");
+        // Read for the worktree, by its repository's text.
+        let tree = "/code/app-fix";
+        let asked = |hash: &str, ask| Effect::ConfigTsPins {
+            hash: Some(hash.into()),
+            repo: Some(DIR.into()),
+            title: "Tests".into(),
+            folder: tree.into(),
+            ask,
+            action: None,
+        };
+        assert_eq!(user(&mut m, Step::Layer { folder: tree.into(), layer: 2 }), [asked("r", 1)]);
+        answer(&mut m, 1, Ok(r#"[{"path": "a.rs"}]"#));
+        let held = |m: &Model| m.city_layer_on(tree, 2).map(|on| (on.pins.len(), on.reading, on.failed.clone()));
+        assert_eq!(held(&m), Some((1, false, None)));
+        // Yours is another text: nothing of its is read.
+        assert!(on(&mut m, "b", &["Sentry"]).is_empty());
+        // A save halfway: it stays, says why, and reads nothing.
+        text(&mut m, "s");
+        assert!(user(&mut m, Step::LayerRefresh { folder: tree.into(), layer: 2 }).is_empty(), "not said yet");
+        assert!(ran(&mut m, "s", Err("line 2:\nno".into())).is_empty());
+        assert_eq!(held(&m), Some((1, false, Some("line 2: no".into()))));
+        assert_eq!(m.repo_layers_failed(tree), Some(("/code/app/.ottospace/config.ts".into(), "line 2: no")));
+        assert!(m.repo_layers_failed("/else/app").is_none());
+        assert!(user(&mut m, Step::LayerRefresh { folder: tree.into(), layer: 2 }).is_empty());
+        // Its row in the menu says why, and opens the file.
+        m.update(Action::OpenRepo { path: DIR.into(), axis: Axis::Right }.sent_by(Origin::User));
+        m.update(Action::Close { pane: None }.sent_by(Origin::User));
+        let row = MenuOf::CityLayers(At::Tab(m.tabs[m.active].id));
+        m.update(Action::RowMenu { row, dots: None, keys: false }.sent_by(Origin::User));
+        let items = m.row_menu().unwrap().1.to_vec();
+        assert_eq!(
+            (items.last(), &*m.menu_label(Item::RepoConfig)),
+            (Some(&Item::RepoConfig), "app: failed: line 2: no")
+        );
+        m.update(Action::RowMenuChoose { index: Some(items.len() - 1) }.sent_by(Origin::User));
+        let opened = |kind: &Kind| matches!(kind, Kind::File { path, .. } if path == "/code/app/.ottospace/config.ts");
+        assert!(m.panes.iter().any(|pane| opened(&pane.kind)));
+        text(&mut m, "t");
+        assert!(ran(&mut m, "s", layers(&[])).is_empty(), "late");
+        assert_eq!(ran(&mut m, "t", layers(&["Tests"])), [asked("t", 2)]);
+        answer(&mut m, 2, Ok("[]"));
+        assert_eq!(held(&m), Some((0, false, None)));
+        // Picked while a save has not said what it gives: read once it has.
+        text(&mut m, "u");
+        user(&mut m, Step::Layer { folder: tree.into(), layer: 2 });
+        assert!(user(&mut m, Step::Layer { folder: tree.into(), layer: 2 }).is_empty());
+        assert_eq!(held(&m), Some((0, true, None)));
+        assert_eq!(ran(&mut m, "u", layers(&["Tests"])), [asked("u", 3)]);
+        // Asked while a save has not, and the text before is back: read all the same.
+        text(&mut m, "v");
+        user(&mut m, Step::LayerRefresh { folder: tree.into(), layer: 2 });
+        text(&mut m, "u");
+        assert_eq!(ran(&mut m, "u", layers(&["Tests"])), [asked("u", 4)]);
+        // Gone with its file, and with its repository.
+        step(&mut m, Step::RepoRead { repo: DIR.into(), hash: None });
+        assert!(held(&m).is_none() && there(&m, DIR).len() == 1);
+        text(&mut m, "t");
+        ran(&mut m, "t", layers(&["Tests"]));
+        list(&mut m, vec![of("/else/app")]);
+        assert!(held(&m).is_none() && there(&m, DIR).len() == 1);
+        assert!(step(&mut m, Step::RepoRead { repo: DIR.into(), hash: Some("t".into()) }).is_empty(), "not listed");
     }
 
     #[test]

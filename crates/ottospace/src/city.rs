@@ -301,6 +301,11 @@ impl Reader {
         self.asked = on_show;
     }
 
+    /// The checkouts whose city is on show.
+    pub(crate) fn on_show(&self) -> impl Iterator<Item = &str> {
+        self.asked.keys().map(String::as_str)
+    }
+
     /// The plan of the checkout at `dir`, if read and kept.
     pub(crate) fn plan(&self, dir: &str) -> Option<&Arc<Atlas>> {
         self.held.get(dir)

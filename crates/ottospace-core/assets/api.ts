@@ -9,10 +9,10 @@ export type Json = null | boolean | number | string | Json[] | { [key: string]: 
 export type Failure = Error & {
   code:
     | "bad_input" // Not as the call takes it: a key that is empty or over 200 bytes of UTF-8, a value that holds itself, an event there is none of; `log`: text.
-    | "too_big" // A value over 1 MB as JSON, or 16 MB kept in all; what `fetch` sends over 1 MB, or is answered over 5 MB; a `log` line over 1 KB.
+    | "too_big" // A value over 1 MB as JSON, or 16 MB kept in all; what `fetch` sends over 1 MB, or is answered over 5 MB; `repo.read` of over 16 MB; a `log` line over 1 KB.
     | "unavailable" // It could not be read or written now; the host did not answer, or the user put the question off (ask again after their next click, not in a loop); in `config.ts`, or asked at its top level, not in a command.
-    | "not_approved" // `fetch`: `app.json` does not list the host, or lists it only to read, or the user blocked it.
-    | "busy" // `fetch`: too many at once.
+    | "not_approved" // `fetch`: `app.json` does not list the host, or lists it only to read, or the user blocked it; in a repository's own `config.ts`, all but its `store` and its files: no command either.
+    | "busy" // `fetch`: too many at once; in a repository's own `config.ts`, `store.set` over 100 times in a run.
     | "changed" // `files.write` alone, in `config.ts`: the file is not as you read it.
     | "unsaved" // `files.write` alone: the file has text in Taloplex that is not saved.
     | "not_found" // `tasks.conversation` alone, in `config.ts`: there is no such task.
@@ -470,6 +470,17 @@ export type Tag = {
 
 /** The checkout a city is the map of. */
 export type Repo = { /** Its repository's name, else its folder's. */ name: string; /** A full path. */ folder: string };
+
+/** The checkout a city layer is read for. */
+export type CityRepo = Repo & {
+  /** The files git tracks in it, by their paths from its top: no link, no submodule. */
+  files(): Promise<string[]>;
+  /**
+   * The text of each, by its path as `files` gives it: null for one git does not track, or that is no text of 4 MB or less. Ask for
+   * many at once; 16 MB at most in all (`too_big`).
+   */
+  read(paths: string[]): Promise<(string | null)[]>;
+};
 
 /** A place in the code city. */
 export type Spot = {

@@ -1304,7 +1304,10 @@ mod tests {
         let (mut codex, asked, out) = opened(&Start::New { id: String::new() }, None);
         assert!(asked.get("approvalPolicy").is_none() && asked.get("sandbox").is_none(), "{asked}");
         assert_eq!(modes_said(&out), ["manual"]);
-        assert_eq!(turn(&mut codex).as_object().unwrap().keys().collect::<Vec<_>>(), ["input", "threadId"]);
+        // In no order: a build of the whole workspace keeps them as written (serde_json's `preserve_order`).
+        let turn = turn(&mut codex);
+        let keys: std::collections::BTreeSet<_> = turn.as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(keys, ["input", "threadId"].into());
         let (_, _, out) = opened(&Start::Resume { id: UUID.into() }, None);
         assert!(modes_said(&out).is_empty(), "it may be in plan mode: its answer does not say");
         let free = json!({"approvalPolicy": "never", "sandbox": {"type": "dangerFullAccess"}});
