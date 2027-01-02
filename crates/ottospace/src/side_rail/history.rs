@@ -137,14 +137,22 @@ impl Workspace {
         }
     }
 
-    /// The branch, and where it stands.
-    pub(super) fn rail_stands_view(&self) -> Option<impl IntoElement + use<>> {
-        let stands = self.model.rail_stands()?;
-        let tip = "As of your last git fetch";
-        let says = div().id("side-rail-stands").text_xs().text_color(rgb(theme::MUTED)).child(cut_text(stands.says));
-        let says = says.tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.into()))));
+    /// The branch, and its pull request or where it stands: over the files as over the history.
+    pub(super) fn rail_stands_view(&self, dir: &str, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let stands = self.model.rail_stands(crate::now_ms())?;
+        let line = div().flex().items_center().text_xs().text_color(rgb(theme::MUTED));
+        let line = match stands.pr {
+            Some(pr) => Some(line.child(self.rail_pr_mark(dir, pr, cx)).children(self.rail_refresh(dir, cx))),
+            None if stands.says.is_empty() => None,
+            None => {
+                let tip = "As of your last git fetch";
+                let says = div().id("side-rail-stands").min_w_0().child(cut_text(stands.says));
+                let says = says.tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.into()))));
+                Some(line.child(says))
+            }
+        };
         let block = div().flex_none().px_3().py_2().border_b_1().border_color(rgb(theme::BORDER));
-        Some(block.children(stands.branch.map(|branch| div().text_sm().child(cut_text(branch)))).child(says))
+        Some(block.children(stands.branch.map(|branch| div().text_sm().child(cut_text(branch)))).children(line))
     }
 
     /// The history, in the files' place.

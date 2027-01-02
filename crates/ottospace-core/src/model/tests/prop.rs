@@ -14927,6 +14927,7 @@ fn a_users_pr_click_opens_a_web_pane() {
         head_repository: Some(Named { name: "r".into() }),
         is_cross_repository: false,
         head_ref_oid: None,
+        merged_at: None,
         state: None,
     };
     let branch = Branch {
@@ -18847,6 +18848,7 @@ fn a_users_pr_click_may_open_a_web_pane() {
         head_repository: Some(Named { name: "r".into() }),
         is_cross_repository: false,
         head_ref_oid: None,
+        merged_at: None,
         state: None,
     };
     let branch = Branch {

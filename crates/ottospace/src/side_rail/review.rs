@@ -12,6 +12,7 @@ use gpui::{
 use ottospace_core::changes::Area;
 use ottospace_core::model::city::At;
 use ottospace_core::model::rail_commits::CommitLine;
+use ottospace_core::model::rail_history::StandsPr;
 use ottospace_core::model::rail_review::{Line, Page, RAIL, Reads, Step};
 use ottospace_core::model::side_rail::{Act, Side, WIDTH};
 use ottospace_core::motion::{Anim, Why};
@@ -319,7 +320,8 @@ impl Workspace {
             "read": self.model.rail_done(),
             "uncommitted": self.model.city_change(At::Rail).map(|change| change.local_files().len()),
             "commits": self.model.rail_commits().len(),
-            "history": self.model.rail_history_listed().then(|| self.model.rail_stands()).flatten(),
+            "history": self.model.rail_history_listed(),
+            "stands": self.model.rail_stands(crate::now_ms()),
             "past": self.model.rail_past().is_some(),
             "commit": self.model.rail_commit().map(|commit| &commit.subject),
             "lights": self.model.rail_lit_commit().map(|commit| &commit.subject),
@@ -477,8 +479,8 @@ impl Workspace {
         let own = places.is_none() && links.is_none();
         // With no change to read, the branch's history.
         let listed = own && self.model.rail_history_listed();
-        let stands = listed.then(|| self.rail_stands_view()).flatten();
         let past = own.then(|| self.rail_past_view(cx)).flatten();
+        let stands = own.then(|| self.rail_stands_view(dir, cx)).flatten();
         let counts = (own && !listed && past.is_none()).then(|| self.rail_counts(dir, &files, cx));
         let progress = counts.is_some().then(|| self.rail_progress(cx)).flatten();
         // Its branch's here: none of a machine's.
@@ -495,8 +497,8 @@ impl Workspace {
         let below = below
             .children(self.rail_function_view(cx))
             .child(self.rail_head(dir, page, cx))
-            .children(strip)
             .children(stands)
+            .children(strip)
             .children(past)
             .children(counts)
             .children(progress)
@@ -585,11 +587,7 @@ impl Workspace {
             _ => says,
         };
         let line = line.text_xs().text_color(rgb(theme::MUTED)).child(cut_text(says).flex_1());
-        // The pull request of the branch here is none of a machine's.
-        let here = self.model.code_away().is_none();
         line.children(self.tour_button(RAIL, cx))
-            .children(here.then(|| self.rail_pr_mark(dir, cx)).flatten())
-            .children(here.then(|| self.rail_refresh(dir, cx)).flatten())
     }
 
     /// How far the change is read, over its files (`progress_bar`).
@@ -614,25 +612,34 @@ impl Workspace {
         Some(bar)
     }
 
-    /// The pull request that shows and how its checks do, `#684 failing`: its card on hover, a click opens it.
-    fn rail_pr_mark(&self, dir: &str, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let pr = self.model.shown_pr(dir)?;
-        let (card, color) = (pr.card(), checks_color(pr.summary().checks));
-        let mark = div().id("side-rail-pr").relative().flex_none().flex().items_center().gap_1().px_1().rounded_sm();
+    /// `Open as #684 · failing`, `Merged as #684 2h ago`: a click opens it, its card (merged: the branch's own) on hover.
+    pub(super) fn rail_pr_mark(&self, dir: &str, pr: StandsPr, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let shown = self.model.shown_pr(dir);
+        let card = shown.map(|pr| (pr.card(), checks_color(pr.summary().checks)));
+        let merged = self.model.checkout_history(dir).join("\n");
+        let color = if pr.merged() { theme::MUTED } else { card.as_ref().map_or(theme::MUTED, |(_, color)| *color) };
+        let word = div().when(pr.merged(), |word| word.text_color(rgb(theme::MERGED))).child(pr.word);
+        let mark =
+            div().id("side-rail-pr").relative().flex_none().flex().items_center().px_1().ml(px(-4.)).rounded_sm();
         let mark = mark
             .cursor_pointer()
             .hover(|s| s.bg(rgb(theme::BORDER_STRONG)))
-            .child(format!("#{}", pr.number))
-            .children(pr.checks_word().map(|word| div().text_color(rgb(color)).child(word)))
+            .child(word)
+            .child(format!(" as #{}", pr.number))
+            .children(pr.then.as_ref().map(|_| pr.gap()))
+            .children(pr.then.clone().map(|then| div().text_color(rgb(color)).child(then)))
             .child(self.rail_mark("pr".into()))
-            .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::progress::PrCard(card.clone(), color))));
-        Some(mark.on_click(cx.listener(|this, e: &gpui::ClickEvent, window, cx| {
+            .tooltip(move |_, cx| match card.clone() {
+                Some((card, color)) => gpui::AnyView::from(cx.new(|_| crate::progress::PrCard(card, color))),
+                None => gpui::AnyView::from(cx.new(|_| crate::Tooltip(merged.clone().into()))),
+            });
+        mark.on_click(cx.listener(|this, e: &gpui::ClickEvent, window, cx| {
             this.rail_pr_open(e.modifiers().platform, window, cx);
-        })))
+        }))
     }
 
     /// `↻` after the pull request: GitHub asked again now, for its checks and new pushes; lit while it is.
-    fn rail_refresh(&self, dir: &str, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+    pub(super) fn rail_refresh(&self, dir: &str, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         self.model.shown_pr(dir)?;
         let asking = self.model.prs_refreshing(dir);
         let failed = self.model.prs_unread(dir);
@@ -667,8 +674,11 @@ impl Workspace {
 
     pub(super) fn rail_pr_open(&mut self, browser: bool, window: &Window, cx: &mut Context<Self>) {
         let Some(root) = self.model.empty_folder(At::Rail) else { return };
-        let Some((repo, pr)) = self.model.pr_repo(root).zip(self.model.shown_pr(root)) else { return };
-        let open = Action::CityPrOpen { repo: repo.to_string(), number: pr.number, browser };
+        let open = match self.model.pr_repo(root).zip(self.model.shown_pr(root)) {
+            Some((repo, pr)) => Action::CityPrOpen { repo: repo.to_string(), number: pr.number, browser },
+            // Its merged one.
+            None => Action::PrOpen { path: root.to_string(), browser },
+        };
         self.dispatch(open, self.input, window, cx);
     }
 

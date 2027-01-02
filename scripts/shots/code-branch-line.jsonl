@@ -1,0 +1,26 @@
+# The branch and its pull request in the code view (`side_rail` flag): open, over its change; merged, over a clean worktree's
+# history. Made-up content.
+{"env": {"OTTOSPACE_GH": "{ROOT}/gh", "OTTOSPACE_FEATURES": "side_rail,review,changes"}}
+{"tree": "repos/app", "files": 150}
+{"commit": "repos/app", "remote": "git@github.com:o/app.git", "message": "feat: a small theatre (#9)"}
+{"write": "repos/app/seats.md", "text": "# Seats\n\nRows have letters.\n"}
+{"commit": "repos/app", "message": "feat(hall): rows by letter (#11)"}
+{"worktree": "repos/hall", "of": "repos/app", "branch": "hall"}
+{"write": "repos/app/plan.md", "text": "# Plan\n"}
+{"commit": "repos/app", "message": "docs: the evening's plan (#8)"}
+{"write": "repos/app/m0/part0/seat.rs", "text": "//! Made up.\n\npub fn hold(row: u8) -> bool {\n    row > 0\n}\n"}
+{"commit": "repos/app", "branch": "fix-seats", "message": "Hold a seat"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/app"}
+{"until": "repos_bar.0"}
+{"cmd": "open_repo", "path": "{ROOT}/repos/app"}
+{"cmd": "displays_set", "displays": [{"uid": "built-in", "frame": [0, 0, 1600, 1000], "scale": 2}], "main": "built-in"}
+{"click": "top:code"}
+{"until": "city.picture"}
+{"until": "rail_review.stands.says", "is": "Open as #12 · passing"}
+{"settle": 2500}
+{"shot": "open"}
+{"cmd": "open_repo", "path": "{ROOT}/repos/hall"}
+{"until": "rail_review.stands.says", "is": "Merged as #11 11m ago"}
+{"until": "rail_review.history", "is": true}
+{"settle": 2500}
+{"shot": "merged"}

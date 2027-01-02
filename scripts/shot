@@ -55,6 +55,7 @@ below; a folder scripts/shots/<name>/ beside it is copied into the instance's ow
                               "remote":"git@github.com:o/app.git": its `origin` (pull requests are read for it)
                               "stage":true: all of it staged, not committed (a staged change)
                               "message":"Hold a seat": what the commit says (`made up`)
+  {"worktree":"repos/seats","of":"repos/app","branch":"seats"}   a worktree of that repository, on a new branch from where it is
   {"kill_renderers":true}     SIGKILL the app's Chromium renderers (the web bundle): its pages crash
   {"record":"start"}          with --record: what the recording covers (default: all of it)
   {"measure":"city.bounds"}   with --record: each frame's brightness in that rect of the state, and its
@@ -323,6 +324,16 @@ def commit_all(root, rel, branch=None, remote=None, stage=False, start=None, mes
     if stage:
         return
     git("-c", "user.name=Made Up", "-c", "user.email=made@up", "commit", "-q", "--allow-empty", "-m", message)
+
+
+def add_worktree(root, rel, of, branch):
+    """A worktree at `root`/`rel` of the repository at `root`/`of`, on new `branch`, reading no config of the user's."""
+    top, (at, repo) = os.path.realpath(root), (os.path.realpath(os.path.join(root, part)) for part in (rel, of))
+    if os.path.commonpath([top, at, repo]) != top:
+        raise Failed(f"worktree outside the instance: {rel}")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update({"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"})
+    subprocess.run(["git", "-C", repo, "worktree", "add", "-q", "-b", branch, at], check=True, env=env)
 
 
 def made_up_repo(at, files, folders, deepest, empty=False):
@@ -1017,6 +1028,8 @@ def run_scenario(binary, scenario, out, record=False, flags=(), key_captions=Tru
             elif "commit" in step:
                 commit_all(inst.root, step["commit"], step.get("branch"), step.get("remote"), step.get("stage", False),
                            step.get("from"), step.get("message", "made up"))
+            elif "worktree" in step:
+                add_worktree(inst.root, step["worktree"], step["of"], step["branch"])
             elif "kill_renderers" in step:
                 # The instance's own children with `--type=renderer`: never another process.
                 ps = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True).stdout

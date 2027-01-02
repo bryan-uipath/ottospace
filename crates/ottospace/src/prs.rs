@@ -204,7 +204,8 @@ pub fn command(gh: &Path) -> Command {
 /// The pull requests of branch `name` in `state` (`all`: open, merged or closed), by gh in the repository's
 /// folder. None if gh did not answer, or its answer does not read.
 fn branch_prs(gh: &Path, repo: &str, name: &str, state: &str) -> Option<Vec<Pr>> {
-    let fields = "number,state,headRefName,headRefOid,headRepository,headRepositoryOwner,isCrossRepository,url,title";
+    let fields =
+        "number,state,headRefName,headRefOid,headRepository,headRepositoryOwner,isCrossRepository,url,title,mergedAt";
     listed(gh, repo, &["--head", name, "--state", state, "--limit", "30"], fields)
 }
 

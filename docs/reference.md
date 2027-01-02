@@ -1743,9 +1743,12 @@ says so. A project's **Open in a workspace** ([Projects](#projects), on `config.
   no place on the pull request now stays a draft, and the question says so.
   `R` (or its button) resolves a thread on GitHub at once, and `R` again reopens it, where GitHub lets you; a draft
   answer in it stays a draft.
+- **The branch and its pull request** are over the files in the code view (⌃⌘C, `side_rail` flag), with a change or
+  without: `Open as #2071 · passing`, `Draft as #2071 · running`, or in a worktree whose pull request merged at its
+  commit, `Merged as #2055 11m ago`. A click opens it (⌘: in the browser); `↻` asks GitHub again. None of a task on a machine.
 - **History** in the code view (⌃⌘C, `side_rail` flag): while the checkout has no change, committed or not, its
-  files' place has the branch's name, `No changes · 6 behind main` (as of your last fetch, counted again each
-  minute) and its commits, the newest first: title, short hash, pull request (from the subject: nothing is asked of GitHub), area,
+  files' place has `No changes · 6 behind main` (as of your last fetch, counted again each
+  minute) under the branch's name, and its commits, the newest first: title, short hash, pull request (from the subject: nothing is asked of GitHub), area,
   author where there is more than one, lines added and removed, age. A merge is one row, with what it brought. 50 are read at a time, more as you
   scroll. The city lights the files of the one under the pointer, or the keyboard's. A click, or `j` `k` and ↵, opens one on its message, its files listed and lit in the city; each shows what that commit
   alone changed. Nothing there is ticked. Esc, or **History** over the files, is back to the list. A file changed meanwhile leaves the commit
