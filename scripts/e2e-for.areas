@@ -141,6 +141,8 @@ main: the_mcp_server_answers_a_tasks_agent_on_the_sockets_terms
 /src/model/room\.rs                                                           waits_for_room|with_later|new_task
 /src/(.*/)?(call_mode|full_speed)(\.rs|/)                                     call_mode
 /src/curtain(\.rs$|/)|/model/curtain_count\.rs$|^crates/ottospace-mac/src/auth\.rs$  the_curtain
+# What a task does, as the status bar, the Curtain and a remote device count it.
+/model/doing\.rs$  the_curtain|status_bar|a_remote_device_reads_the_status
 /src/(.*/)?(finish|seal)(\.rs|/)                                             done|seal
 /src/model/needs\.rs                                                          cmd_j|a_session_send|a_proposed_setting
 /src/(.*/)?setting_ask\.rs                                                   a_proposed_setting
