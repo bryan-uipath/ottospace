@@ -34,6 +34,8 @@ const LOOK_MOST: usize = 1600;
 pub(crate) enum WebAct {
     /// A click in the middle of a node of the page's tree, by its `ref`.
     Click(u64, Button),
+    /// The pointer onto the middle of a node, by its `ref`, and left there.
+    Hover(u64),
     /// Text typed into a field, by its `ref`. `replace`: in place of what it holds. `shown`: only one
     /// that has the keys already or has nothing drawn over it (a loading page's cover).
     Type { node: u64, text: String, replace: bool, shown: bool },
@@ -52,6 +54,7 @@ impl WebAct {
     fn used(&self) -> AppUse {
         match self {
             WebAct::Click(..) => AppUse::Click,
+            WebAct::Hover(_) => AppUse::Hover,
             WebAct::Type { .. } => AppUse::Type,
             WebAct::Key(_) => AppUse::Key,
             WebAct::Scroll(_) => AppUse::Scroll,
@@ -75,6 +78,7 @@ impl WebAct {
     fn done(&self) -> &'static str {
         match self {
             WebAct::Click(..) => "click",
+            WebAct::Hover(_) => "hover",
             WebAct::Type { .. } => "type",
             WebAct::Key(_) => "key",
             WebAct::Scroll(_) => "scroll",
@@ -2329,6 +2333,16 @@ async fn web_act(
                     return Ok(Some(NO_MENU));
                 }
             }
+        }
+        WebAct::Hover(node) => {
+            let (quad, x, y) = reachable(this, cx, pane, who, node).await?;
+            let act = stamp(this, cx, may)?;
+            // Before the move: the user's own right after it ends this hover, and is noted.
+            let _ = this.update(cx, |this, _| this.web.hover(pane, true));
+            let event = json!({ "type": "mouseMoved", "x": x, "y": y, "button": "none" });
+            let moved = ask(this, cx, pane, who, "Input.dispatchMouseEvent", event).await;
+            *sent = mark_sent(&moved, act, Aim::After(node, quad_box(&quad)));
+            moved?;
         }
         WebAct::Type { node, text, replace, shown } => {
             let (_, name, attributes) =

@@ -200,6 +200,7 @@ pub(crate) fn aimable(target: Option<Rect>) -> Option<Rect> {
 pub(crate) fn words(kind: AppUse) -> &'static str {
     match kind {
         AppUse::Click => "clicked",
+        AppUse::Hover => "pointed",
         AppUse::Type => "typed",
         AppUse::Key => "pressed a key",
         AppUse::Scroll => "scrolled",
@@ -278,6 +279,7 @@ impl Act {
         let (did, name) = match self.kind {
             AppUse::Click if self.right => ("right-clicked", "right-click"),
             AppUse::Click => (words(self.kind), "click"),
+            AppUse::Hover => (words(self.kind), "hover"),
             AppUse::Type => (words(self.kind), "typing"),
             AppUse::Key => (words(self.kind), "key press"),
             AppUse::Scroll => (words(self.kind), "scroll"),

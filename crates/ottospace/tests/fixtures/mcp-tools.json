@@ -612,6 +612,7 @@
                 "do": {
                   "enum": [
                     "click",
+                    "hover",
                     "type",
                     "key",
                     "wait",

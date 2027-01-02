@@ -61,7 +61,7 @@ acts (`agent-mode.md`, "Web panes: See").
 ### `web_steps`
 
 Single calls miss short-lived UI: a fresh `app_read` for each click's `ref`, at one read a second.
-A list is declared, never script (`web_eval`'s limits stand): `click`, `type`, `key`, `wait`,
+A list is declared, never script (`web_eval`'s limits stand): `click`, `hover`, `type`, `key`, `wait`,
 `read`, `snapshot`, `requests` (`ottospace_core::web_steps`).
 
 - **Grant**: each step is its single tool's use (`Model::app_may`), all asked before the first runs, each
@@ -78,6 +78,9 @@ A list is declared, never script (`web_eval`'s limits stand): `click`, `type`, `
   node. A page that leaves it to the browser's (`run_context_menu`) gets it cancelled, never AppKit's menu, which
   takes the keyboard and waits for a hand; the result's `note` says so. Whose menu it is: the right
   press's at its place (`web_steps::RightPresses`), so the user's own right-click keeps theirs.
+- **Hover** (`hover`): the click's move alone, left there; a disabled node too (its tooltip). The user's pointer wins:
+  any event of theirs on the page (`Frame::hover`) ends it, and the hover, or a later step of the list that
+  fails, says so. Theirs is never held back: a list may run a minute.
 - **Requests**: never a body: one is forgotten on a navigation or a change of Develop, and a list may run on
   after either.
 - **Caps**: 20 steps, 5 pictures, 500 nodes read, 5 s a step unless named, 30 s in all (60 at most).

@@ -19898,6 +19898,69 @@ fn a_tasks_web_steps_right_click_opens_the_pages_own_menu_in_chromium() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Task 2 on show, so task 1's `page` is in a tab no one sees.
+fn leave_page(otto: &Otto, page: u64) {
+    otto.call(json!({"cmd": "task_new", "line": "second >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(2);
+    otto.wait_for("the page off show", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        (!state["bounds"].as_object()?.contains_key(&page.to_string())).then_some(())
+    });
+}
+
+/// One `web_steps` hovers a row and clicks the button that shows only under the pointer, the page on show
+/// or behind; the user's own pointer over the page ends a hover, and the step that fails for it says so.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_web_steps_hover_shows_what_is_under_the_pointer_in_chromium() {
+    let (otto, page, pass, root) = tasks_page(
+        "web-hover",
+        "<style>button.act{display:none} li:hover button.act{display:inline}</style>\
+         <ul><li aria-label='Made-up first'>First <button class=act>Archive first</button></li>\
+         <li aria-label='Made-up second'>Second <button class=act>Archive second</button></li></ul>\
+         <button id=off disabled>Made-up disabled</button><p id=log>log:</p><script>\
+         const log = t => document.getElementById('log').textContent += ' ' + t;\
+         for (const b of document.querySelectorAll('.act')) b.onclick = e => log((e.isTrusted ? '' : 'synthetic ') + b.textContent);\
+         </script>",
+    );
+    let run =
+        |steps: Value| otto.raw(&json!({"cmd": "web_steps", "pane": page, "pass": pass, "steps": steps}).to_string());
+    let hover = |name: &str| json!({"do": "hover", "target": {"role": "listitem", "name": name}, "timeout_ms": 20000});
+    let archive = |name: &str| json!({"do": "click", "target": {"role": "button", "name": name}, "timeout_ms": 1500});
+    let log = json!({"do": "read", "target": {"name": "log:"}});
+    let alone = run(
+        json!([{"do": "wait", "target": {"role": "listitem", "name": "second"}, "timeout_ms": 20000}, archive("Archive second")]),
+    );
+    assert_eq!(alone["failed"]["step"], 2, "hidden until the pointer is there: {alone}");
+    assert!(!alone["failed"]["why"].as_str().unwrap().contains("hover"), "{alone}");
+    let ran = run(json!([
+        hover("second"), archive("Archive second"), {"do": "hover", "target": {"role": "button", "name": "disabled"}}, log,
+    ]));
+    assert_eq!((&ran["ok"], &ran["failed"]), (&json!(true), &Value::Null), "{ran}");
+    assert!(ran["captured"]["steps"][3]["tree"].to_string().contains("log: Archive second"), "{ran}");
+    // The user's pointer, while the list waits: theirs wins, and what the hover showed is gone.
+    let p = at(otto.bounds(&[page])[0], 0.5, 0.8);
+    let lost = std::thread::scope(|scope| {
+        let list = scope.spawn(|| {
+            let wait = json!({"do": "wait", "target": {"name": "made-up never"}, "timeout_ms": 3000});
+            run(json!([hover("first"), wait]))
+        });
+        for n in 0..20 {
+            std::thread::sleep(Duration::from_millis(100));
+            otto.call(json!({"cmd": "mouse", "action": "move", "x": p[0] + n as f64, "y": p[1], "as": "user"}));
+        }
+        list.join().unwrap()
+    });
+    assert!(lost["failed"]["why"].as_str().is_some_and(|why| why.contains("the user's pointer moved")), "{lost}");
+    leave_page(&otto, page);
+    let ran = run(json!([hover("first"), archive("Archive first"), log]));
+    assert_eq!((&ran["ok"], &ran["failed"]), (&json!(true), &Value::Null), "behind: {ran}");
+    assert!(ran["captured"]["steps"][2]["tree"].to_string().contains("log: Archive second Archive first"), "{ran}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A task's right-click on a page with no menu of its own opens none, and its result says so
 /// (`web_steps`, `web_click`); the user's own right-click there still asks for the browser's.
 #[test]

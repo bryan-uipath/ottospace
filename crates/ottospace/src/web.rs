@@ -515,6 +515,8 @@ mod cef_pages {
         stopped: Option<PageStop>,
         /// Its paints are dropped, the last picture up (`applet_show`).
         held: bool,
+        /// A task left the pointer on a node (a `hover` step): `Some(true)` once the user's own ended it.
+        hover: Option<bool>,
         /// Whose right-click a menu is (`Menus`): a task's is refused, the user's opens.
         presses: ottospace_core::web_steps::RightPresses,
         /// A task's hold on it: each step of a navigation checked at its profile's reach.
@@ -3258,6 +3260,12 @@ mod cef_pages {
         {
             page.frame.borrow_mut().presses.pressed((event.x.into(), event.y.into()), false);
         }
+        // The user's pointer wins over a task's hover. Not a release: one anywhere in the window comes here.
+        if !matches!(pointer, Pointer::Release { .. })
+            && let Some(lost) = page.frame.borrow_mut().hover.as_mut()
+        {
+            *lost = true;
+        }
         if page.frame.borrow().drag.is_some() {
             return drag(&page.frame, &host, pointer, &event);
         }
@@ -3519,6 +3527,20 @@ mod cef_pages {
                 return None;
             }
             Some(answer)
+        }
+
+        /// A task's pointer is left on a node of pane `pane`'s page (`on`), or no longer counts.
+        pub(crate) fn hover(&self, pane: PaneId, on: bool) {
+            let Pages::Running(pages) = self else { return };
+            if let Some(page) = pages.get(&pane) {
+                page.frame.borrow_mut().hover = on.then_some(false);
+            }
+        }
+
+        /// Whether the user's pointer ended a task's hover there.
+        pub(crate) fn hover_lost(&self, pane: PaneId) -> bool {
+            let Pages::Running(pages) = self else { return false };
+            pages.get(&pane).is_some_and(|page| page.frame.borrow().hover == Some(true))
         }
 
         /// Whether pane `pane`'s page left a task's right-click at `at` to the browser's menu, refused.
@@ -4503,6 +4525,7 @@ mod cef_pages {
             laid: false,
             stopped: None,
             held: false,
+            hover: None,
             presses: Default::default(),
             guard: Guard {
                 fresh: true,
