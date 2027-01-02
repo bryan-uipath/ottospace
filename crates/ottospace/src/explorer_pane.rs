@@ -27,7 +27,7 @@ const STATUS_BYTES: u64 = 4 << 20;
 const ROW: f32 = 22.;
 
 enum Job {
-    List { pane: PaneId, root: String, dir: String, roots: Vec<String> },
+    List { pane: PaneId, root: String, dir: String, roots: Vec<String>, notes: Option<PathBuf> },
     Marks { pane: PaneId, root: String, roots: Vec<String> },
 }
 
@@ -60,10 +60,11 @@ impl Reader {
                         let (marks, lines) = marks(&root, &roots);
                         Read::Marks { pane, marks, lines }
                     }
-                    Job::List { pane, root, dir, roots } => {
+                    Job::List { pane, root, dir, roots, notes } => {
                         let kept = ignored.entry(root.clone()).or_insert_with(|| git_ignored(&root, &roots));
-                        // Only a checkout Repos lists: a restored pane or a stale ask reads nothing else.
-                        let listed = listed_top(&root, &roots).and_then(|top| list(&top, &dir, kept.as_ref()));
+                        // Only a checkout Repos lists, or the notes: a restored pane or a stale ask reads nothing else.
+                        let top = listed_top(&root, &roots).or_else(|| notes_top(&root, notes.as_deref()));
+                        let listed = top.and_then(|top| list(&top, &dir, kept.as_ref()));
                         let cut = listed.as_ref().is_some_and(|(_, cut)| *cut);
                         Read::Listed { pane, dir, entries: listed.map(|(entries, _)| entries), cut }
                     }
@@ -82,6 +83,12 @@ impl Reader {
 pub(crate) fn listed_top(root: &str, roots: &[String]) -> Option<PathBuf> {
     let top = Path::new(root).canonicalize().ok()?;
     ottospace_core::status_bar::reads_changes(top.to_str()?, roots).then_some(top)
+}
+
+/// `root` resolved, if it is the notes folder or one in it: not where a link leads out of them.
+fn notes_top(root: &str, notes: Option<&Path>) -> Option<PathBuf> {
+    let top = Path::new(root).canonicalize().ok()?;
+    top.starts_with(notes?.canonicalize().ok()?).then_some(top)
 }
 
 /// A folder opened by descriptor, never by its path again: each part from the root opened with
@@ -267,7 +274,9 @@ impl Workspace {
     /// `ListDir`: read folder `dir` of explorer `pane`.
     pub(crate) fn list_dir(&self, pane: PaneId, root: &str, dir: &str) {
         let roots = self.model.checkout_roots();
-        let _ = self.explorer_reader.jobs.send(Job::List { pane, root: root.into(), dir: dir.into(), roots });
+        let notes = crate::config::notes_dir().map(|(dir, _)| dir);
+        let job = Job::List { pane, root: root.into(), dir: dir.into(), roots, notes };
+        let _ = self.explorer_reader.jobs.send(job);
     }
 
     /// `ExplorerMarks`: git's list and marks of explorer `pane`'s checkout.
@@ -339,8 +348,14 @@ impl Workspace {
             .text_color(rgb(theme::MUTED))
             .border_b_1()
             .border_color(rgb(theme::BORDER))
-            .child(crate::cut_text(if cut { format!("{name} · first {MAX_ENTRIES}") } else { name }))
-            .child(
+            // Not `cut_text`: measured here before there is room, it stays `…`.
+            .child(div().flex_1().min_w_0().truncate().child(if cut {
+                format!("{name} · first {MAX_ENTRIES}")
+            } else {
+                name
+            }))
+            // Git, which ignores, is read in a checkout alone.
+            .children(self.model.repo_listed(root).then(|| {
                 div()
                     .id(ElementId::Name(toggle.clone().into()))
                     .relative()
@@ -352,8 +367,8 @@ impl Workspace {
                     .child(self.controls.mark(toggle))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.dispatch(Action::ExplorerIgnored { pane: id }, this.input, window, cx);
-                    })),
-            );
+                    }))
+            }));
         let focused = self.model.focused == Some(id);
         let list = uniform_list(
             ElementId::Name(format!("explorer:{id}").into()),
@@ -400,6 +415,7 @@ impl Workspace {
                         div()
                             .id(ElementId::Name(control.clone().into()))
                             .relative()
+                            .w_full()
                             .h(px(ROW))
                             .pl(px(crate::ui::indent(row.depth)))
                             .pr_2()
@@ -566,6 +582,19 @@ mod tests {
             [("build.log".into(), true), ("out".into(), false), ("src".into(), false), ("target".into(), true)]
         );
         assert_eq!(said("target"), [("debug".to_string(), true)]);
+    }
+
+    #[test]
+    fn a_folder_of_the_notes_is_read_and_a_link_out_of_them_is_not() {
+        let dir = Dir(std::env::temp_dir().join(format!("ottospace-explorer-notes-{}", std::process::id())));
+        let (notes, outside) = (dir.0.join("notes"), dir.0.join("outside"));
+        std::fs::create_dir_all(notes.join("projects/atlas")).expect("folders");
+        std::fs::create_dir_all(&outside).expect("a folder outside");
+        std::os::unix::fs::symlink(&outside, notes.join("out")).expect("a link");
+        let top = |path: PathBuf, notes: Option<&Path>| notes_top(path.to_str().expect("a path"), notes).is_some();
+        assert!(top(notes.clone(), Some(&notes)) && top(notes.join("projects/atlas"), Some(&notes)));
+        assert!(!top(notes.join("out"), Some(&notes)) && !top(outside, Some(&notes)));
+        assert!(!top(notes.join("projects"), None));
     }
 
     #[test]
