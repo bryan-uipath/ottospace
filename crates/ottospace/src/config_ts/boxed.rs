@@ -52,8 +52,9 @@ fn said(bun: &Path, text: &str) -> Result<Registered, String> {
     let Said::Registered(all) = answered(&said, &ended, &dir)? else {
         return Err("it gave rows, not what it registers".into());
     };
-    let more = all.commands.len() + all.sections.len() + all.statuses.len() + all.tags.len();
-    if more > 0 || all.layers.iter().any(|own| own.repo.is_some()) {
+    // Whatever else there is to register, a kind to come too.
+    let layers = Registered { layers: all.layers.clone(), lines: all.lines.clone(), ..Registered::default() };
+    if all != layers || all.layers.iter().any(|own| own.repo.is_some()) {
         return Err("a repository's config.ts gives city layers of its own alone for now".into());
     }
     Ok(all)

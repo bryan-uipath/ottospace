@@ -294,6 +294,9 @@ pub enum Refused {
     NotApproved,
     /// Too many of its requests run.
     Busy,
+    /// `files.write`: the file is not as it was read, or has text in Taloplex that is not saved. None of an app's.
+    Changed,
+    Unsaved,
 }
 
 impl Refused {
@@ -311,6 +314,8 @@ impl Refused {
             Refused::Unavailable => "unavailable",
             Refused::NotApproved => "not_approved",
             Refused::Busy => "busy",
+            Refused::Changed => "changed",
+            Refused::Unsaved => "unsaved",
         }
     }
 }

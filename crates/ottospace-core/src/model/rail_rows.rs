@@ -12,7 +12,7 @@ pub(super) struct Rows {
     /// The keyboard came by them: Esc in the diff goes back to them.
     pub(super) back: bool,
     /// The row it was on last, as what a click on it does: `Step::File` or `Step::Folder`.
-    at: Option<Step>,
+    pub(super) at: Option<Step>,
 }
 
 impl Model {
@@ -73,6 +73,10 @@ impl Model {
 
     /// Esc in its diff, back to the row it was opened from; none: Esc is not theirs.
     pub fn rail_escape(&self) -> Option<Act> {
+        // From a commit of the history, back to it.
+        if self.rail_past().is_some() && (self.rail_keys() || self.rail_rows_keys()) {
+            return Some(Act::Review(Step::Commit { id: None }));
+        }
         let back = self.rail_keys() && self.side_rail.reading.rows.back;
         back.then_some(Act::Review(Step::Rows { on: true }))
     }
@@ -101,6 +105,10 @@ impl Model {
 
     /// `j` or `k`: the next row down or up, over the groups' headings; at an end, it stays.
     pub(super) fn rail_row_move(&mut self, down: bool) {
+        if let Some(at) = self.rail_history_row() {
+            self.side_rail.reading.rows.at = self.rail_history_step(at, Some(down));
+            return;
+        }
         let lines = self.rail_lines();
         let Some(at) = self.rail_row(&lines) else { return };
         let row = |line: &Line| self.rail_row_of(line);
@@ -127,10 +135,14 @@ impl Model {
     /// ↵: as a click on the row, but Esc comes back to it.
     pub(super) fn rail_row_open(&mut self, effects: &mut Vec<Effect>) {
         let lines = self.rail_lines();
-        let Some(row) = self.rail_row(&lines).and_then(|at| self.rail_row_of(&lines[at])) else { return };
+        let row = match self.rail_history_row() {
+            Some(at) => self.rail_history_step(at, None),
+            None => self.rail_row(&lines).and_then(|at| self.rail_row_of(&lines[at])),
+        };
+        let Some(row) = row else { return };
         self.rail_step(row.clone(), effects);
         let rows = &mut self.side_rail.reading.rows;
-        rows.back |= matches!(row, Step::File { .. } | Step::Brief);
+        rows.back |= matches!(row, Step::File { .. } | Step::Brief | Step::Commit { .. });
         rows.at = Some(row);
     }
 }

@@ -1,5 +1,5 @@
 // Runs `config.ts` beside it, then the command whose title it is given, if any, or with `rows` after it the section's
-// `rows`, told what `asked.json` says is unfolded, with `item` the status item of that id, with `tags` that list of tags, with `context` what lists say of the tags in `asked.json`, or with `pins`, a folder and its repository's name the city layer's `pins` or `heat`,
+// `rows`, told what `asked.json` says is unfolded, with `press` what `asked.json` names of its `run`, with `item` the status item of that id, with `tags` that list of tags, with `context` what lists say of the tags in `asked.json`, or with `pins`, a folder and its repository's name the city layer's `pins` or `heat`,
 // its button named after them run first.
 // Says what the file registered, the rows, the item, the tags, the pins, or what failed, in `said.json`.
 import { readFileSync, writeFileSync } from "node:fs";
@@ -17,6 +17,7 @@ import {
   checkedItem,
   checkedTags,
   contextOf,
+  failed,
   idle,
   layers,
   lines,
@@ -38,6 +39,7 @@ type Said =
       lines: Placed[];
     }
   | { rows: ReturnType<typeof checked> }
+  | { pressed: true }
   | { item: Item | null }
   | { tagged: Tag[] }
   | { contexts: { text?: string; error?: string }[] }
@@ -53,12 +55,8 @@ function end(said: Said): never {
   process.exit(0);
 }
 
-function fail(thrown: any): never {
-  // A file that does not parse throws its messages together, each with its place.
-  const first = thrown instanceof AggregateError ? thrown.errors[0] : thrown;
-  // Where it threw: the innermost frame in config.ts.
-  const frame = /config\.ts:(\d+)/.exec(String(first?.stack))?.[1];
-  end({ error: String(first?.message ?? first), line: first?.position?.line ?? (frame && Number(frame)) });
+function fail(thrown: unknown): never {
+  end(failed(thrown));
 }
 
 // What nothing awaits fails the command too.
@@ -80,9 +78,17 @@ try {
     if (!chosen) throw new Error("config.ts did not register it this time");
     const unfolded: string[] = JSON.parse(readFileSync(`${import.meta.dir}/asked.json`, "utf8"));
     begin();
-    const said = checked(await chosen.rows({ unfolded }));
+    const said = checked(await chosen.rows({ unfolded }), chosen.run);
     await idle();
     end({ rows: said });
+  } else if (reads === "press") {
+    const { run, with: given } = JSON.parse(readFileSync(`${import.meta.dir}/asked.json`, "utf8"));
+    const chosen = Object.entries(sections.find((section) => section.title === title)?.run ?? {}).find(([name]) => name === run)?.[1];
+    if (!chosen) throw new Error(`config.ts did not register its "${run}" this time`);
+    begin();
+    await chosen(...given);
+    await idle();
+    end({ pressed: true });
   } else if (reads === "tags") {
     const chosen = tagLists.find((list) => list.title === title);
     if (!chosen) throw new Error("config.ts did not register it this time");

@@ -6,8 +6,7 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-use super::own_status::every;
-use super::{Effect, Model};
+use super::{Effect, Model, own_status};
 use crate::ax::truncate;
 use crate::layout::Axis;
 use crate::spoken::one_line;
@@ -39,6 +38,9 @@ pub struct Placed {
     pub of: Of,
     pub id: String,
     pub line: u32,
+    /// Another file of Taloplex's own, if not `config.builtins.ts`.
+    #[serde(default)]
+    pub file: Option<String>,
 }
 
 /// How its last run went: its end and how long it took (ms), and why it failed.
@@ -52,6 +54,8 @@ pub struct Last {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
     On,
+    /// A status item called as what it shows changes.
+    Live,
     /// A status item the user has not let run yet.
     Waits,
     /// One of ours whose title the user's own has.
@@ -67,6 +71,7 @@ pub struct Row {
     /// What sets it off, e.g. "every 5m".
     pub when: String,
     pub line: Option<u32>,
+    pub file: Option<String>,
     pub last: Option<Last>,
 }
 
@@ -79,14 +84,20 @@ impl Row {
             Of::Status => "Status bar item",
             Of::Layer => "City layer",
         };
-        let file = if self.what.built_in { "config.builtins.ts" } else { "config.ts" };
+        let file = self.file();
         let line = self.line.map(|line| format!(":{line}")).unwrap_or_default();
         format!("{of}, {} · {file}{line}", self.when)
     }
 
+    /// The name of its source: `~/.ottospace/config.ts`, or one of Taloplex's own.
+    fn file(&self) -> &str {
+        let ours = || self.file.as_deref().filter(|name| !name.contains('/')).unwrap_or("config.builtins.ts");
+        if self.what.built_in { ours() } else { "config.ts" }
+    }
+
     /// Why its last run failed, for one that still runs.
     pub fn failed(&self) -> Option<&str> {
-        self.last.as_ref().filter(|_| self.state == State::On)?.failed.as_deref()
+        self.last.as_ref().filter(|_| matches!(self.state, State::On | State::Live))?.failed.as_deref()
     }
 
     /// At its end: how it stands, `at` saying a time of day, e.g. "12:04, 0.4 s".
@@ -94,6 +105,8 @@ impl Row {
         match (self.state, &self.last) {
             (State::Waits, _) => "waits for your click in the bar".into(),
             (State::Replaced, _) => "replaced by yours".into(),
+            (State::Live, Some(Last { failed: Some(_), .. })) => "live, failed".into(),
+            (State::Live, _) => "live".into(),
             (State::On, None) => "not run yet".into(),
             (State::On, Some(last)) => {
                 let failed = if last.failed.is_some() { "failed " } else { "" };
@@ -112,9 +125,10 @@ impl Model {
         for (all, built_in) in theirs.map(|all| (all, false)).into_iter().chain([(ours, true)]) {
             let mut add = |of, id: &str, title: &str, when: String, state| {
                 let what = What { of, built_in, id: id.into() };
-                let line = all.lines.iter().find(|placed| placed.of == of && placed.id == id).map(|placed| placed.line);
+                let placed = all.lines.iter().find(|placed| placed.of == of && placed.id == id);
+                let (line, file) = (placed.map(|placed| placed.line), placed.and_then(|placed| placed.file.clone()));
                 let last = self.config_ts_ends.get(&what).cloned();
-                rows.push(Row { what, title: title.into(), state, when, line, last });
+                rows.push(Row { what, title: title.into(), state, when, line, file, last });
             };
             let replaced = |yes: bool| if built_in && yes { State::Replaced } else { State::On };
             for own in &all.commands {
@@ -133,9 +147,23 @@ impl Model {
                 add(Of::Layer, &own.title, &own.title, "while you have it on in a city".into(), state);
             }
             for own in &all.statuses {
-                let state = if self.item_waits(own) { State::Waits } else { State::On };
-                let on = if own.workspace { " and as you switch workspace" } else { "" };
-                add(Of::Status, &own.id, &own.title, format!("{}{on}", every(own.every)), state);
+                let state = match !built_in && self.item_waits(own) {
+                    true => State::Waits,
+                    false if built_in && own_status::replaced(self.config_ts_statuses(), own) => State::Replaced,
+                    false if own.live => State::Live,
+                    false => State::On,
+                };
+                add(Of::Status, &own.id, &own.title, own.when(), state);
+            }
+        }
+        // A live one has no run of its own that ended.
+        for place in self.status_items(0).into_iter().filter(|place| place.own.live) {
+            let row = rows.iter_mut().find(|row| {
+                row.what.of == Of::Status && row.what.built_in == place.built_in && row.what.id == place.own.id
+            });
+            let failed = place.failed.map(String::from);
+            if let Some(row) = row.filter(|_| failed.is_some()) {
+                row.last = Some(Last { at: 0, took: 0, failed });
             }
         }
         rows
@@ -160,7 +188,7 @@ impl Model {
 
     /// Its source, at its line, in the viewer. `folder`: Taloplex's own.
     pub(super) fn what_open(&mut self, row: &Row, folder: &str, effects: &mut Vec<Effect>) {
-        let file = if row.what.built_in { "node_modules/taloplex/config.builtins.ts" } else { "config.ts" };
+        let file = if row.what.built_in { format!("node_modules/taloplex/{}", row.file()) } else { "config.ts".into() };
         // A save that failed left the file another text than the one on: its lines are not these.
         let same = row.what.built_in || self.config_ts_reloads().1;
         // As it is now: a reload while the list was open may have moved it.
@@ -203,8 +231,9 @@ mod tests {
         let hash = Some("a".to_string());
         let items = Allowed::default();
         step(&mut m, Step::Read { file: hash.clone(), on: hash, reloads: true, saved: false, items });
-        let ci = OwnStatus { title: "CI".into(), id: "ci".into(), every: 300_000, chars: 12, workspace: false };
-        let lines = vec![Placed { of: Of::Status, id: "ci".into(), line: 3 }];
+        let ci =
+            OwnStatus { title: "CI".into(), id: "ci".into(), every: 300_000, live: false, chars: 12, workspace: false };
+        let lines = vec![Placed { of: Of::Status, id: "ci".into(), line: 3, file: None }];
         let commands = vec![command("One", Some("cmd-ctrl-shift-y"))];
         let said = Ok(Registered { commands, statuses: vec![ci], lines, ..Registered::default() });
         step(&mut m, Step::Ran { hash: "a".into(), said, taken: vec![] });
@@ -295,8 +324,9 @@ mod tests {
         open(&mut m, Origin::User);
         let (file, on) = (Some("b".to_string()), Some("a".to_string()));
         step(&mut m, Step::Read { file, on, reloads: true, saved: true, items: Allowed::default() });
-        let ci = OwnStatus { title: "CI".into(), id: "ci".into(), every: 300_000, chars: 12, workspace: false };
-        let lines = vec![Placed { of: Of::Status, id: "ci".into(), line: 30 }];
+        let ci =
+            OwnStatus { title: "CI".into(), id: "ci".into(), every: 300_000, live: false, chars: 12, workspace: false };
+        let lines = vec![Placed { of: Of::Status, id: "ci".into(), line: 30, file: None }];
         let commands = vec![command("One", None)];
         let said = Ok(Registered { commands, statuses: vec![ci], lines, ..Registered::default() });
         step(&mut m, Step::Tried { hash: "b".into(), said, taken: vec![] });

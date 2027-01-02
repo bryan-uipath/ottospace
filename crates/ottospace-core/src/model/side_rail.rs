@@ -113,6 +113,10 @@ pub enum Act {
     /// The commits of `root`'s change were read (`Model::rail_commits_asked`), for its ask `asking`; none: git could
     /// not. The shell's.
     Commits { root: String, asking: u64, commits: Option<Vec<crate::review::Commit>>, cut: bool, by_pr: bool },
+    /// The history was read (`Model::rail_history_asked`); none: git could not. The shell's.
+    History { of: super::rail_history::Asked, found: Option<super::rail_history::Found> },
+    /// The end of its list is in sight. The shell's.
+    HistoryMore,
     /// Task `task`'s machine was looked at (`Model::look_asked`): the commit its worktree is at, here now, and the one
     /// its change is from; or why not. The shell's.
     Looked { task: crate::tasks::TaskId, look: Result<(String, Option<String>), String> },
@@ -618,6 +622,8 @@ impl Model {
             | Act::Read { .. }
             | Act::Local { .. }
             | Act::Commits { .. }
+            | Act::History { .. }
+            | Act::HistoryMore
             | Act::Looked { .. }
             | Act::Linked { .. }
             | Act::Counted { .. } => (origin != Origin::System).then_some(SHELLS_ALONE),
@@ -673,6 +679,8 @@ impl Model {
             Act::Commits { root, asking, commits, cut, by_pr } => {
                 self.rail_commits_read(&root, asking, commits, cut, by_pr)
             }
+            Act::History { of, found } => self.rail_history_read(of, found),
+            Act::HistoryMore => self.rail_history_more(),
             Act::Looked { task, look } => self.looked(task, look),
             Act::Linked { of, change, links } => self.rail_linked(&of, change, links),
             Act::Counted { path, lines } => self.rail_counted(path, lines),

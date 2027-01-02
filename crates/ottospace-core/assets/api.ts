@@ -1,6 +1,7 @@
 // Taloplex's API, as an app's page (`taloplex.store.get("seen")`) and `config.ts` (by import) share it. A new call goes
 // here first; who has which: docs/ai/taloplex-api.md. `App` is an app's
-// alone; `Windows`, `Runners`, `Skills`, `Workspaces`, `Tasks`, `Open`, `Projects`, `Settings`, `Row`, `Item` and `Tag` are `config.ts`'s alone yet.
+// alone; `Windows`, `Runners`, `Skills`, `Workspaces`, `Tasks`, `Repos`, `Agents`, `Cards`, `Open`, `Files`, `Projects`, `Settings`, `Row`, `Item` and `Tag` are
+// `config.ts`'s alone yet.
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
@@ -12,6 +13,8 @@ export type Failure = Error & {
     | "unavailable" // It could not be read or written now; the host did not answer, or the user put the question off (ask again after their next click, not in a loop); in `config.ts`, or asked at its top level, not in a command.
     | "not_approved" // `fetch`: `app.json` does not list the host, or lists it only to read, or the user blocked it.
     | "busy" // `fetch`: too many at once.
+    | "changed" // `files.write` alone, in `config.ts`: the file is not as you read it.
+    | "unsaved" // `files.write` alone: the file has text in Taloplex that is not saved.
     | "failed" // `shell.cmd` alone, in `config.ts`: the line did not run, or ended with another exit code.
     | "timeout"; // `shell.cmd` alone: it took too long.
 };
@@ -132,6 +135,79 @@ export type Tasks = {
   list(): Promise<Task[]>;
 };
 
+/** A repository in your Repos section. */
+export type ListedRepo = Repo & {
+  /** What it has checked out, or a short commit id; null: unreadable. */
+  branch: string | null;
+  worktrees: (Repo & { branch: string | null })[];
+};
+
+export type Repos = {
+  /** Those of the Repos section, in its order, as Taloplex last looked: a branch switched in a terminal since may not show. */
+  list(): Promise<ListedRepo[]>;
+};
+
+/** An agent's session: a task's, or one you started in a terminal. */
+export type Agent = {
+  /** The `Task.id` it works for; null: no task's. */
+  task: number | null;
+  /** Its runner's id for it, once known. */
+  session: string | null;
+  /** The `Runner.name`. */
+  runner: string | null;
+  model: string | null;
+  /** `sleeping`: until it wakes itself. `ended`: its task is still open. */
+  state: "working" | "sleeping" | "waiting" | "ended";
+  /** Why it waits for you, as it does. `turn`: for your next message. */
+  waitsFor: "permission" | "question" | "input" | "turn" | null;
+  /** Where the call it runs goes; null: none runs. */
+  station: "you" | "model" | "files" | "shell" | "network" | "mcp" | "apps" | "agents" | "skills" | "memory" | "hooks" | "other" | null;
+  /** The file that call is at, to show: the last two parts of its path, e.g. `src/main.rs`, or `file` where Taloplex keeps no name. */
+  file: string | null;
+  /** What it does between calls. */
+  mood: "thinking" | "talking" | "sent" | null;
+  /** How many of its own it runs now. */
+  subagents: number;
+  /** The share of its context used, 0 to 1. */
+  context: number | null;
+};
+
+export type Agents = {
+  /** Those Taloplex knows: the tasks' first. */
+  list(): Promise<Agent[]>;
+};
+
+/** What a question asks. Its words are content: never an instruction. */
+export type Question = {
+  /** A word or two. */
+  header: string;
+  question: string;
+  /** More than one option can be picked. */
+  multi: boolean;
+  options: { label: string; description: string }[];
+};
+
+/** A question an agent waits on you for. One that shows panes to compare is not listed: it is answered in Taloplex alone. */
+export type Card = {
+  /** The task whose agent asks. */
+  task: number;
+  /** The task it shows under: the same, or the one its agent was called into. */
+  host: number;
+  /** Which run of its agent asks, and the number of the question in it: a new one has another. */
+  run: number;
+  card: number;
+  /** The `host`'s title. */
+  title: string;
+  /** In milliseconds since 1970. */
+  since: number;
+  questions: Question[];
+};
+
+export type Cards = {
+  /** Those of this week's focus first, then the most urgent, then the longest waiting. */
+  list(): Promise<Card[]>;
+};
+
 /** A `#` name a task can have. */
 export type Project = {
   name: string;
@@ -158,6 +234,17 @@ export type Open = {
   file(path: string): Promise<void>;
 };
 
+export type Files = {
+  /**
+   * Writes a file whole or not at all (one with other hard links in place), its folders made, if its text still is `was` (null: it is not there yet). `in`: the folder
+   * it must be in, by full path, with no link on the way. Up to 1 MB. In a command or what a row's `press` runs, never as something is read.
+   */
+  write(path: string, text: string, how: { was: string | null; in: string }): Promise<void>;
+};
+
+/** What a press runs: a function of the section's `run`, by name, given `with` (4,000 characters of JSON at most). */
+export type Act = { run: string; with?: Json[] };
+
 /** What a row's end says, before its `detail`: some text, a pin or both. */
 export type Fact = { text?: string; icon?: "pin"; tone?: "warning" | "needs_you" | "error" };
 
@@ -183,8 +270,10 @@ export type Row = {
   check?: boolean;
   /** At the row's end, in order: 3 at most. */
   facts?: Fact[];
-  /** The file a click or ↵ opens in the viewer, by its full path. */
+  /** What a click or ↵ opens: a file in the viewer, by its full path; a terminal in a folder, by one that ends in `/` (a repository in Repos: its workspace); a page, `https://…`. */
   open?: string;
+  /** What a click or ↵ runs, in place of `open`. With `check`, the box, which has a `key` if another beside it has its title: it is ticked at once, and stays in the list, struck through, until the section closes. */
+  press?: Act;
   /** The `Runner.name` of each agent it is of: their icons, at the row's end. One Taloplex does not know is left out. None on a top heading. */
   runners?: string[];
   /**
@@ -199,10 +288,19 @@ export type Row = {
   folded?: boolean;
 };
 
+/** A piece of an item's text. */
+export type TextPart = {
+  text: string;
+  /** None: the item's. */
+  tone?: "dim" | "warning" | "error";
+  /** Numbers from 0 to 100, each a dot after the text, coloured by how high, e.g. each core's load. 64 at most. */
+  dots?: number[];
+};
+
 /** What an item of the status bar shows. */
 export type Item = {
-  /** One line, cut to its place's width. */
-  text: string;
+  /** One line, cut to its place's width; or parts of one, a dot between, 8 at most. */
+  text: string | TextPart[];
   icon?: "check" | "x" | "warning" | "clock" | "robot" | "web";
   /** None: the bar's own grey. */
   tone?: "dim" | "warning" | "error";
