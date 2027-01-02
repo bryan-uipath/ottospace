@@ -242,7 +242,7 @@ function todosIn(text: string): Todo[] {
     const head = heading(line);
     if (head !== null) [under, over] = [/^todos?$/i.test(head.replace(/[^\p{L}\p{N}]/gu, "")) ? "" : head, head];
     const [, mark, words] = BOX.exec(line) ?? [];
-    return words?.trim() ? [{ id: hashed(`${over}\n${words.trim()}`), words: words.trim().slice(0, 500), under, line: at, done: mark !== " " }] : [];
+    return words?.trim() ? [{ id: hashed(`${over}\n${words.trim()}`), words: words.trim(), under, line: at, done: mark !== " " }] : [];
   });
 }
 
@@ -270,7 +270,8 @@ function todos(dir: string, note: string): Map<string, Row[]> {
   const alike = Map.groupBy(all, ({ id }) => id);
   const seen = new Map<string, number>();
   const rows = all.flatMap((todo) => {
-    const { id, words, under, line, done } = todo;
+    const { id, under, line, done } = todo;
+    const words = todo.words.slice(0, 500);
     // One of several of its words is known by its turn, ticked ones too.
     const name = `${under}\n${words}`;
     const turn = (seen.get(name) ?? 0) + 1;
@@ -283,7 +284,8 @@ function todos(dir: string, note: string): Map<string, Row[]> {
         title: words, key: `${name}\n${turn}`, check: false, press: { run: "tick", with: [at] },
         actions: [
           newTask("Start a task…", { text: words }),
-          { title: "Edit…", press: { run: "reword", with: [at] }, input: { hint: "To do", text: words } },
+          // One that does not fit the line being typed would lose its end.
+          ...(todo.words === words ? [{ title: "Edit…", press: { run: "reword", with: [at] }, input: { hint: "To do", text: words } }] : []),
         ],
       },
     }];
@@ -311,17 +313,23 @@ async function change({ note, line, id, alike }: Ticked, to: (line: string, todo
   if (!todo) throw new Error("That to-do is not where it was in your note: try again");
   const lines = was.split("\n");
   lines[todo.line] = to(lines[todo.line], todo);
-  const text = lines.join("\n");
+  const text = fits(lines.join("\n"));
   if (text !== was) await files.write(realpathSync(note), text, { was, in: realpathSync(dir) });
+}
+
+/** One grown over what is read would show no to-do at all. */
+function fits(text: string): string {
+  if (Buffer.byteLength(text) > NOTE_BYTES) throw new Error("Your to-do note would be over 256 KB");
+  return text;
 }
 
 /** Ticks a to-do, or unticks it. */
 const tick = (at: Ticked, done: boolean) =>
   change(at, (line, todo) => (todo.done === done ? line : line.replace(/\[[ xX]\]/, done ? "[x]" : "[ ]")));
 
-/** Gives a to-do other words. */
+/** Gives a to-do other words; typed on one line, each run of spaces is one. */
 const reword = (at: Ticked, words: string) =>
-  change(at, (line) => line.replace(/^(\s*\S+[ \t]+\[[ xX]\][ \t]+).*?([ \t]*\r?)$/, (_, before: string, after: string) => before + words + after));
+  change(at, (line, todo) => todo.words.replace(/\s+/g, " ") === words ? line : line.replace(/^(\s*\S+[ \t]+\[[ xX]\][ \t]+).*?([ \t]*\r?)$/, (_, before: string, after: string) => before + words + after));
 
 /** `text` with a new to-do after the last line under its to-do heading, which is made if there is none. */
 function withTodo(text: string, words: string): string {
@@ -346,7 +354,7 @@ async function add(words: string): Promise<void> {
   const dir = await notesDir();
   const note = todoNote(dir, (await settings.get("todo_note")) ?? "todo.md");
   const was = noteText(dir, note);
-  const text = withTodo(was ?? "", words);
+  const text = fits(withTodo(was ?? "", words));
   if (todosIn(text).length === todosIn(was ?? "").length) throw new Error("A code block in your to-do note is not closed: a to-do there is code");
   await files.write(was === null ? realOf(dir, note) : realpathSync(note), text, { was, in: realpathSync(dir) });
 }
@@ -521,7 +529,7 @@ section("Projects (config.ts)", {
       const waiting = tasks.some(({ group }) => group === "needs_you");
       const facts: (Fact | false)[] = [
         pinned && { icon: "pin" },
-        !!priority && !(waiting && date?.near) && { text: `P${priority}` },
+        !!priority && !(tasks.length > 0 && date?.near) && { text: `P${priority}` },
         !!date?.near && { text: date.text, tone: date.tone },
         // What is in flight; else any date.
         tasks.length > 0 ? { text: inFlight(tasks.map(({ group }) => group)), tone: waiting ? "needs_you" : undefined }
@@ -561,7 +569,7 @@ section("Projects (config.ts)", {
     });
     const some = all.length + areas.length + resources.length > 0;
     return [
-      { title: "To do", rows: dos, actions: [NEW_TODO, ...(note ? [{ title: "Open its note", icon: "file" as const, open: note }] : [])] },
+      { title: "To do", rows: dos, actions: [...(note ? [{ title: "Open its note", icon: "file" as const, open: note }] : []), NEW_TODO] },
       { title: "Active", rows: all.filter(active).map(withTasks), actions: [NEW_PROJECT] },
       closed("Quiet", all.filter((note) => !active(note)), withTasks),
       { title: "Areas", rows: areas.map(withTasks), actions: [NEW_AREA] },

@@ -96,13 +96,16 @@ pub enum InlineInput {
     /// (`model::own_sections`). The user's alone; its words are never in the state.
     Own {
         #[serde(skip)]
-        id: u16,
+        of: crate::model::own_sections::Of,
         #[serde(skip)]
         key: Option<String>,
         #[serde(skip)]
         offer: crate::model::own_sections::Offer,
         #[serde(skip)]
         text: crate::edit::Field,
+        /// Lines that failed while this one was typed: each is next after it.
+        #[serde(skip)]
+        left: Vec<String>,
     },
     /// A new app's, routine's or agent's name is being typed, over its box (`Model::compose_name`). The user's alone; its words are never
     /// in the state.

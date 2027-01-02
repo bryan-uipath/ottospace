@@ -229,10 +229,10 @@ pub struct Shown<'a> {
     pub built_in: bool,
 }
 
-/// What a read is of: another one is due when any of it changes.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Of {
-    id: u16,
+/// What a read is of: another one is due when any of it changes. A line being typed is of it too.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Of {
+    pub id: u16,
     hash: Option<String>,
     folder: Option<String>,
 }
@@ -279,7 +279,7 @@ struct Press {
     done: Option<bool>,
     act: Act,
     /// The field its last argument was typed in, and that line: it comes back if the run fails.
-    typed: Option<(InlineInput, String)>,
+    typed: Option<InlineInput>,
 }
 
 #[derive(Debug, Default)]
@@ -588,7 +588,7 @@ impl Model {
     /// The line being typed for the row `key` of the section, or with none for the section: what its empty field says.
     pub fn own_typing(&self, of: u16, at: Option<&str>) -> Option<&str> {
         match &self.inline_input {
-            Some(InlineInput::Own { id, key, offer, .. }) if *id == of && key.as_deref() == at => {
+            Some(InlineInput::Own { of: typed, key, offer, .. }) if typed.id == of && key.as_deref() == at => {
                 offer.input.as_ref().map(|input| input.hint.as_str())
             }
             _ => None,
@@ -601,13 +601,17 @@ impl Model {
             Some(Section::Own(id)) => self.own_section(id)?,
             _ => self.own_sections().into_iter().find(|own| own.built_in && self.own_held(own.id).is_none())?,
         };
-        let hash = match own.built_in {
-            true => None,
-            // A text that has not said yet what it registers is not asked for rows.
-            false if self.config_ts_pending() => return None,
-            false => self.config_ts.on.clone(),
-        };
-        Some(Of { id: own.id, hash, folder: self.workspace_folder().map(String::from) })
+        // A text that has not said yet what it registers is not asked for rows.
+        if !own.built_in && self.config_ts_pending() {
+            return None;
+        }
+        self.own_now(own.id)
+    }
+
+    /// The section with the text and the workspace it is of now.
+    pub(crate) fn own_now(&self, id: u16) -> Option<Of> {
+        let hash = self.config_ts.on.clone().filter(|_| self.own_section(id).is_some_and(|own| !own.built_in));
+        self.own_section(id).map(|_| Of { id, hash, folder: self.workspace_folder().map(String::from) })
     }
 
     /// Whether a section is read now: the open one as it is `opened`, as its text or the workspace changes, as the user
@@ -663,7 +667,7 @@ impl Model {
                     return self.own_type(id, key, offer, effects);
                 }
                 match (offer.press, offer.open) {
-                    (Some(act), _) => self.own_run(id, key, act, None, effects),
+                    (Some(act), _) => self.own_queue(id, key, None, act, None, effects),
                     (None, Some(open)) => self.own_go(open, axis, effects),
                     _ => {}
                 }
@@ -769,34 +773,20 @@ impl Model {
     }
 
     /// Runs `act` for the row `key`, or the section, after the presses before it; a call of Taloplex's at once.
-    fn own_run(
-        &mut self,
-        id: u16,
-        key: Option<String>,
-        act: Act,
-        typed: Option<(InlineInput, String)>,
-        effects: &mut Vec<Effect>,
-    ) {
-        self.own_queue(id, key, None, act, typed, effects);
-    }
-
     fn own_queue(
         &mut self,
         id: u16,
         key: Option<String>,
         was: Option<bool>,
         act: Act,
-        typed: Option<(InlineInput, String)>,
+        typed: Option<InlineInput>,
         effects: &mut Vec<Effect>,
     ) {
         if let Some(call) = act.call {
             return self.own_call(call, &act.with, effects);
         }
         // The section's own are of the text on now; a row's of the one that gave it, the same (`own_fresh`).
-        let Some(hash) = self.own_section(id).map(|own| self.config_ts.on.clone().filter(|_| !own.built_in)) else {
-            return;
-        };
-        let folder = self.workspace_folder().map(String::from);
+        let Some(Of { hash, folder, .. }) = self.own_now(id) else { return };
         // What a read that runs says is from before.
         self.own.asked.take_if(|asked| asked.of.id == id);
         self.own.presses.push_back(Press { id, hash, folder, key, was, done: was.map(|done| !done), act, typed });
@@ -822,7 +812,7 @@ impl Model {
                     self.open_box(text, false, effects);
                 }
                 if let Some(project) = of("project") {
-                    self.group_new_task(super::TasksView::Project, Some(project), effects);
+                    self.tag_new_task(&project);
                 }
             }
         }
@@ -844,44 +834,60 @@ impl Model {
     /// The line `offer` asks for is typed in the list: for the row `key` in its place, for a heading or the section over the rows.
     fn own_type(&mut self, id: u16, key: Option<String>, offer: Offer, effects: &mut Vec<Effect>) {
         self.name_over_talk(effects);
-        if self.inline_may_start() {
+        if self.inline_may_start()
+            && let Some(of) = self.own_now(id)
+        {
             let text = Field::new(offer.input.as_ref().map_or("", |input| &input.text), TYPED);
-            self.inline_input = Some(InlineInput::Own { id, key, offer, text });
+            self.inline_input = Some(InlineInput::Own { of, key, offer, text, left: vec![] });
         }
     }
 
     /// ↵ on it: its action runs with the line. An empty one ends the typing.
     pub(crate) fn own_typed(&mut self, effects: &mut Vec<Effect>) {
-        let Some(InlineInput::Own { id, key, offer, text }) = self.inline_input.take() else { return };
+        let Some(InlineInput::Own { of, key, offer, text, mut left }) = self.inline_input.take() else { return };
         let line = one_line(text.text()).trim().to_string();
         let Some(mut act) = offer.press.clone().filter(|_| !line.is_empty()) else { return };
         act.with.push(line.clone().into());
-        let field = |text| InlineInput::Own { id, key: key.clone(), offer: offer.clone(), text };
-        self.inline_input = offer.input.as_ref().is_some_and(|input| input.again).then(|| field(Field::new("", TYPED)));
-        let from = field(Field::default());
-        self.own_run(id, key, act, Some((from, line)), effects);
-    }
-
-    /// The run of a typed line failed: the line is there to change, where nothing else is typed since.
-    fn own_untyped(&mut self, typed: Option<(InlineInput, String)>) {
-        let Some((InlineInput::Own { id, key, offer, .. }, line)) = typed else { return };
-        let free = match &self.inline_input {
-            None => matches!(self.mode(), super::Mode::Normal | super::Mode::List),
-            Some(InlineInput::Own { text, id: of, .. }) => *of == id && text.text().is_empty(),
-            Some(_) => false,
+        let id = of.id;
+        let field = |line: &str, left| InlineInput::Own {
+            of: of.clone(),
+            key: key.clone(),
+            offer: offer.clone(),
+            text: Field::new(line, TYPED),
+            left,
         };
-        if free && self.sidebar() == Some(Section::Own(id)) {
-            let text = Field::new(&line, TYPED);
-            self.inline_input = Some(InlineInput::Own { id, key, offer, text });
-            self.own_settle_typing();
-        }
+        let from = field(&line, vec![]);
+        // One that failed meanwhile is next, else an empty one.
+        let next = if left.is_empty() { None } else { Some(left.remove(0)) };
+        let again = next.is_some() || offer.input.as_ref().is_some_and(|input| input.again);
+        self.inline_input = again.then(|| field(&next.unwrap_or_default(), left));
+        self.own_queue(id, key, None, act, Some(from), effects);
     }
 
-    /// The line typed for a row that went, or in a section that closed, ends.
+    /// The run of a typed line failed: the line is there to change; where another is typed for the same by now, after that one.
+    fn own_untyped(&mut self, typed: Option<InlineInput>) {
+        let Some(InlineInput::Own { of: was, key: at, offer: for_, text: line, .. }) = &typed else { return };
+        let free = matches!(self.mode(), super::Mode::Normal | super::Mode::List);
+        match &mut self.inline_input {
+            Some(InlineInput::Own { of, key, offer, text, left }) if !text.text().is_empty() => {
+                if (&*of, &*key, &*offer) == (was, at, for_) {
+                    left.push(line.text().to_string());
+                }
+                return;
+            }
+            None if !free => return,
+            None | Some(InlineInput::Own { .. }) => {}
+            Some(_) => return,
+        }
+        self.inline_input = typed;
+        self.own_settle_typing();
+    }
+
+    /// The line typed for a row that went, in a section that closed, or of another text or workspace, ends.
     fn own_settle_typing(&mut self) {
-        let Some(InlineInput::Own { id, key, .. }) = &self.inline_input else { return };
-        let there = key.as_ref().is_none_or(|key| self.own_lines(*id).iter().any(|line| line.key == *key));
-        if self.sidebar() != Some(Section::Own(*id)) || !there {
+        let Some(InlineInput::Own { of, key, .. }) = &self.inline_input else { return };
+        let there = key.as_ref().is_none_or(|key| self.own_lines(of.id).iter().any(|line| line.key == *key));
+        if self.sidebar() != Some(Section::Own(of.id)) || self.own_now(of.id).as_ref() != Some(of) || !there {
             self.inline_input = None;
         }
     }
@@ -1538,6 +1544,7 @@ mod tests {
         assert_eq!((m.own_typing(0, Some(&head)), m.own_typing(0, None)), (Some("To do"), None));
         assert!(m.refusal(&Action::InlineSubmit, Origin::Socket).is_some());
         assert!(!serde_json::to_string(&m.inline_input).unwrap().contains("To do"));
+        assert!(m.field_hidden(), "never in the state");
         type_in(&mut m, " milk ");
         assert_eq!(ran(&user(&mut m, Action::InlineSubmit)), r#"add["n","milk"]"#);
         assert_eq!(typed(&m).as_deref(), Some(""), "the next one");
@@ -1549,6 +1556,9 @@ mod tests {
         step(&mut m, Step::Pressed { said: Err("no".into()) });
         assert_eq!(typed(&m).as_deref(), Some("eggs"));
         user(&mut m, Action::InlineSubmit);
+        assert_eq!(typed(&m).as_deref(), Some("milk"), "the one that failed is next");
+        user(&mut m, Action::InlineSubmit);
+        step(&mut m, Step::Pressed { said: Ok(()) });
         step(&mut m, Step::Pressed { said: Ok(()) });
         assert!(user(&mut m, Action::InlineSubmit).is_empty() && m.inline_input.is_none(), "an empty one ends it");
         // One that is not `again` ends; a folded row opens once what was made in it is there.
@@ -1565,6 +1575,12 @@ mod tests {
         assert_eq!(m.own_lines(0).len(), 3);
         step(&mut m, Step::Pressed { said: Ok(()) });
         assert_eq!(m.own_lines(0).len(), 4, "open");
+        // The text that gave it is another by now: ↵ would run what was not offered.
+        user(&mut m, new.clone());
+        m.config_ts.on = Some("b".into());
+        user(&mut m, Action::FieldEdit { edit: crate::edit::Edit::Insert("x".into()) });
+        assert!(m.inline_input.is_none());
+        m.config_ts.on = Some("a".into());
         // The section closes, or the row goes: the typing ends.
         user(&mut m, new.clone());
         open(&mut m, 0);

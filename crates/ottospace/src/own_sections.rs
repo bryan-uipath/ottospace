@@ -103,7 +103,7 @@ impl Workspace {
     }
 
     /// What the row at `at` offers, at its end on hover: the first two with an icon, then its ⋯. None: nothing.
-    fn own_words(&self, line: &Line, at: usize, cx: &mut Context<Self>) -> Option<gpui::Div> {
+    fn own_words(&self, id: u16, line: &Line, at: usize, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let menu = self.model.own_menu(Some(line.key.clone()))?;
         let open = self.model.row_menu_of() == Some(&menu);
         let shown = self.model.list == Some(at) || self.model.sneak.is_some() || open;
@@ -115,11 +115,14 @@ impl Workspace {
             Some((nth, icon, offer.title.clone()))
         });
         let icons: Vec<_> = icons.take(2).collect();
-        let all = icons.len() == line.actions.len();
+        // A menu by a right click is placed by the row's own control, which one that opens nothing has not.
+        let all = icons.len() == line.actions.len() && (line.count.is_some() || self.model.own_opens(id, line));
         let icons = icons.into_iter().map(|(nth, icon, title)| {
-            let act = Step::RowAct { key: Some(line.key.clone()), at: nth as u8, axis: Axis::Right };
+            let key = Some(line.key.clone());
             let click = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
-                this.row_menu_act(Action::ConfigTs(act.clone()), window, cx)
+                let axis = if window.modifiers().shift { Axis::Down } else { Axis::Right };
+                let act = Step::RowAct { key: key.clone(), at: nth as u8, axis };
+                this.row_menu_act(Action::ConfigTs(act), window, cx)
             };
             self.icon_word(format!("own-act:{at}:{nth}"), (icon, title), click, cx)
         });
@@ -146,7 +149,7 @@ impl Workspace {
         let adds: Vec<_> = (self.model.own_offers(id, None).iter().enumerate().filter(|_| empty.is_some()))
             .map(|(at, offer)| self.empty_add(at, format!("own-empty:{at}"), offer.title.clone(), None, cx))
             .collect();
-        let typed = self.model.own_typing(id, None).map(|hint| self.own_field(hint, cx).mb_2());
+        let typed = self.model.own_typing(id, None).map(|hint| self.own_field(hint, cx).mx_2().mt_2());
         let (mut children, mut rows) = (Vec::new(), Vec::new());
         for (at, line) in lines.iter().enumerate() {
             // A row under no heading, after one with rows: a well of its own.
@@ -161,7 +164,7 @@ impl Workspace {
                     let (name, tip) = ((line.title.clone(), count), line.hover.clone());
                     let fold = Action::GroupFold { group };
                     let heading = self.group_heading(format!("own-group:{at}"), (open, at), name, tip, fold, cx);
-                    let (key, words) = (line.key.clone(), self.own_words(line, at, cx));
+                    let (key, words) = (line.key.clone(), self.own_words(id, line, at, cx));
                     let menu = words.is_some();
                     let heading = heading.group(ROW_GROUP).relative().children(words).when(menu, |heading| {
                         heading.on_mouse_down(
@@ -183,14 +186,11 @@ impl Workspace {
         }
         children.extend(well(rows, 0.));
         let list = div().id("own-section").flex_1().flex().flex_col().p_2().overflow_y_scroll();
-        let list = list
-            .track_scroll(&self.list_scroll)
-            .children(failed)
-            .children(typed)
-            .children(empty)
-            .children(adds)
-            .children(children);
-        self.bars.tracked("own-section", list, &self.list_scroll, theme::RAISED).min_h(px(0.))
+        let list =
+            list.track_scroll(&self.list_scroll).children(failed).children(empty).children(adds).children(children);
+        let list = self.bars.tracked("own-section", list, &self.list_scroll, theme::RAISED).min_h(px(0.));
+        // Over the list, however far that is scrolled.
+        div().flex_1().min_h_0().flex().flex_col().children(typed).child(list)
     }
 
     /// The row at `at` of the lines: one that opens a file, or a heading in a heading, drawn as a machine's repository.
@@ -221,9 +221,9 @@ impl Workspace {
             // The whole title first: the row may cut it. Then what its icons stand for.
             let agents: Vec<_> = line.runners.iter().map(|runner| runner.spec().display).collect();
             let agents = Some(agents.join(", ")).filter(|agents| !agents.is_empty());
-            let tip: Vec<_> = [Some(line.title.clone()), agents, line.hover].into_iter().flatten().collect();
+            let tip: Vec<_> = [Some(line.title.clone()), agents, line.hover.clone()].into_iter().flatten().collect();
             let tip = tip.join("\n");
-            let words = this.own_words(&line, at, cx);
+            let words = this.own_words(id, &line, at, cx);
             // What is at its end gives way to them.
             let hides = words.is_some();
             let hint = line.count.is_none().then(|| this.model.own_typing(id, Some(&line.key))).flatten();

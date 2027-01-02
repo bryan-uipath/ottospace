@@ -1965,6 +1965,16 @@ command(\"Codes\", async () => {{
         let row = listed(&[], "weekly/add.md").unwrap().remove(0).rows.unwrap().remove(0);
         assert_eq!(run(&act(&row.actions, "Edit…"), "ring $& Al".into(), "weekly/add.md", false), Ok(()));
         assert_eq!(says("weekly/add.md"), "# To do\r\n1. [ ] ring $& Al  \r\n");
+        // An Edit that changes nothing leaves the line as it is; one too long to be typed has none.
+        let spaced = "- [ ] two  spaces\n";
+        write("weekly/add.md", &format!("{spaced}- [ ] {}\n", "é".repeat(501)));
+        let rows = listed(&[], "weekly/add.md").unwrap().remove(0).rows.unwrap();
+        assert_eq!(run(&act(&rows[0].actions, "Edit…"), "two spaces".into(), "weekly/add.md", false), Ok(()));
+        assert!(says("weekly/add.md").starts_with(spaced));
+        assert_eq!(rows[1].actions.iter().map(|offer| offer.title.as_str()).collect::<Vec<_>>(), ["Start a task…"]);
+        // One that would not be read after is not written.
+        write("weekly/add.md", &"a\n".repeat(128 * 1024 - 2));
+        assert!(new("milk").unwrap_err().contains("over 256 KB"));
         let typed =
             |actions: &[Offer], title: &str, line: &str| run(&act(actions, title), line.into(), "todo.md", false);
         assert_eq!(typed(&areas.actions, "New area…", "On call: Été"), Ok(()));

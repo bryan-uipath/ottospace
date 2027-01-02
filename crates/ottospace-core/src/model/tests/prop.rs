@@ -6970,8 +6970,8 @@ fn check(m: &Model) -> Result<(), String> {
                 "a note is typed on the board of {routine}, not on show"
             );
         }
-        Some(InlineInput::Own { id, .. }) => {
-            ensure!(m.sidebar() == Some(Section::Own(*id)), "a line is typed for section {id}, which is closed");
+        Some(InlineInput::Own { of, .. }) => {
+            ensure!(m.sidebar() == Some(Section::Own(of.id)), "a line is typed for section {}, which is closed", of.id);
         }
         Some(InlineInput::Name { text }) => {
             ensure!(m.compose_modal() && m.box_names(), "a new thing is named, its box closed");
@@ -9685,8 +9685,8 @@ impl Run {
                 || matches!(&inline_input, Some(InlineInput::Board { pane, routine, .. }) if m.board_in(*pane) != Some(routine.as_str()));
             // A line for a section of `config.ts` goes with its row, or the section (`own_closed`).
             let gone = gone
-                || matches!(&inline_input, Some(InlineInput::Own { id, key, .. }) if m.sidebar() != Some(Section::Own(*id))
-                    || key.as_ref().is_some_and(|key| !m.own_lines(*id).iter().any(|line| line.key == *key)));
+                || matches!(&inline_input, Some(InlineInput::Own { of, key, .. }) if m.sidebar() != Some(Section::Own(of.id)) || m.own_now(of.id).as_ref() != Some(of)
+                    || key.as_ref().is_some_and(|key| !m.own_lines(of.id).iter().any(|line| line.key == *key)));
             // The user's + (or `c`, `r`) ends it too, and starts the typing of a comment (seed 35268).
             let starts = matches!(
                 action,

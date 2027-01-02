@@ -1221,9 +1221,20 @@ impl Model {
             }
             return;
         }
-        if view != TasksView::Project || !self.task_box(effects) {
-            return;
+        if view == TasksView::Project && self.task_box(effects) {
+            self.group_anew(|m| m.group_project(group, effects));
         }
+    }
+
+    /// The open box's task in the project `name`, never a repository of that name.
+    pub(crate) fn tag_new_task(&mut self, name: &str) {
+        self.group_anew(|m| m.pick_project(name));
+        // One made a moment ago is not read yet.
+        self.compose_picked.project.get_or_insert_with(|| name.into());
+    }
+
+    /// Where the open box's task goes, as `pick` says, in place of what the last group's + brought.
+    fn group_anew(&mut self, pick: impl FnOnce(&mut Self)) {
         // What the last group's + brought goes, with what was read there; the user's own choice stays.
         let users = self.place_chosen();
         let read_for = |m: &Model| (m.compose_repo(), m.compose_line().cloned());
@@ -1233,7 +1244,7 @@ impl Model {
             (picked.repo, picked.branch, picked.no_repo, picked.grouped) = (None, None, false, false);
             (self.known.paths, self.known_line) = (Vec::new(), None);
         }
-        self.group_project(group, effects);
+        pick(self);
         self.compose_picked.grouped = self.place_chosen() != users;
         // The same line in the same checkout: the shell does not read it again.
         if read_for(self) == read {
@@ -1268,10 +1279,14 @@ impl Model {
             self.pick_over('#', None);
             return self.repo_new_task(path, None, effects);
         }
-        let listed = self.project_names().into_iter().map(|row| row.name).find(|n| n.eq_ignore_ascii_case(&name));
+        self.pick_project(&name);
+    }
+
+    fn pick_project(&mut self, name: &str) {
+        let listed = self.project_names().into_iter().map(|row| row.name).find(|n| n.eq_ignore_ascii_case(name));
         self.pick_over('#', listed);
         if let Some(repo) =
-            self.project_named(&name).and_then(|of| self.project_repo(&of.path)).filter(|_| !self.compose_place_said())
+            self.project_named(name).and_then(|of| self.project_repo(&of.path)).filter(|_| !self.compose_place_said())
         {
             self.pick_over('>', Some(repo));
         }

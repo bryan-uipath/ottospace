@@ -1931,6 +1931,16 @@ mod tests {
             m.put_compose_aside();
             assert_eq!((plus(&mut m, "app").as_deref(), m.compose_line().map(String::as_str)), (place, Some(line)));
         }
+        // By its name, from a section of `config.ts`: the project, though a repository has that name too.
+        let mut m = new();
+        m.repos.push(repo("app"));
+        m.update(Action::OpenCompose { text: "fix zoom".into() });
+        m.by_user = true;
+        for (name, place) in [("app", Some("web")), ("made-now", None)] {
+            m.tag_new_task(name);
+            let draft = m.compose_draft().unwrap();
+            assert_eq!((draft.project.as_deref(), draft.repo.as_deref()), (Some(name), place));
+        }
     }
 
     #[test]
