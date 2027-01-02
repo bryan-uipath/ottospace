@@ -9176,8 +9176,7 @@ impl Workspace {
 
     /// A project's +: the box with it picked (`Action::ProjectNewTask`), as ⌘N reads the repositories first.
     fn project_new_task(&mut self, path: String, window: &Window, cx: &mut Context<Self>) {
-        self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
-        self.tell_compose_context(cx);
+        self.read_for_box(cx);
         self.dispatch(Action::ProjectNewTask { path }, self.input, window, cx);
     }
 

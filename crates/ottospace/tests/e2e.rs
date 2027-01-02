@@ -8725,6 +8725,15 @@ fn the_agents_section_lists_each_agent_what_it_runs_and_its_tasks() {
     let colours: Vec<&Value> = rows.iter().map(|r| &r["colour"]).collect();
     assert_eq!(colours, [&json!(0), &json!(1), &json!(2), &json!(3)]);
     let row = at(rect(&rows[3]["row"]), 0.3, 0.5);
+    // A right click opens the same menu as his ⋯.
+    for action in ["down", "up"] {
+        let (x, y) = (row[0], row[1]);
+        otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": x, "y": y, "as": "user"}));
+    }
+    otto.wait_for("its colours by a right click", |o| {
+        (o.drawn()["row_menu"]["items"][7]["label"] == "teal").then_some(())
+    });
+    otto.call(json!({"cmd": "key", "keys": "escape", "as": "user"}));
     otto.call(json!({"cmd": "mouse", "action": "move", "x": row[0], "y": row[1], "as": "user"}));
     otto.user_click(at(otto.control("agent-menu:@bob"), 0.5, 0.5));
     let item = otto.wait_for("its colours", |o| {
@@ -17568,6 +17577,71 @@ fn a_codex_question_is_a_card_the_user_answers_into_its_turn() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The mode chip on a Codex conversation (`OTTOSPACE_E2E`'s stand-in, a turn that waits on a question): picked
+/// mid-turn it is said to wait, then its next turn is started in it, in Codex's own plan mode.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_codex_agents_mode_switches_from_the_foot_for_its_next_turn() {
+    const THREAD: &str = "019a2b3c-4d5e-7f60-8a9b-0c1d2e3f4a5b";
+    let turn = |n: u32, status: &str| json!({"threadId": THREAD, "turn": {"id": format!("turn-{n}"), "status": status, "items": []}});
+    let lines = |all: &[Value]| all.iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
+    let asks = json!({"threadId": THREAD, "turnId": "turn-1", "item": {"type": "agentMessage", "id": "ask", "text": "Which colour?",
+        "delivery": "async", "questions": [{"title": "Which colour?", "options": ["Blue", "Green"]}]}});
+    let turn1 = [
+        json!({"id": 2, "result": {"turn": {"id": "turn-1", "status": "inProgress", "items": []}}}),
+        json!({"method": "turn/started", "params": turn(1, "inProgress")}),
+        json!({"method": "item/completed", "params": asks}),
+    ];
+    let steer = [json!({"id": 3, "result": {}}), json!({"method": "turn/completed", "params": turn(1, "completed")})];
+    let plan = json!({"threadId": THREAD, "turnId": "turn-2", "item": {"type": "plan", "id": "plan", "text": "# Made-up plan"}});
+    let turn2 = [
+        json!({"id": 4, "result": {"turn": {"id": "turn-2", "status": "inProgress", "items": []}}}),
+        json!({"method": "turn/started", "params": turn(2, "inProgress")}),
+        json!({"method": "item/completed", "params": plan}),
+        json!({"method": "turn/completed", "params": turn(2, "completed")}),
+    ];
+    let fixtures = [("turn1.jsonl", lines(&turn1)), ("steer.jsonl", lines(&steer)), ("turn2.jsonl", lines(&turn2))];
+    let (root, record, env) = native_setup("codex-mode", &fixtures, &[]);
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests");
+    std::fs::copy(tests.join("fakes/codex"), root.join("bin/codex")).unwrap();
+    std::fs::copy(tests.join("fixtures/codex/thread.jsonl"), root.join("fixtures/thread.jsonl")).unwrap();
+    let otto = launch_env("codex-mode", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "pick a colour @codex-gpt-6-astra >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"]["transcript"].clone();
+    let turns = || {
+        let stdin = std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+        let turns = stdin.lines().filter(|line| line.contains(r#""method":"turn/start""#));
+        turns.map(|line| serde_json::from_str::<Value>(line).unwrap()["params"].clone()).collect::<Vec<_>>()
+    };
+    otto.start_task(1);
+    otto.wait_for("the question", |o| chat(o)["cards"][0]["ask"].is_object().then_some(()));
+    assert_eq!(chat(&otto)["mode"], "acceptEdits", "the user's own settings, as the thread opened");
+    assert!(turns()[0]["collaborationMode"].is_null(), "none picked, none sent");
+
+    let menu = otto.user_menu(at(otto.control("talk:talk-mode"), 0.5, 0.5));
+    let labels: Vec<&str> = menu["items"].as_array().unwrap().iter().filter_map(|i| i["label"].as_str()).collect();
+    assert_eq!(labels, ["manual", "✓ accept edits", "plan", "auto"], "{menu}");
+    otto.user_click(at(otto.control("row-menu:2"), 0.5, 0.5));
+    otto.wait_for("the mode asked for", |_| {
+        std::fs::read_to_string(record.join("stdin")).unwrap_or_default().contains("config/read").then_some(())
+    });
+    assert_eq!(chat(&otto)["mode"], "acceptEdits", "its turn ends as it began");
+
+    otto.card_drawn();
+    otto.user_key("enter");
+    otto.wait_for("the mode once its turn is over", |o| (chat(o)["mode"] == "plan").then_some(()));
+    otto.user_click(at(otto.wait_for("the composer", |o| o.control_opt("talk:field")), 0.5, 0.5));
+    otto.user_key("g o enter");
+    let next = otto.wait_for("its next turn", |_| turns().get(1).cloned());
+    assert_eq!(next["collaborationMode"]["mode"], "plan", "{next}");
+    assert_eq!(next["sandboxPolicy"], json!({"type": "readOnly"}));
+    otto.wait_for("the plan's turn over", |o| chat(o)["turn"].is_null().then_some(()));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// `side_questions` off (the default): the user's ⌘⇧K opens no column over a Claude
 /// conversation.
 #[test]
@@ -20937,6 +21011,12 @@ fn the_page_draws_the_permission_card_and_answers_it_as_the_user_does() {
     assert_eq!(page(&otto)["foot"]["draft"], true, "the composer stays the page's");
     assert!(first["rect"].is_array(), "{first}");
 
+    // No letters answer it: its buttons have no sneak label, its Message has.
+    otto.user_key("cmd-;");
+    let labels = sneak_labels(&otto.call(json!({"cmd": "state"})));
+    assert!(labels.contains_key("talk:chat-deny-note"), "{labels:?}");
+    assert!(!labels.contains_key("talk:chat-allow") && !labels.contains_key("talk:chat-deny"), "{labels:?}");
+    otto.user_key("escape");
     // A client's click and the user's ↵ answer nothing.
     otto.card_drawn();
     otto.click(at(otto.control("talk:chat-allow"), 0.5, 0.5), 1);
@@ -34684,6 +34764,10 @@ fn a_word_is_explained_by_the_users_language_server() {
     assert!(asked.as_str().is_some_and(|repo| repo.ends_with("/harbour")), "{asked}");
     assert_eq!(otto.raw(&json!({"cmd": "key", "keys": "enter"}).to_string())["ok"], false, "a client's");
     assert_eq!(otto.call(json!({"cmd": "state"}))["language"]["servers"], json!([]));
+    let labels = sneak(&otto).1;
+    assert!(labels.contains_key("language:not") && !labels.contains_key("language:on"), "no letters: {labels:?}");
+    otto.user_key("escape");
+    assert!(hover(&otto, "trust").is_some(), "still asked");
     otto.user_click(at(otto.control("language:on"), 0.5, 0.5));
     let text = otto.wait_for("the answer", |o| hover(o, "text"));
     assert!(text.as_str().is_some_and(|text| text.contains("const tide")), "{text}");
@@ -43449,6 +43533,15 @@ fn apps_section_lists_a_repositorys_apps_first_and_keeps_their_data_out_of_it() 
     rows("the user's alone", 1);
     otto.call(json!({"cmd": "open_repo", "path": repo_s}));
     let both = rows("the repository's too", 2);
+    // A right click opens the menu its ⋯ does.
+    let [x, y] = at(rect(&both[0]["row"]), 0.3, 0.5);
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": x, "y": y, "as": "user"}));
+    }
+    otto.wait_for("its menu by a right click", |o| {
+        (o.drawn()["row_menu"]["items"][0]["label"] == "Discuss").then_some(())
+    });
+    otto.call(json!({"cmd": "key", "keys": "escape", "as": "user"}));
     otto.user_click(at(rect(&both[0]["row"]), 0.3, 0.5));
     let kept = otto.wait_for("the first, the repository's, kept what it says", |_| {
         let all = std::fs::read_dir(home.join("app-data")).ok()?.flatten();
@@ -48642,6 +48735,48 @@ fn a_routine_lists_five_open_runs_and_a_click_unfolds_the_rest() {
 }
 
 #[test]
+#[ignore = "opens a window; run with cargo e2e"]
+fn a_routines_row_almost_scrolled_away_opens_its_menu_by_a_right_click() {
+    // Only the last points of a row show, its ⋯ above the list's edge: the menu is drawn all the same.
+    let settings = json!({"repos": [], "restore_layout": false, "sessions": false});
+    let home = user_folder("routine-edge", &settings.to_string());
+    let dir = home.join("routines");
+    std::fs::create_dir_all(&dir).unwrap();
+    for n in 10..50 {
+        let file = format!("---\nname: made-up-{n}\ntrigger:\n  cron: \"0 7 * * *\"\n---\n\nMade up.\n");
+        std::fs::write(dir.join(format!("made-up-{n}.md")), file).unwrap();
+    }
+    let otto = Otto::launch_with("routine-edge", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "section", "section": "routines"}));
+    // The first row that shows, as far as it shows, once it rests.
+    let first = || {
+        let last = std::cell::Cell::new(None);
+        otto.wait_for("the first row at rest", |o| {
+            let now = (0..40).find_map(|n| o.control_opt(&format!("routine-row:{n}")))?;
+            (last.replace(Some(now)) == Some(now)).then_some(now)
+        })
+    };
+    let wheel = |dy: f64| {
+        let p = at(otto.control("routine-row:12"), 0.3, 0.5);
+        otto.call(
+            json!({"cmd": "mouse", "action": "wheel", "x": p[0], "y": p[1], "dy": dy, "precise": true, "as": "user"}),
+        );
+    };
+    first();
+    wheel(-150.0);
+    let row = first();
+    wheel(4.0 - row[3]);
+    let row = first();
+    assert!(row[3] < 6.0, "a sliver of a row: {row:?}");
+    let [x, y] = at(row, 0.3, 0.5);
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": x, "y": y, "as": "user"}));
+    }
+    otto.wait_for("its menu, drawn", |o| o.drawn()["row_menu"]["items"][0]["rect"].is_array().then_some(()));
+}
+
+#[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_routines_row_folds_its_last_five_runs_and_its_menu_opens_or_deletes_its_file() {
     // Seven done runs of a made-up routine, kept from a run before: a click on its row lists the
@@ -48693,6 +48828,19 @@ fn a_routines_row_folds_its_last_five_runs_and_its_menu_opens_or_deletes_its_fil
         assert_eq!(labels, ["Open file", "Delete routine…"]);
         state
     };
+    // A right click on the row, or on a run's, opens the menu its ⋯ does.
+    let run = at(steady("routine-runrow:7"), 0.5, 0.5);
+    for (p, labels) in [([play[0] - 80.0, play[1] + play[3] / 2.0], "Open file, Delete routine…"), (run, "Discuss")] {
+        for action in ["down", "up"] {
+            let (x, y) = (p[0], p[1]);
+            otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": x, "y": y, "as": "user"}));
+        }
+        otto.wait_for(labels, |o| {
+            let items = o.drawn()["row_menu"]["items"].as_array()?.clone();
+            (items.iter().filter_map(|i| i["label"].as_str()).collect::<Vec<_>>().join(", ") == labels).then_some(())
+        });
+        otto.call(json!({"cmd": "key", "keys": "escape", "as": "user"}));
+    }
     let state = hover();
     otto.user_click(at(rect(&state["row_menu"]["items"][0]["rect"]), 0.5, 0.5));
     let viewed = otto.wait_for("its file in a viewer", |o| {

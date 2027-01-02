@@ -14,6 +14,7 @@ while IFS= read -r line; do
     *'"method":"thread/start"'*) replay thread.jsonl ;;
     *'"method":"turn/start"'*) turn=$((turn + 1)); replay "turn$turn.jsonl" ;;
     *'"decision":"accept"'*) replay turn1-accepted.jsonl ;;
+    *'"method":"config/read"'*) echo "{\"id\":$id,\"result\":{\"config\":{\"sandbox_workspace_write\":null}}}" ;;
     *'"method":"turn/interrupt"'*) replay turn2-interrupted.jsonl ;;
     *'"method":"turn/steer"'*) [ -f "$FAKE_FIXTURES/steer.jsonl" ] && replay steer.jsonl ;;
   esac
