@@ -221,15 +221,18 @@ impl Model {
         let branch = self.checkout_branch_name(root);
         if let Some(pr) = self.shown_pr(root) {
             let (word, then) = (if pr.is_draft { "Draft" } else { "Open" }, pr.checks_word().map(String::from));
-            // Another of its stack picked: that one's.
-            let branch = pr.head_ref_name.as_deref().map(|name| crate::prs::shown(name, 120)).or(branch);
+            // Another picked: that one's. Its own may be pushed by another name: the one here is said.
+            let other = self.checkout_pr(root).is_none_or(|own| own.number != pr.number);
+            let named = pr.head_ref_name.as_deref().filter(|_| other).map(|name| crate::prs::shown(name, 120));
+            let branch = named.or(branch);
             return Some(Stands::of(branch, StandsPr { word, number: pr.number, then }));
         }
         if let Some(pr) = self.rail_merged(root) {
             let then = pr.merged_ms().map(|at| crate::activity::ago(at, now));
             return Some(Stands::of(branch, StandsPr { word: "Merged", number: pr.number, then }));
         }
-        let says = if self.rail_history_listed() { self.rail_behind(branch.as_deref())? } else { String::new() };
+        let clean = self.rail_history_listed() || self.rail_past().is_some() && self.rail_clean().is_some();
+        let says = if clean { self.rail_behind(branch.as_deref())? } else { String::new() };
         (branch.is_some() || !says.is_empty()).then_some(Stands { branch, says, pr: None })
     }
 
@@ -491,7 +494,25 @@ mod tests {
         assert_eq!(says(&m), Some((top.clone(), "Merged as #7".into())));
         // Committed since, before GitHub is read again: not merged.
         local(&mut m, &other, vec![]);
-        assert_eq!(says(&m), Some((top, "No changes · 6 behind main".into())));
+        let behind = Some((top.clone(), "No changes · 6 behind main".to_string()));
+        assert_eq!(says(&m), behind);
+        step(&mut m, Step::Commit { id: id(2) });
+        assert!(m.rail_past().is_some());
+        assert_eq!(says(&m), behind, "a commit of it open");
+        step(&mut m, Step::Commit { id: None });
+        // Pushed by another name: its name here.
+        let branch = crate::prs::Branch {
+            path: APP.into(),
+            name: "top".into(),
+            slug: Some("o/app".into()),
+            tracked: true,
+            upstream: Some("fix".into()),
+            oid: Some(oid.clone()),
+            ..Default::default()
+        };
+        let prs = vec![crate::prs::Pr { head_ref_name: Some("fix".into()), ..checked }];
+        m.update(Action::SetPrs { repo: APP.into(), prs, branches: vec![branch] }.sent_by(Origin::System));
+        assert_eq!(says(&m), Some((top, "Open as #7 · passing".into())));
     }
 
     #[test]

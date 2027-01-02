@@ -16,11 +16,11 @@
 {"cmd": "displays_set", "displays": [{"uid": "built-in", "frame": [0, 0, 1600, 1000], "scale": 2}], "main": "built-in"}
 {"click": "top:code"}
 {"until": "city.picture"}
-{"until": "rail_review.stands.says", "is": "Open as #12 · passing"}
+{"until": "rail_review.checks", "is": "passing"}
 {"settle": 2500}
 {"shot": "open"}
 {"cmd": "open_repo", "path": "{ROOT}/repos/hall"}
-{"until": "rail_review.stands.says", "is": "Merged as #11 11m ago"}
-{"until": "rail_review.history", "is": true}
+{"until": "rail_review.history", "exists": true}
+{"until": "repos_bar.0.rows.1.merged", "is": 11}
 {"settle": 2500}
 {"shot": "merged"}
