@@ -24,12 +24,12 @@ use ottospace_core::model::web::{PageStop, RendererEnd, WebStep};
 use ottospace_core::model::{Kind, PaneId, chat};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::talk::Subject;
-use ottospace_core::transcript::Transcript;
+use ottospace_core::transcript::{Transcript, notice_text};
 use ottospace_core::{Action, Origin, theme};
 use serde_json::{Value, json};
 
 use crate::Workspace;
-use crate::conversation::{Links, divider, notice_text};
+use crate::conversation::{Links, divider};
 use crate::look::rgb;
 use crate::markdown::{self, Block, Span};
 use crate::ui;

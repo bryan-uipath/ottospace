@@ -901,6 +901,12 @@ impl Workspace {
                 let machine = Some(name.to_string()).filter(|name| !name.is_empty());
                 Some(Action::ToggleMachine { machine, done: kind == "task-machine-done" })
             }
+            // The + on a group's name, of the view on show.
+            ("group-new", _) => {
+                let group = Some(name.to_string()).filter(|name| !name.is_empty());
+                self.group_new_task(group, window, cx);
+                None
+            }
             ("run-fold", _) => Some(Action::RoutineFold { name: name.into() }),
             // A Routines group's heading, by its repository (none: global).
             ("routine-group", _) => {

@@ -20,6 +20,12 @@
 {"cmd":"key","keys":"escape","as":"user"}
 {"settle":900}
 {"shot":"uses"}
+# Those of its repository too, listed.
+{"cmd":"key","keys":"shift-f12","as":"user"}
+{"settle":1200}
+{"shot":"references"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"settle":300}
 # What is wrong: a mistake typed in, underlined by itself, then said (`]d`).
 {"cmd":"key","keys":"1 0 G o","as":"user"}
 {"cmd":"key","keys":"c o n s t space l i m i t : space s t r i n g space = space 1 2 ;","as":"user"}

@@ -387,6 +387,12 @@ pub enum Step {
     Stop(PacketId),
     /// The user is done with it.
     Finish(PacketId),
+    /// At its gate: to be merged.
+    Land(PacketId),
+    /// Not to be merged after all: it stays at its gate.
+    Unland(PacketId),
+    /// Back to be worked on again: the user types why.
+    Return(PacketId),
     /// Its agent's conversation.
     Open(PacketId),
 }
@@ -395,7 +401,20 @@ impl Step {
     /// It is of the factory's work, not of how its city is seen.
     pub fn of_work(&self) -> bool {
         use Step::*;
-        matches!(self, Write(_) | Urgent { .. } | Reject { .. } | Power(_) | Start(_) | Stop(_) | Finish(_) | Open(_))
+        matches!(
+            self,
+            Write(_)
+                | Urgent { .. }
+                | Reject { .. }
+                | Power(_)
+                | Start(_)
+                | Stop(_)
+                | Finish(_)
+                | Open(_)
+                | Land(_)
+                | Unland(_)
+                | Return(_)
+        )
     }
 }
 

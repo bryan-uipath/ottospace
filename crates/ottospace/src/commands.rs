@@ -6,12 +6,14 @@ use gpui::{
     ParentElement, SharedString, Styled, StyledText, Window, actions, div, px,
 };
 use ottospace_core::calendar::DayStep;
+use ottospace_core::changes::short_path;
 use ottospace_core::commands::{
     BUILT_IN_ABOUT, Command, FeatureChoice, OWN_ABOUT, OWN_GROUP, Palette, Row, TaskChoice, ThemeChoice, View,
 };
 use ottospace_core::features::Stage;
 use ottospace_core::goto::{FileRow, Files, GoTo, Place, PlaceRow, file_heading};
 use ottospace_core::keys::FilterKey;
+use ottospace_core::model::references::{References, typed_in};
 use ottospace_core::model::what_runs;
 use ottospace_core::tasks::{Group, age};
 use ottospace_core::{Action, theme};
@@ -462,6 +464,9 @@ impl Workspace {
         if let (View::Places | View::Files, Some(goto)) = (palette.view(), &palette.goto) {
             return self.render_goto(palette, goto, cx).into_any_element();
         }
+        if let (View::References, Some(list)) = (palette.view(), &palette.references) {
+            return self.render_references(palette, list, cx).into_any_element();
+        }
         let commands = palette.view() == View::Commands;
         let items = palette_items(palette, &cx.key_bindings().borrow());
         let rows = items.into_iter().enumerate().map(|(i, item)| {
@@ -595,6 +600,36 @@ impl Workspace {
         // Over a city it lights (`city_goto`): no dim, so its matches show.
         let dim = if self.model.goto_over_city() { 0. } else { crate::ui::dialog::DIM };
         palette_box(self.finder(field, rows, empty, foot), dim, cx)
+    }
+
+    /// Where a name is used: each line of code, the name in it bold, then its file and line.
+    fn render_references(&self, palette: &Palette, list: &References, cx: &mut Context<Self>) -> impl IntoElement {
+        let (rows, all) = list.matches(palette.query.text());
+        let shown = rows.len();
+        let rows = rows.into_iter().enumerate().map(|(i, row)| {
+            let code =
+                lit_text(&row.text, &row.lit, None).flex_1().text_xs().font_family(crate::terminal::font_family());
+            let place = short_path(&row.place, PLACE);
+            let hits = typed_in(&place, palette.query.text());
+            let place = lit_text(&place, &hits, Some(theme::TEXT)).flex_none().text_xs().text_color(rgb(theme::MUTED));
+            finder_row(("reference", i), i == palette.selected)
+                .child(code)
+                .child(place)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.dispatch(Action::PaletteChoose { index: Some(i) }, this.input, window, cx);
+                }))
+                .into_any_element()
+        });
+        let rows = rows.collect();
+        let most = if list.more { " or more" } else { "" };
+        let count = if shown < all { format!("first {shown} of {all}{most}") } else { format!("{all}{most}") };
+        let foot = finder_foot([("↵", "open")], Some(("", count)));
+        let field = self.finder_field(
+            Some(format!("Where {} is used", if list.word.is_empty() { "it" } else { &list.word }).into()),
+            "Find a file or code",
+            cx,
+        );
+        palette_box(self.finder(field, rows, "Nothing matches", foot), crate::ui::dialog::DIM, cx)
     }
 
     /// The palette's field: a magnifier, what it is in (`scope`), the words typed.
@@ -762,6 +797,9 @@ fn lit_ranges(text: &str, hits: impl Iterator<Item = usize>) -> Vec<std::ops::Ra
 fn goto_heading(words: &'static str) -> gpui::Div {
     div().h(px(24.)).px(px(10.)).flex().items_center().text_xs().text_color(rgb(theme::MUTED)).child(words)
 }
+
+/// The most characters of a reference's place.
+const PLACE: usize = 48;
 
 /// The palette's box near the top, over the workspace dimmed by `dim`. A click outside closes it.
 fn palette_box(panel: gpui::Div, dim: f32, cx: &mut Context<Workspace>) -> gpui::Stateful<gpui::Div> {

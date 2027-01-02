@@ -645,7 +645,7 @@ impl FileView {
 }
 
 /// Its real path, links followed: panes on one file share its text. Gone: its own.
-fn real_path(path: &str) -> String {
+pub(crate) fn real_path(path: &str) -> String {
     fs::canonicalize(path).map_or_else(|_| path.to_string(), |p| p.to_string_lossy().into())
 }
 
@@ -854,7 +854,7 @@ fn read_base(path: &str, base: &review::Base, roots: &[String], show: Show, whol
         review::STAGED => Some(&["-M", "--cached", "HEAD"]),
         review::UNSTAGED => Some(&["-M"]),
         // Nothing committed yet: from nothing.
-        review::UNCOMMITTED if head_commit(&top).is_none() => Some(&["-M", EMPTY_TREE]),
+        review::UNCOMMITTED if head_commit(&top).is_none() => Some(&["-M", review::EMPTY_TREE]),
         review::CONFLICTED | review::UNCOMMITTED => Some(&["-M", "HEAD"]),
         name if review::base_ref(name) || name == review::LAST_COMMIT => Some(&["-M", "--merge-base", name, "HEAD"]),
         _ => None,
@@ -865,6 +865,10 @@ fn read_base(path: &str, base: &review::Base, roots: &[String], show: Show, whol
     // Another pull request's commit in place of `HEAD`, its last commit's parent in place of `HEAD~1`.
     let moved: Option<Vec<String>> = match (&head, revs) {
         (None, _) => None,
+        // A first commit: no merge base with nothing.
+        (Some(head), Some(_)) if base.base == review::EMPTY_TREE && review::commit_id(head) => {
+            Some(["-M", review::EMPTY_TREE, head].map(String::from).to_vec())
+        }
         (Some(head), Some([_, "--merge-base", name, _])) if review::commit_id(head) => Some(
             ["-M", "--merge-base"]
                 .map(String::from)
@@ -913,9 +917,6 @@ pub(super) fn untracked(top: &Path, rel: &str) -> bool {
     git.env("GIT_LITERAL_PATHSPECS", "1").args(["ls-files", "--others", "-z", "--", rel]);
     crate::child::run(git, DIFF_TIME, 64 * 1024).is_ok_and(|said| said.ok && !said.out.is_empty())
 }
-
-/// Git's own name for a tree with nothing in it, in every SHA-1 repository.
-pub(super) const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 /// `git diff` of two files, in no repository.
 const NO_INDEX: &str = "--no-index";
@@ -1410,10 +1411,11 @@ fn wrap_key(event: &KeyDownEvent, types: bool) -> Option<String> {
     (name == "alt-z" && !letter && !event.is_held).then_some(name)
 }
 
-/// ⌘Y, F12, F8, ⇧F8, ⇧⇥ in a snippet, and ⌥Esc for ⌃Space, where macOS keeps that for its input sources.
+/// ⌘Y, F12, ⇧F12, F8, ⇧F8, ⇧⇥ in a snippet, and ⌥Esc for ⌃Space, where macOS keeps that for its input sources.
 fn language_key(event: &KeyDownEvent) -> Option<String> {
     let name = with_mods(&event.keystroke);
-    (matches!(name.as_str(), "cmd-y" | "f12" | "f8" | "shift-f8" | "alt-escape" | "shift-tab") && !event.is_held)
+    (matches!(name.as_str(), "cmd-y" | "f12" | "shift-f12" | "f8" | "shift-f8" | "alt-escape" | "shift-tab")
+        && !event.is_held)
         .then_some(name)
 }
 
@@ -1621,7 +1623,7 @@ impl Workspace {
             let unsaved = || unsaved.map(|buffer| (buffer.version(), Arc::from(buffer.text())));
             let view = (self.viewers.entry(*id)).or_insert_with(|| {
                 let brief = base.as_ref().filter(|base| base.is_brief());
-                let brief = brief.and_then(|base| self.model.review_brief(&base.root)).map(|read| read.brief.clone());
+                let brief = brief.and_then(|base| self.model.brief_words(base));
                 FileView::new(
                     path.clone(),
                     *shows,
@@ -5902,6 +5904,8 @@ mod tests {
             let mut git = std::process::Command::new("git");
             git.args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).current_dir(&top);
             git.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
+            // The driver's `cat` would wait on a terminal's input, a pager on its keys.
+            git.env("GIT_PAGER", "cat").stdin(std::process::Stdio::null());
             if reads {
                 crate::child::git_only_reads(&mut git, &top)?;
             }
@@ -6251,6 +6255,11 @@ mod tests {
         git(&["checkout", "-q", "main"]);
         let other = review::Base { head: Some(feature.clone()), ..base(Some("old.rs")) };
         assert_eq!(counts(read_base_diff(&format!("{root}/new.rs"), &other, &roots, true).0), Some((1, 1)));
+        // The repository's first commit: all of each file is new.
+        let out = std::process::Command::new("git").args(["rev-parse", "main"]).current_dir(&top).output();
+        let first = out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).ok();
+        let first = review::Base { base: review::EMPTY_TREE.into(), head: first, ..base(None) };
+        assert_eq!(counts(read_base_diff(&format!("{root}/gone.rs"), &first, &roots, true).0), Some((2, 0)));
         let named = review::Base { head: Some("feature".into()), ..base(None) };
         assert_eq!(read_base_diff(&format!("{root}/gone.rs"), &named, &roots, true).0, Read::Unreadable, "an id only");
         git(&["checkout", "-q", "feature"]);

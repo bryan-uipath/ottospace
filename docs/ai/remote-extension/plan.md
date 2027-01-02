@@ -79,15 +79,15 @@ export type Terminals = {
   /** Permission `terminals: "type"`: as strong as a shell. */
   type(id: number, text: string): Promise<void>;
 };
-export type Conversation = { task: number; run: number; /** `terminal`: its agent is in one, so you type there, by `terminals.type`. */ mode: "chat" | "terminal"; order: number[]; rows: Entry[]; /** Older ones are no longer kept. */ cut: boolean };
+export type Conversation = { task: number; run: number; /** `terminal`: its agent is in one, so you type there, by `terminals.type`. */ mode: "chat" | "terminal"; rows: Entry[]; /** Older ones are no longer kept. */ cut: boolean };
 export type Entry = { id: number } & (
-  | { kind: "user" | "note" | "notice"; text: string }
+  | { kind: "user" | "notice"; text: string }
   | { kind: "assistant"; text: string; /** Still being written. */ streaming: boolean }
   | {
       kind: "call"; tool: string; label: string;
       /** Its server, if it is an MCP call. */
       mcp: string | null;
-      state: "running" | "done" | "failed" | "denied";
+      state: "running" | "done" | "failed";   // a denial is a notice
       /** The sub-agent's call it ran under. */
       parent: number | null;
     }
@@ -96,10 +96,9 @@ export type Entry = { id: number } & (
 
 // ---- The stream
 export type TaskEvent =
-  | { type: "tasks"; tasks: Task[] }                // the list, whole, as it changes
+  | { type: "list"; list: "tasks"; rows: Task[] }   // and `agents`, `cards`, `prs`, `repos`; later `machines`, `routines`: each whole, as it changes
   | { type: "rows"; task: number; run: number; order: number[]; mode: "chat" | "terminal"; changed: Entry[]; cut: boolean }   // what is gone is not in `order`
-  | { type: "reset"; task: number }                 // forget its rows: it is read anew, or another run
-  | { type: "changed"; topic: string };             // `cards`, `prs`, `routines`…: read it again
+  | { type: "gone"; task: number }                  // forget its rows: it is no more, or no longer among those followed
 
 export type Events = {
   /**
@@ -217,7 +216,7 @@ Ours adds what this leaves out: the page, and each client paired by a code with 
 found a hole in those, and two would cut deltas. A reader that comes back gets the whole again: 400 rows or 4 MB a task at most. Add them if the numbers ask for it.
 
 **`order` says what there is.** Rows are not only added: a note can swap with the row before it, a resume takes the last one out, a terminal session read anew uses its numbers again (`transcript.rs:1397`, `:1807`, `:2281`). The chat
-page already solves this, sending changed rows, their order and a reset (`chat_page.rs:1550`): the same way, on rows made for reading.
+page already solves this, sending changed rows, their order and a reset (`chat_page.rs:1550`): the same way, on rows made for reading. With no reset (`model/follow.rs`): a row is known by its entry's revision, which no other of any record has, so one under a used `id` is sent as a changed row. Nor is a list only said to have changed: a reader could read it between two changes that undo each other, and keep it.
 
 **What each follower has is kept beside it, in Rust**, not in today's listener: push works with `remote` off. Only followed tasks are looked at, and only where a transcript's revision, or a draft its rows show, has changed. The
 phone's own digest walks every open task ten times a second while a device waits (`model/remote.rs:567`), and a service always waits.

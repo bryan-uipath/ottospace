@@ -1748,6 +1748,21 @@ pub(super) mod tests {
         assert!(!call(&m).round.as_ref().unwrap().handed, "called all the same, told so");
     }
 
+    /// What the user's stop held goes first, as at any ↵.
+    #[test]
+    fn a_round_lets_go_what_a_stop_held() {
+        let mut m = running();
+        enter(&mut m, "go on");
+        enter(&mut m, "and lint");
+        m.update(Action::TalkInterrupt.sent_by(Origin::User));
+        let events = vec![Event::TurnFinished { outcome: Outcome::Interrupted }];
+        system(&mut m, Action::AgentEvents { task: HOST, events, at: 1_500 });
+        assert!(m.chat(&HOST).unwrap().held);
+        let sent = sent_to(&enter(&mut m, ASKED));
+        assert_eq!(sent, [(HOST, "and lint".to_string())]);
+        assert_eq!((m.queue_of(&HOST).len(), m.queue_of(&HOST)[0].calls.len()), (1, 2));
+    }
+
     #[test]
     fn a_second_round_is_refused_as_the_first_works_and_one_tag_still_speaks_to_one() {
         let mut m = running();

@@ -5,6 +5,7 @@
 
 mod commits;
 mod here;
+mod history;
 mod in_use;
 pub(crate) use here::{CHANGES_KEY, CODE_KEY};
 pub(crate) mod links;
@@ -321,6 +322,7 @@ pub(crate) struct SideRail {
     counts: places::Counts,
     local: local::Reader,
     commits: commits::Commits,
+    history: history::History,
     /// Some of them are still to be read.
     icons_due: bool,
     /// The box's panel has the keyboard, taken from this app (its pid; none: ottospace's).
@@ -478,6 +480,7 @@ impl Workspace {
         self.rail_places_tick(window, cx);
         self.rail_local_tick(window, cx);
         self.rail_commits_tick(window, cx);
+        self.rail_history_tick(window, cx);
         if test_run() {
             return;
         }

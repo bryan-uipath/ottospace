@@ -130,6 +130,7 @@ mod evidence;
 mod explorer_pane;
 mod factories;
 mod factory_floor;
+mod factory_land;
 mod factory_store;
 mod features;
 mod field;
@@ -155,6 +156,7 @@ mod listen;
 mod listen_file;
 mod listen_live;
 mod listen_meter;
+mod live;
 mod local_access;
 mod look;
 mod machines;
@@ -1640,6 +1642,7 @@ struct Workspace {
     routines: routines::Reader,
     /// Reads `<home>/factories` and the repositories' own while the Factories section is open.
     factories: factories::Reader,
+    lander: factory_land::Lander,
     /// The factories' cities on show (`factory_floor`).
     floors: factory_floor::Floors,
     /// Reads `<home>/apps` while the Apps section is open, and answers apps' pages.
@@ -2118,6 +2121,7 @@ impl Workspace {
                     }
                     this.serve_control(window, cx);
                     this.serve_remote(window, cx);
+                    this.answer_config_ts();
                     this.sync_viewers(window, cx);
                     this.sync_saves(window, cx);
                     this.sync_language(window, cx);
@@ -2338,10 +2342,12 @@ impl Workspace {
                         this.tick_projects(window, cx);
                         this.tick_routines(window, cx);
                         this.tick_factories(window, cx);
+                        this.tick_lands(window, cx);
                         this.tick_applets(window, cx);
                         this.tick_own_section(window, cx);
                         this.tick_status_items(window, cx);
                         this.tick_tags(window, cx);
+                        this.tick_live_items(window);
                         this.tick_workers(window, cx);
                         this.tick_history(window, cx);
                         this.tick_changes(window, cx);
@@ -2657,6 +2663,7 @@ impl Workspace {
             projects: projects::Reader::new(),
             routines: routines::Reader::new(),
             factories: factories::Reader::new(),
+            lander: factory_land::Lander::new(),
             applets: applets::Reader::new(),
             workers: workers::Link::default(),
             history: history::Reader::new(),
@@ -2974,6 +2981,7 @@ impl Workspace {
         self.listen_quit();
         self.curtain_quit();
         remote::quit();
+        self.config_ts_pressed();
         self.config_ts.quit();
         // Its agents end with it: none is left on a session, to hold it from the next run.
         self.drawer.agents.values().for_each(|agent| agent.terminal.signal(libc::SIGHUP));
@@ -3072,6 +3080,7 @@ impl Workspace {
             ottospace_core::model::finish::USERS_ALONE,
             ottospace_core::model::finish::NEW_TASK_USERS,
             ottospace_core::model::worktrees::NEW_TASK_USERS,
+            ottospace_core::model::worktrees::GROUP_USERS,
             ottospace_core::tasks::CLEAR_USERS,
         ];
         if let Some(why) =
@@ -3444,7 +3453,9 @@ impl Workspace {
                 | Effect::ConfigTsRun { .. }
                 | Effect::ConfigTsCall { .. }
                 | Effect::ConfigTsRows { .. }
+                | Effect::ConfigTsPress { .. }
                 | Effect::ConfigTsItem { .. }
+                | Effect::ConfigTsAgain { .. }
                 | Effect::ConfigTsItems { .. }
                 | Effect::ConfigTsTagsRead { .. }
                 | Effect::ConfigTsContext { .. }
@@ -3511,6 +3522,13 @@ impl Workspace {
                     Ok(()) => self.read_settings_now(true, window, cx),
                     Err(why) => self.broke(format!("{}{why}", Self::NOT_WRITTEN)),
                 },
+                Effect::SaveHereLimit { most, was } => {
+                    if let Err(why) = config::save_here_limit(*most) {
+                        self.broke(format!("{}{why}", Self::NOT_WRITTEN));
+                        let limits = ottospace_core::model::room::Limits { working: *was, ..self.model.limits };
+                        self.model.update(Action::MaxRunning { limits }.sent_by(Origin::System));
+                    }
+                }
                 Effect::SaveWorkersInterfaces { interfaces } => {
                     if let Err(why) = config::save_workers_interfaces(interfaces) {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
@@ -3562,6 +3580,7 @@ impl Workspace {
                 Effect::LocalForget { pane } => self.web.local_forget(*pane),
                 Effect::CookieWrite { id, profile, writes, .. } => self.cookie_write(*id, profile.as_deref(), writes),
                 Effect::FactoryLog { file, entry } => self.factory_append(file, entry, window, cx),
+                Effect::FactoryTag { watched, head, on } => self.land_tag(watched, head, *on),
                 Effect::SaveProjects { kept } => {
                     if let Err(err) = config::save_projects(kept) {
                         self.error = Some(format!("projects.json: {err}"));
@@ -3743,6 +3762,7 @@ impl Workspace {
                 Effect::SaveTranslate { yes } => self.dictate_save_translate(*yes),
                 Effect::NoticeDismissed { kind } => self.notice_dismissed(*kind),
                 Effect::Told { text } => self.told = Some((text.clone(), Instant::now())),
+                Effect::Untold { text } => self.told = self.told.take().filter(|(told, _)| told != text),
                 // A picture of the pane is asked for: the cursor's going scrolls the terminal to
                 // its bottom, so it waits until the picture of what is on show is taken.
                 Effect::Visual { pane, on: false } if self.snapshot_pending(*pane) => self.visual_after.push(*pane),
@@ -9166,6 +9186,13 @@ impl Workspace {
         self.dispatch(Action::MachineNewTask { worker }, self.input, window, cx);
     }
 
+    /// The + on a group's name in Tasks: the box with it picked (`Action::GroupNewTask`), as ⌘N reads the repositories first.
+    pub(crate) fn group_new_task(&mut self, group: Option<String>, window: &Window, cx: &mut Context<Self>) {
+        self.read_for_box(cx);
+        let view = self.model.tasks_shown();
+        self.dispatch(Action::GroupNewTask { view, group }, self.input, window, cx);
+    }
+
     /// "Done · <task>"'s New task here: as ⌘N, but the user's alone (the core refuses a client's).
     fn new_task_here(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
@@ -12766,6 +12793,7 @@ impl Workspace {
                 Some(InlineInput::Project { .. }) => ("", "↵ make · esc cancels"),
                 Some(InlineInput::Todo { .. }) => ("", "↵ add, then the next · esc ends"),
                 Some(InlineInput::Address { .. }) => ("", "↵ go · esc cancels"),
+                Some(InlineInput::Packet { back: Some(_), .. }) => ("", "↵ send back · esc cancels"),
                 Some(InlineInput::Packet { .. }) => ("", "↵ add, then the next · esc ends"),
                 Some(InlineInput::Board { .. }) => ("", "↵ leave it, then the next · ⇧↵ new line · esc ends"),
                 Some(InlineInput::Comment { .. }) if self.model.edits_comment() => ("COMMENT", "⌃G back to its field"),

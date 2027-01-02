@@ -1,7 +1,7 @@
 //! The user's language servers, run as the model wants them (`ottospace_core::model::language`), and
 //! what one says of the word at the caret, or offers to finish it, drawn beside it. Design: `docs/ai/language-support/plan.md`.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -11,15 +11,18 @@ use ottospace_core::changes::short_path;
 use ottospace_core::complete::MAX_ROWS;
 use ottospace_core::model::Origin;
 use ottospace_core::model::completion::{Listed, Offer};
-use ottospace_core::model::language::{Doing, Edit, Hover, Place, Revision, Shows, Spot, Step, Use, Want, Wanted};
+use ottospace_core::model::language::{
+    Doing, Edit, Hover, LONGEST, Place, Revision, Shows, Spot, Step, Use, Want, Wanted,
+};
 use ottospace_core::model::problems::{Fault, Level};
+use ottospace_core::model::references::{MOST, Reference};
 use ottospace_core::settings::expand_home;
 use ottospace_core::snippet;
 use ottospace_core::transcript::clean;
 use ottospace_core::{Action, Effect, PaneId, theme};
 use ottospace_lsp::client::{
     Completion, Diagnostic, Event, additions, address, completion_item, completions, definition, diagnostics,
-    highlights, hover_text,
+    highlights, hover_text, references,
 };
 use ottospace_lsp::known::TYPESCRIPT;
 use ottospace_lsp::position::{Encoding, Position, position};
@@ -128,6 +131,40 @@ fn spot_of(file: &str, at: Position, utf16: bool) -> Spot {
     Spot { file: file.to_string(), line, column, utf16 }
 }
 
+/// Each place `found` once, those of `own` first, to one past the most listed: more are not read.
+fn first_references(found: Vec<(PathBuf, [Position; 2])>, own: &str) -> Vec<(PathBuf, [Position; 2])> {
+    let mut seen = HashSet::new();
+    let (mut first, rest): (Vec<_>, Vec<_>) = found
+        .into_iter()
+        .filter(|(path, [from, _])| seen.insert((path.clone(), from.line, from.character)))
+        .partition(|(path, _)| path == Path::new(own));
+    first.extend(rest);
+    first.truncate(MOST + 1);
+    first
+}
+
+/// Each place `found` with its line: in the `open` files' text, else as its file is on disk.
+fn read_references(found: Vec<(PathBuf, [Position; 2])>, open: HashMap<String, String>, utf16: bool) -> Vec<Reference> {
+    let mut real: HashMap<PathBuf, String> = HashMap::new();
+    // One file's text at a time: a server names a file's together.
+    let mut last = (String::new(), String::new());
+    let mut read = |(path, [from, to]): (PathBuf, [Position; 2])| {
+        // As a viewer's: one through a link is of the same file.
+        let file = real.entry(path).or_insert_with_key(|path| crate::viewer::real_path(&path.to_string_lossy()));
+        let text = open.get(file).unwrap_or_else(|| {
+            if last.0 != *file {
+                last = (file.clone(), crate::viewer::text_of(file).unwrap_or_default());
+            }
+            &last.1
+        });
+        // Not a minified one: each use would hold a copy of it.
+        let line = text.lines().nth(from.line).filter(|line| line.len() <= LONGEST).unwrap_or_default().to_string();
+        let ends = if to.line == from.line { u32::try_from(to.character).unwrap_or(u32::MAX) } else { u32::MAX };
+        Reference { at: spot_of(file, from, utf16), ends, line }
+    };
+    found.into_iter().map(&mut read).collect()
+}
+
 fn edits_of(file: &str, edits: Vec<([Position; 2], String)>, utf16: bool) -> Vec<Edit> {
     let place = |at| spot_of(file, at, utf16);
     edits.into_iter().map(|([from, to], text)| Edit { from: place(from), to: place(to), text }).collect()
@@ -208,13 +245,17 @@ impl Running {
     fn ask(&mut self, question: Question, text: &str) -> Option<Question> {
         let Some(encoding) = self.server.encoding() else { return Some(question) };
         let at = position(text, question.byte, encoding);
-        let params = json!({
+        let mut params = json!({
             "textDocument": { "uri": address(Path::new(&question.file)) },
             "position": { "line": at.line, "character": at.character },
         });
         let (method, params) = match &question.about {
             About::Word(Want::Hover) => ("textDocument/hover", params),
             About::Word(Want::Definition) => ("textDocument/definition", params),
+            About::Word(Want::References) => {
+                params["context"] = json!({ "includeDeclaration": true });
+                ("textDocument/references", params)
+            }
             About::Word(Want::Completion) => ("textDocument/completion", params),
             About::Word(Want::Uses) => ("textDocument/documentHighlight", params),
             About::Word(Want::Problems) => {
@@ -336,6 +377,28 @@ impl Workspace {
                         steps.push(match want {
                             Want::Hover => Step::Answer { ask, said: result.map(|said| hover_text(&said)) },
                             Want::Definition => Step::Found { ask, said: result.map(|said| spot(&said, utf16)) },
+                            Want::References => {
+                                let found = match result {
+                                    Ok(said) => first_references(references(&said), &question.file),
+                                    Err(why) => {
+                                        steps.push(Step::Referred { ask, said: Err(why) });
+                                        continue;
+                                    }
+                                };
+                                // An open one's text may be unsaved: the server read that.
+                                let named: HashSet<_> = found.iter().map(|(path, _)| path.to_string_lossy()).collect();
+                                let open = running.files.keys().filter(|file| named.contains(file.as_str()));
+                                let open = open.filter_map(|file| {
+                                    Some((file.clone(), self.model.language_text(file)?.to_string()))
+                                });
+                                let (open, tx) = (open.collect(), languages.placed.0.clone());
+                                std::thread::spawn(move || {
+                                    let said = Ok(read_references(found, open, utf16));
+                                    let _ = tx.send(Step::Referred { ask, said });
+                                    ottospace_mac::wake::post();
+                                });
+                                continue;
+                            }
                             Want::Uses => {
                                 let used = |[from, to]: [Position; 2]| Use {
                                     line: from.line,
@@ -488,6 +551,7 @@ impl Workspace {
             Shows::NoRepo => words("This file is in no repository: a server starts only in one you turned on.".into()),
             Shows::Placing | Shows::Waiting => words("Asking TypeScript…".into()),
             Shows::Nothing if hover.want == Want::Definition => words("No definition found.".into()),
+            Shows::Nothing if hover.want == Want::References => words("Nothing uses this.".into()),
             Shows::Nothing if hover.want == Want::Completion => words("Nothing finishes this.".into()),
             Shows::Nothing => words("Nothing is known here.".into()),
             Shows::Offers(_) => self.completion_rows(list.as_ref()?, f32::from(tallest) - 10., cx),
@@ -609,8 +673,13 @@ impl Workspace {
                 self.model.language_uses(id, row, line).iter().map(move |at| [row, at.start, at.end])
             })
             .collect();
+        let list = self.model.palette.as_ref().and_then(|palette| {
+            let (rows, _) = palette.references.as_ref()?.matches(palette.query.text());
+            let rows: Vec<_> = rows.iter().map(|row| json!([row.place, row.text, row.lit])).collect();
+            Some(json!({ "rows": rows }))
+        });
         Some(
-            json!({ "uses": uses, "stops": stops, "problems": problems, "wrong": wrong, "hover": shows, "rect": rect.map(crate::rect), "servers": servers }),
+            json!({ "references": list, "uses": uses, "stops": stops, "problems": problems, "wrong": wrong, "hover": shows, "rect": rect.map(crate::rect), "servers": servers }),
         )
     }
 }
@@ -618,6 +687,30 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_files_own_uses_are_read_before_the_most_is_reached() {
+        let on = |path: &str, line| (PathBuf::from(path), [Position { line, character: 0 }; 2]);
+        let mut found: Vec<_> = (0..MOST + 9).map(|line| on("/b.ts", line)).collect();
+        found.extend([on("/a.ts", 7), on("/a.ts", 7)]);
+        let first = first_references(found, "/a.ts");
+        assert_eq!((first.len(), &first[0], &first[1]), (MOST + 1, &on("/a.ts", 7), &on("/b.ts", 0)));
+    }
+
+    #[test]
+    fn a_use_has_its_line_but_not_one_minified() {
+        let scratch = crate::scratch::Scratch::dir(&format!("ottospace-uses-{}", std::process::id()));
+        let root = scratch.canonicalize().unwrap();
+        let [a, b] = ["a.ts", "b.ts"].map(|name| root.join(name));
+        std::fs::write(&a, "saved;\n").unwrap();
+        std::fs::write(&b, format!("tide;\n{}\n", "tide;".repeat(LONGEST))).unwrap();
+        let at = |line, character| Position { line, character };
+        let on = |path: &Path, line| (path.to_path_buf(), [at(line, 0), at(line, 4)]);
+        let open = HashMap::from([(a.to_string_lossy().into_owned(), "typed;\n".to_string())]);
+        let found = read_references(vec![on(&b, 0), on(&a, 0), on(&b, 1), on(&root.join("gone.ts"), 0)], open, true);
+        assert_eq!(found.iter().map(|of| of.line.as_str()).collect::<Vec<_>>(), ["tide;", "typed;", "", ""]);
+        assert!(found[1].at.file.ends_with("a.ts") && found[0].ends == 4);
+    }
 
     #[test]
     fn a_folder_that_only_says_it_is_a_worktree_is_its_own() {

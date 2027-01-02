@@ -1,6 +1,6 @@
 # Code city layers from `config.ts`
 
-2026-12-30. `pins`, `heat` and `actions` are built (slices 1 to 3); the rest is proposed. [Mockup](mockup.html), [the three examples](examples.ts).
+2026-12-30. `pins`, `heat`, `actions` and `forRepo` are built (slices 1 to 3, and 4's first half); the rest is proposed. [Mockup](mockup.html), [the three examples](examples.ts).
 
 Bryan: "it'd be useful for there to be a contribution model for the code city to add layers … ideally, these wouldn't need to be baked in,
 but could be contributed via config.ts (which could later evolve into a more robust extension model)".
@@ -115,7 +115,7 @@ forRepo("~/code/web", () => {
 ```
 
 - What it registers is there in that repository and its worktrees alone: a layer is in the menu of its cities, and of no other's.
-- By the repository's folder on this Mac, not its name, which two can share. One that is not listed in Repos registers nothing, and `config check` says so.
+- By the repository's folder on this Mac, not its name, which two can share. A layer for one that is not listed in Repos is in no menu; `config check` names the folder each is for.
 - `cityLayer` alone at first. A command or a section in it, later, would show only while that repository's workspace is in front.
 - It needs no box and no new yes: it is your `config.ts`, so it comes before the repository's own file.
 
@@ -154,7 +154,7 @@ Each works alone.
    makers, one e2e test with a made-up layer: off at first, picked, drawn, a miss counted, a failure keeps the marks, a client refused. Sentry in the docs.
 2. **`heat`**: a ground, so it takes Hot spots' place. → the bench's heat run. Trace in the docs.
 3. **`actions`**, with Trace's Choose trace….
-4. **`forRepo`** in your own `config.ts`, as above; then **a repository's `.ottospace/config.ts`**, as above: the box, and the menu's heading.
+4. **`forRepo`** in your own `config.ts`, as above (built); then **a repository's `.ottospace/config.ts`**, as above: the box, and the menu's heading.
 5. **`road`, `review.tour`**, read again as the tour changes, and Tour in `config.builtins.ts`. → `scripts/shot` beside `review-tour-city`.
 6. **Streets**, later: the road along the ground, in the GPU picture so that buildings hide it, its route round nested folders. The data stays the same.
 
