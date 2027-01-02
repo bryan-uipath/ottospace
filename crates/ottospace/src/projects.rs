@@ -581,20 +581,12 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The section with nothing in it: what it is for, and each way to start.
+    /// The section with nothing in it: each way to start.
     fn projects_empty(&self, cx: &mut Context<Self>) -> AnyElement {
-        let say = |text: &'static str| div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(text);
         let rows = (EMPTY.into_iter().enumerate())
             .map(|(at, (id, label, key, _))| self.empty_add(at, format!("projects-empty:{id}"), label, key, cx));
         let rows: Vec<_> = rows.collect();
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(say("A project keeps a note and its tasks together. An area is one with no end.").pb_1())
-            .children(rows)
-            .child(say("Each is a folder of Markdown on this Mac, yours to edit anywhere.").pt_1())
-            .into_any_element()
+        div().flex().flex_col().gap_1().children(rows).into_any_element()
     }
 
     /// The new project's or area's name, or a new to-do, as it is typed, over the list.
