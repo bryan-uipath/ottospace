@@ -201,6 +201,7 @@ pub(crate) fn words(kind: AppUse) -> &'static str {
     match kind {
         AppUse::Click => "clicked",
         AppUse::Hover => "pointed",
+        AppUse::Drag => "dragged",
         AppUse::Type => "typed",
         AppUse::Select => "chose an option",
         AppUse::Key => "pressed a key",
@@ -281,6 +282,7 @@ impl Act {
             AppUse::Click if self.right => ("right-clicked", "right-click"),
             AppUse::Click => (words(self.kind), "click"),
             AppUse::Hover => (words(self.kind), "hover"),
+            AppUse::Drag => (words(self.kind), "drag"),
             AppUse::Type => (words(self.kind), "typing"),
             AppUse::Select => ("chose", "choosing"),
             AppUse::Key => (words(self.kind), "key press"),

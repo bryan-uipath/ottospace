@@ -20016,6 +20016,120 @@ fn a_tasks_web_steps_select_chooses_an_option_by_its_label_in_chromium() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A page with a box a pointer drags (its moves slow, if `slow`), a slider, a list HTML5 drags sort and a place that
+/// takes no drop; its log says each end, and whether anything is held.
+const DRAGS: &str = "<style>*{user-select:none} #box{position:absolute;left:20px;top:300px;width:60px;height:40px;background:#8af;z-index:1}\
+     #goal{position:absolute;left:150px;top:300px;width:80px;height:60px;background:#ddd}</style>\
+     <ul><li draggable=true>One</li><li draggable=true>Two</li><li draggable=true>Three</li></ul>\
+     <input type=range aria-label='Made-up level' min=0 max=100 value=50 style='width:150px'>\
+     <button id=slow>Slow</button><button id=plain>Plain</button><p id=log>log:</p><p id=held>held: no</p>\
+     <div id=box role=button aria-label='Made-up box'></div><div id=goal role=button aria-label='Made-up goal'></div><script>\
+     const at = id => document.getElementById(id), log = t => at('log').textContent += ' ' + t;\
+     const held = on => at('held').textContent = 'held: ' + (on ? 'yes' : 'no');\
+     const list = document.querySelector('ul'), order = () => [...list.children].map(li => li.textContent).join('-');\
+     let slow = false, from = null, moved = null;\
+     const wait = () => { const end = performance.now() + (slow ? 250 : 0); while (performance.now() < end); };\
+     at('slow').onclick = () => slow = true; at('plain').onclick = () => log('plain');\
+     const box = at('box'), place = (x, y) => { box.style.left = x + 'px'; box.style.top = y + 'px'; };\
+     box.onpointerdown = e => { box.setPointerCapture(e.pointerId); from = [e.clientX - box.offsetLeft, e.clientY - box.offsetTop]; held(true); };\
+     box.onpointermove = e => { if (!from) return; wait();\
+       place(e.clientX - from[0], e.clientY - from[1]); };\
+     box.onpointerup = () => { from = null; held(false); log(`box=${box.offsetLeft},${box.offsetTop}`); };\
+     document.querySelector('input').onchange = e => log('level=' + e.target.value);\
+     list.ondragstart = e => { moved = e.target; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', moved.textContent); held(true); };\
+     list.ondragover = e => { e.preventDefault(); wait(); };\
+     list.ondrop = e => { e.preventDefault(); const on = e.target.closest('li'); if (on !== moved) on.after(moved); log('drop=' + order()); };\
+     document.ondragend = e => { held(false); log('end=' + e.dataTransfer.dropEffect); };</script>";
+
+/// One `web_steps` drags a pointer-driven box onto a target and by an offset, a slider, and sorts an HTML5 list, on
+/// show and behind.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_web_steps_drag_moves_a_box_a_slider_and_a_list_in_chromium() {
+    let (otto, page, pass, root) = tasks_page("web-drag", DRAGS);
+    let run =
+        |steps: Value| otto.raw(&json!({"cmd": "web_steps", "pane": page, "pass": pass, "steps": steps}).to_string());
+    let named = |name: &str| json!({"name": name});
+    let log = json!({"do": "read", "target": {"name": "log:"}});
+    let ran = run(json!([
+        {"do": "drag", "target": named("Made-up box"), "to": named("Made-up goal"), "timeout_ms": 20000},
+        {"do": "drag", "target": named("Made-up box"), "by": [-50, 30]},
+        {"do": "drag", "target": {"role": "slider"}, "by": [40, 0]},
+        {"do": "drag", "target": {"role": "StaticText", "name": "One"}, "to": {"role": "StaticText", "name": "Three"}},
+        log,
+    ]));
+    assert_eq!((&ran["ok"], &ran["failed"]), (&json!(true), &Value::Null), "{ran}");
+    let said = ran["captured"]["steps"][4]["tree"].to_string();
+    // The goal's middle is 190,330; the box is 60 by 40.
+    assert!(said.contains("box=160,310 box=110,340 level="), "{said}");
+    let level = said.split("level=").nth(1).and_then(|rest| rest.split(' ').next()?.parse::<u32>().ok());
+    assert!(level.is_some_and(|level| (75..=90).contains(&level)), "{said}");
+    assert!(said.contains("drop=Two-Three-One end=move"), "{said}");
+    leave_page(&otto, page);
+    let ran = run(json!([
+        {"do": "drag", "target": {"role": "StaticText", "name": "Two", "exact": true}, "to": {"role": "StaticText", "name": "One", "exact": true}},
+        {"do": "drag", "target": named("Made-up box"), "by": [10, 10]}, log,
+    ]));
+    assert_eq!((&ran["ok"], &ran["failed"]), (&json!(true), &Value::Null), "behind: {ran}");
+    let said = ran["captured"]["steps"][2]["tree"].to_string();
+    assert!(said.contains("drop=Three-One-Two end=move box=120,350"), "behind: {said}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A drag that fails leaves nothing held: dropped where the page takes none, out of time midway, or ended by the
+/// user's press; each says why, the box is back where it was, and the next step works.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_failed_web_drag_leaves_nothing_held_in_chromium() {
+    let (otto, page, pass, root) = tasks_page("web-drag-fails", DRAGS);
+    let run =
+        |steps: Value| otto.raw(&json!({"cmd": "web_steps", "pane": page, "pass": pass, "steps": steps}).to_string());
+    let free = |said: &str| {
+        let ran = run(json!([
+            {"do": "wait", "target": {"name": "held: no"}}, {"do": "click", "target": {"role": "button", "name": "Plain"}},
+            {"do": "read", "target": {"name": "log:"}},
+        ]));
+        assert_eq!((&ran["ok"], &ran["failed"]), (&json!(true), &Value::Null), "{ran}");
+        let log = ran["captured"]["steps"][2]["tree"].to_string();
+        assert!(log.contains(said), "{said}: {log}");
+    };
+    let why = |ran: &Value, part: &str| {
+        assert!(ran["failed"]["why"].as_str().is_some_and(|why| why.contains(part)), "{part}: {ran}");
+    };
+    let one = json!({"role": "StaticText", "name": "One", "exact": true});
+    let refused = run(json!([{"do": "drag", "target": one, "to": {"name": "Made-up goal"}, "timeout_ms": 20000}]));
+    why(&refused, "takes no drop there");
+    free("log: end=none plain");
+    // Each move takes the page 250 ms: the time is up after the press.
+    let carry = |ms: u64| json!({"do": "drag", "target": {"name": "Made-up box"}, "to": {"name": "Made-up goal"}, "timeout_ms": ms});
+    let late = run(json!([{"do": "click", "target": {"name": "Slow"}}, carry(2000)]));
+    why(&late, "its time was up");
+    free("end=none plain box=20,300 plain");
+    let p = at(otto.bounds(&[page])[0], 0.9, 0.9);
+    let hand = |action: &str| otto.call(json!({"cmd": "mouse", "action": action, "x": p[0], "y": p[1], "as": "user"}));
+    let pressed = |drag: Value| {
+        let lost = std::thread::scope(|scope| {
+            let list = scope.spawn(|| run(json!([drag])));
+            std::thread::sleep(Duration::from_millis(900));
+            // A bare move waits; a press wins.
+            hand("move");
+            std::thread::sleep(Duration::from_millis(300));
+            hand("down");
+            hand("up");
+            list.join().unwrap()
+        });
+        why(&lost, "the user pressed");
+    };
+    pressed(carry(15000));
+    free("box=20,300 plain box=20,300 plain");
+    let three = json!({"role": "StaticText", "name": "Three", "exact": true});
+    pressed(json!({"do": "drag", "target": one, "to": three, "timeout_ms": 15000}));
+    free("box=20,300 plain end=none plain");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A task's right-click on a page with no menu of its own opens none, and its result says so
 /// (`web_steps`, `web_click`); the user's own right-click there still asks for the browser's.
 #[test]

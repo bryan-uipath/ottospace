@@ -1127,6 +1127,11 @@ them checked before the first runs:
 - `click` (`button`), `type` (`text`, `replace`), `key` (`key`): as `web_click`, `web_type`, `web_key`.
 - `hover`: the pointer onto its target (a disabled one too) and left there, so what shows under it is there for
   the next steps. The user's own pointer over the page ends it: that step, or a later one that fails, says so.
+- `drag` (`to`, `by`): its target pressed at its middle, carried and let go on the middle of `to` (a target too), or `by`
+  `[dx,dy]` points from there (no `to`: from its own middle; 5000 at most each way). Both ends must be in view at once. A page's own drag (HTML5) is
+  dropped as a hand's is; where the page takes no drop it is cancelled and the step fails. The user's bare moves wait
+  for its end, their press, wheel or Esc cancels it. Failed, out of time or stopped, it goes back to where it began
+  and is let go: nothing stays held.
 - `select` (`option`): an option of a native `<select>` by its label: all of it, else in any case, else a part.
   The page hears `input` and `change` (a `note`: it was chosen already, and heard nothing). None or several fit:
   it waits for one, then fails with `captured.options` (50 at most). In a `multiple` one, it alone is chosen.
@@ -1136,7 +1141,7 @@ them checked before the first runs:
 
 A `target` is looked for as its step runs, never before: `role` and `name` as `app_read` gives them
 (`title` is the name; a part of it in any case, or with `"exact":true` all of it as written), under
-a node `within` names (a target too), or a `ref`. A click, a hover, a type or a select waits until exactly one node fits, enabled
+a node `within` names (a target too), or a `ref`. A click, a hover, a drag, a type or a select waits until exactly one node fits, enabled
 and with nothing over it; a target that fits two is never guessed at (a code editor's field is under its lines: `click` the editor first). Each waits 5 s, or its
 `timeout_ms`; the whole list 30 s, or its own (at most 60000). No wait is needed between steps, or
 between the list and a call before it.

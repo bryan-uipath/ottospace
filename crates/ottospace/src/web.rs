@@ -515,6 +515,10 @@ mod cef_pages {
         stopped: Option<PageStop>,
         /// Its paints are dropped, the last picture up (`applet_show`).
         held: bool,
+        /// A task's drag, from its press until it is let go: by the task, or for the user's hand.
+        carried: Option<Carried>,
+        /// The user's own button is down on the page.
+        held_button: bool,
         /// A task left the pointer on a node (a `hover` step): `Some(true)` once the user's own ended it.
         hover: Option<bool>,
         /// Whose right-click a menu is (`Menus`): a task's is refused, the user's opens.
@@ -711,6 +715,14 @@ mod cef_pages {
     /// A form sent to a name not checked yet, or past `HELD`: refused, not looked up (a second load
     /// would lose a form's body).
     const UNCHECKED: &str = "sent to a host not checked yet: open its page first (web_go)";
+
+    /// A task's drag of the page, by DevTools' pointer: a page's own (HTML5) is then DevTools' to carry, and
+    /// `start_dragging` is not asked.
+    struct Carried {
+        from: (i32, i32),
+        /// The page began its own: what a drop here would do, as it says (`update_drag_cursor`).
+        now: Option<DragOperationsMask>,
+    }
 
     struct Dragging {
         data: Live<DragData>,
@@ -1263,8 +1275,12 @@ mod cef_pages {
             }
 
             fn update_drag_cursor(&self, _browser: Option<&mut Browser>, operation: DragOperationsMask) {
-                if let Some(drag) = self.painter.frame.borrow_mut().drag.as_mut() {
+                let mut frame = self.painter.frame.borrow_mut();
+                if let Some(drag) = frame.drag.as_mut() {
                     drag.now = operation;
+                }
+                if let Some(carried) = frame.carried.as_mut() {
+                    carried.now = Some(operation);
                 }
             }
 
@@ -3260,6 +3276,22 @@ mod cef_pages {
         {
             page.frame.borrow_mut().presses.pressed((event.x.into(), event.y.into()), false);
         }
+        {
+            let mut frame = page.frame.borrow_mut();
+            frame.held_button = match pointer {
+                Pointer::Press { .. } | Pointer::Move(Some(_)) => true,
+                Pointer::Release { .. } | Pointer::Move(None) => false,
+                Pointer::Leave | Pointer::Wheel { .. } => frame.held_button,
+            };
+        }
+        // A task's drag, a second or so: the user's bare moves wait for its end (a release too: one anywhere
+        // in the window comes here), their press or wheel ends it.
+        if page.frame.borrow().carried.is_some() {
+            match pointer {
+                Pointer::Press { .. } | Pointer::Wheel { .. } => let_go(&page.frame, &host),
+                Pointer::Move(_) | Pointer::Leave | Pointer::Release { .. } => return,
+            }
+        }
         // The user's pointer wins over a task's hover. Not a release: one anywhere in the window comes here.
         if !matches!(pointer, Pointer::Release { .. })
             && let Some(lost) = page.frame.borrow_mut().hover.as_mut()
@@ -3503,8 +3535,7 @@ mod cef_pages {
             // (`userGesture`: a `select` step's choice.)
             if method.starts_with("Input.") || method == "Page.navigate" || params["userGesture"] == true {
                 let mut frame = page.frame.borrow_mut();
-                frame.guard.task_at = Some(std::time::Instant::now());
-                frame.guard.users = false;
+                by_task(&mut frame.guard);
                 if params["type"] == "mousePressed" && params["button"] == "right" {
                     let at = (params["x"].as_f64().unwrap_or_default(), params["y"].as_f64().unwrap_or_default());
                     frame.presses.pressed(at, true);
@@ -3528,6 +3559,43 @@ mod cef_pages {
                 return None;
             }
             Some(answer)
+        }
+
+        /// A task is about to press at `from` on pane `pane`'s page, to drag: refused while the user holds a
+        /// button there, or a drag is on.
+        pub(crate) fn carry_from(&self, pane: PaneId, from: (f64, f64)) -> Result<(), &'static str> {
+            let Pages::Running(pages) = self else { return Err("no page open in this pane") };
+            let page = pages.get(&pane).ok_or("no page open in this pane")?;
+            let mut frame = page.frame.borrow_mut();
+            if frame.drag.is_some() || (frame.held_button && !frame.off_show) {
+                return Err("the user is dragging in the page: nothing done");
+            }
+            frame.carried = Some(Carried { from: (from.0 as i32, from.1 as i32), now: None });
+            Ok(())
+        }
+
+        /// Whether the user's hand ended a task's drag there, or the page is gone.
+        pub(crate) fn carry_lost(&self, pane: PaneId) -> bool {
+            let Pages::Running(pages) = self else { return true };
+            pages.get(&pane).is_none_or(|page| page.frame.borrow().carried.is_none())
+        }
+
+        /// Whether the page carries a drag of its own and takes no drop where it is.
+        pub(crate) fn carry_refused(&self, pane: PaneId) -> bool {
+            let none = DragOperationsMask::from(sys::cef_drag_operations_mask_t::DRAG_OPERATION_NONE);
+            let Pages::Running(pages) = self else { return false };
+            let refuses = |page: &Page| page.frame.borrow().carried.as_ref().is_some_and(|c| c.now == Some(none));
+            pages.get(&pane).is_some_and(refuses)
+        }
+
+        /// A task's drag is over, its pointer let go (`done`) or not: then it is ended here (`let_go`).
+        pub(crate) fn carried(&self, pane: PaneId, done: bool) {
+            let Pages::Running(pages) = self else { return };
+            let Some(page) = pages.get(&pane) else { return };
+            match page.browser.host().filter(|_| !done) {
+                Some(host) => let_go(&page.frame, &host),
+                None => page.frame.borrow_mut().carried = None,
+            }
         }
 
         /// A task's pointer is left on a node of pane `pane`'s page (`on`), or no longer counts.
@@ -3772,14 +3840,21 @@ mod cef_pages {
         /// repeat), then the text it types. False: no such key.
         pub(crate) fn key(&self, pane: PaneId, key: &Keystroke, held: bool) -> bool {
             self.by_user(pane, false);
-            // Esc during the page's drag: the drag ends, as a system drag's does.
+            // Esc during a task's drag or the page's: the drag ends, as a system drag's does.
             if key.key == "escape"
                 && let Pages::Running(pages) = self
-                && let Some(page) = pages.get(&pane).filter(|page| page.frame.borrow().drag.is_some())
+                && let Some(page) = pages.get(&pane)
                 && let Some(host) = page.browser.host()
             {
-                cancel_drag(&page.frame, &host);
-                return true;
+                let (tasks, pages) = (page.frame.borrow().carried.is_some(), page.frame.borrow().drag.is_some());
+                match (tasks, pages) {
+                    (true, _) => let_go(&page.frame, &host),
+                    (_, true) => cancel_drag(&page.frame, &host),
+                    _ => {}
+                }
+                if tasks || pages {
+                    return true;
+                }
             }
             let Some((host, event)) = self.key_event(pane, key) else { return false };
             let repeat = if held { sys::cef_event_flags_t::EVENTFLAG_IS_REPEAT.0 } else { 0 };
@@ -4163,6 +4238,31 @@ mod cef_pages {
         }
     }
 
+    /// A task's drag ends undone: the page's own is cancelled; the pointer's goes back to where it was
+    /// pressed and is let go there, so what it carried is dropped nowhere new.
+    fn let_go(frame: &RefCell<Frame>, host: &BrowserHost) {
+        // Gone, its task knows it lost it (`Pages::carry_lost`).
+        let Some(Carried { from: (x, y), now }) = frame.borrow_mut().carried.take() else { return };
+        by_task(&mut frame.borrow_mut().guard);
+        if now.is_some() {
+            // Its answer is no one's.
+            let id = ASK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let cancel = serde_json::json!({ "id": id, "method": "Input.cancelDragging" }).to_string();
+            host.send_dev_tools_message(Some(cancel.as_bytes()));
+            return;
+        }
+        let held = sys::cef_event_flags_t::EVENTFLAG_LEFT_MOUSE_BUTTON.0;
+        let left = MouseButtonType::from(sys::cef_mouse_button_type_t::MBT_LEFT);
+        host.send_mouse_move_event(Some(&MouseEvent { x, y, modifiers: held }), 0);
+        host.send_mouse_click_event(Some(&MouseEvent { x, y, modifiers: 0 }), left, 1, 1);
+    }
+
+    /// A navigation after this is a task's, checked (`Guard::step`).
+    fn by_task(guard: &mut Guard) {
+        guard.task_at = Some(std::time::Instant::now());
+        guard.users = false;
+    }
+
     /// A page's drag ends without a drop: Esc, or its release missed.
     fn cancel_drag(frame: &RefCell<Frame>, host: &BrowserHost) {
         let Some(drag) = frame.borrow_mut().drag.take() else { return };
@@ -4526,6 +4626,8 @@ mod cef_pages {
             laid: false,
             stopped: None,
             held: false,
+            carried: None,
+            held_button: false,
             hover: None,
             presses: Default::default(),
             guard: Guard {

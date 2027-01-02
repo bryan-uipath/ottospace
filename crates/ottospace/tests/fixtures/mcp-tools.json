@@ -613,6 +613,7 @@
                   "enum": [
                     "click",
                     "hover",
+                    "drag",
                     "type",
                     "select",
                     "key",
@@ -634,6 +635,15 @@
                 },
                 "option": {
                   "type": "string"
+                },
+                "to": {
+                  "type": "object"
+                },
+                "by": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  }
                 },
                 "button": {
                   "enum": [

@@ -61,8 +61,8 @@ acts (`agent-mode.md`, "Web panes: See").
 ### `web_steps`
 
 Single calls miss short-lived UI: a fresh `app_read` for each click's `ref`, at one read a second.
-A list is declared, never script (`web_eval`'s limits stand): `click`, `hover`, `type`, `select`, `key`,
-`wait`, `read`, `snapshot`, `requests` (`ottospace_core::web_steps`).
+A list is declared, never script (`web_eval`'s limits stand): `click`, `hover`, `drag`, `type`, `select`,
+`key`, `wait`, `read`, `snapshot`, `requests` (`ottospace_core::web_steps`).
 
 - **Grant**: each step is its single tool's use (`Model::app_may`), all asked before the first runs, each
   again as it runs and all again before the reply: gone meanwhile, nothing read is given. Each is
@@ -81,6 +81,12 @@ A list is declared, never script (`web_eval`'s limits stand): `click`, `hover`, 
 - **Hover** (`hover`): the click's move alone, left there; a disabled node too (its tooltip). The user's pointer wins:
   any event of theirs on the page (`Frame::hover`) ends it, and the hover, or a later step of the list that
   fails, says so. Theirs is never held back: a list may run a minute.
+- **Drag** (`drag`): a press, moves (`web_steps::path`), a release, through DevTools as a click's. A page's own drag
+  (HTML5) too: under DevTools' pointer Chromium carries and drops it itself and never asks `start_dragging`;
+  `update_drag_cursor` says whether the page takes a drop, and where it does not the drag is cancelled. Who wins: a
+  drag lasts about a second, so the user's bare moves are held back; their press, wheel or Esc ends it, and the step
+  fails. However it fails (`Pages::carried`), a page's own is cancelled (`Input.cancelDragging`), a pointer's goes back
+  to its start and is released there. Asked before each move: the grant, a stop, the time.
 - **Select** (`select`): a native `<select>`'s option by label (`web_steps::choose`), set in the page with `input` and
   `change` (`isTrusted` false), as Playwright does. Not by clicks: its options are in the
   accessibility tree, the list closed too, but the list is a popup of its own (`on_popup_show`): none has a node a
