@@ -29,7 +29,7 @@ use ottospace_core::row_menu::MenuOf;
 use ottospace_core::summary::{self, Row};
 use ottospace_core::talk::Subject;
 use ottospace_core::tasks::{Pasted, State, TaskId};
-use ottospace_core::transcript::{By, Entry, Event, MAX_CARDS, Notice, Text, View, clean};
+use ottospace_core::transcript::{Entry, Event, MAX_CARDS, Notice, Text, View, clean, how};
 use ottospace_core::{Action, Origin, compose, theme, working};
 
 use crate::highlight;
@@ -3163,73 +3163,6 @@ pub(crate) fn divider(notice: &Notice) -> Option<(&'static str, Option<String>)>
         Notice::Resumed { here: true, ended: None } => Some(("resumed", None)),
         Notice::Paused => Some(("paused", Some("Not started: Start sends its task".into()))),
         _ => None,
-    }
-}
-
-/// How an agent ended, when its program said: `exit 1`, `signal 9`.
-fn how(code: Option<i32>, signal: Option<i32>) -> Option<String> {
-    match (code, signal) {
-        (_, Some(signal)) => Some(format!("signal {signal}")),
-        (Some(code), None) => Some(format!("exit {code}")),
-        (None, None) => None,
-    }
-}
-
-/// The fixed words a notice says.
-pub(crate) fn notice_text(notice: &Notice) -> String {
-    match notice {
-        Notice::Interrupted => "Stopped. The session goes on.".into(),
-        Notice::Failed { kind } => format!("The agent reported: {kind}. The turn failed."),
-        Notice::Error { kind, retrying: true } => format!("{kind}: trying again."),
-        Notice::Error { kind, .. } => format!("The agent reported: {kind}."),
-        Notice::Compacted => "The context was compacted.".into(),
-        Notice::NoWake { ended: false } => "The agent did not wake at its time. Tell it to go on.".into(),
-        Notice::NoWake { ended: true } => "The agent's wake-up was lost: its process ended.".into(),
-        Notice::Allowed { tool, label, .. } => {
-            format!("You allowed {}.", ottospace_core::chat_page::tool_line(tool, label))
-        }
-        Notice::Denied { tool, label, .. } => {
-            format!("You denied {}.", ottospace_core::chat_page::tool_line(tool, label))
-        }
-        Notice::Withdrawn { question: true, .. } => "The agent went on without your answer.".into(),
-        Notice::Withdrawn { tool, label, .. } => {
-            format!("Withdrawn: {}. The agent stopped waiting.", ottospace_core::chat_page::tool_line(tool, label))
-        }
-        Notice::Declined => "You declined to answer.".into(),
-        Notice::DeniedBy { tool, by } => {
-            let by = match by {
-                By::Settings => " by your settings",
-                By::Mode => " by the permission mode",
-                By::AutoMode => " by auto mode",
-                By::Hook => " by a hook",
-                By::Folder => ": outside the folders it may use",
-                By::Safety => " by a safety check",
-                By::Sandbox => " by the sandbox",
-                By::Nobody => ": nobody could be asked",
-                By::Other => "",
-            };
-            format!("Denied: {tool}{by}.")
-        }
-        Notice::ModelFallback { from: Some(from), to } => format!("The model changed: {from} → {to}."),
-        Notice::ModelFallback { from: None, to } => format!("The model changed to {to}."),
-        Notice::Resumed { here: true, .. } => "Resumed.".into(),
-        Notice::Resumed { here: false, .. } => {
-            "Session resumed. Earlier turns are in its file: Terminal shows them.".into()
-        }
-        Notice::Paused => "Paused.".into(),
-        Notice::Move { to, stage } => ottospace_core::transcript::move_text(to, stage),
-        Notice::MessageElsewhere => "A message, in the other terminal.".into(),
-        Notice::MessageBefore => "A message. Its words are in the session's file: Terminal shows them.".into(),
-        // Drawn as a row of its own (`uses_row`), never by these words.
-        Notice::AppUsed { what, app, .. } => format!("The task {} {app}.", what.verb()),
-        Notice::Ended { by_user: true, .. } => "Stopped.".into(),
-        Notice::Ended { code, signal, replied, .. } => {
-            let how = how(*code, *signal).map_or(String::new(), |how| format!(" ({how})"));
-            match replied {
-                true => format!("The agent ended{how}."),
-                false => format!("The agent ended before replying{how}. Terminal view may show why."),
-            }
-        }
     }
 }
 
