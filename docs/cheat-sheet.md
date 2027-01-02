@@ -193,7 +193,7 @@ Key Counts forgets it.
 | Use the bar while writing a task | Click as usual: a rail icon or a fold leaves the box as it is; a click on a tab or a pane puts the line aside until the next ⌘N; a switch of space keeps the box open, pinned where it was opened |
 | Write a message in the editor | ⌃G in the composer or the new-task box: its text in Taloplex's editor, in the drawer (vim's keys with `editor.vim`; long lines wrap: `gj` `gk` by row). ⌃G, ⌘S or Back puts it back (not sent; ↵ sends). ⌘⇧↵ there: zen, the editor alone, full screen, and back. A request meanwhile waits: a line says so, answered once the editor closes |
 | Edit what a program in a terminal opens (`git commit`, ⌃G in an agent's CLI; `terminal_editor` flag, then a new terminal) | ⌘↵ or Done saves and lets it go on, as closing the pane does · ⌘S only saves · Cancel: the program gets an error |
-| Talk to a task's agent | Click the task (or ↵ on it): its conversation shows in the drawer. Not running: Start agent (⌘↵), or Resume session once it ended (a click never starts one). ⌘L moves the keyboard in and out (on a web page it is the address: ⌘⌥→ past the last pane goes in); ⌘⇧R (or → in its header, or a click on its item on the rail) collapses the drawer into its rail, or opens it again; Stop the Agent (palette) ends the agent; drag its left edge to resize; ⌘⌥R (or \|← in its header) pulls it out over the panes to an edge, and back |
+| Talk to a task's agent | Click the task (or ↵ on it): its conversation shows in the drawer. Not running: Start agent (⌘↵), or Resume session once it ended (a click never starts one). ⌘L moves the keyboard in and out (on a web page it is the address: ⌘⌥→ past the last pane goes in), and only you put it on a request that waits; ⌘⇧R (or → in its header, or a click on its item on the rail) collapses the drawer into its rail, or opens it again; Stop the Agent (palette) ends the agent; drag its left edge to resize; ⌘⌥R (or \|← in its header) pulls it out over the panes to an edge, and back |
 | Let a repository run at most so many tasks at once here | Right-click its name in Repos: 1 to 10 tasks at once, or No task limit (`max_running_tasks` on its entry of `repos`) |
 | Start a task while 5 run already (10 under the Curtain; `max_running_tasks`) | ↵: it waits under Later (`next in line · 5 of 5 running`; hover: who runs, who waits) and starts by itself when one ends its turn or asks you. ⌘↵, or Start now in its row's menu (right-click), does not wait; **Start on <machine>** starts it there. A machine has its own limit and line: `workers.max_running_tasks` |
 | Change how many run at once | Click `2 queued` in the status bar, or right-click its agents |
@@ -267,6 +267,7 @@ ottospace ctl '{"cmd":"task_list"}'
 | Clear the terminal and its history | ⌘K |
 | Select | Drag · double-click a word · triple-click a line · ⇧-click extends · Esc clears |
 | Copy / paste | ⌘C / ⌘V: the copied cells pulse and the pane says "Copied 3 lines". A paste goes at once, line breaks too |
+| Let a terminal's program copy | It asks in the pane's header: ⌥⌘C copies, ⌥⇧⌘C always for this pane, in the terminal you are in; or click |
 | Give a file to the program | Drag it from Finder onto the terminal (or the drawer's message box): its path is typed, quoted, no ↵ |
 | Select with the keyboard | ⌘⇧C, then `hjkl` move, `v` select, `y` copy, Esc leave |
 

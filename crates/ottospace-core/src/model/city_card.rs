@@ -183,6 +183,10 @@ impl Model {
         if self.annotated().is_some() || self.bug.is_some() {
             return;
         }
+        // Another's step puts no keyboard on it (`users_keys`).
+        if !self.may_key_request() && !self.city_card_keys() {
+            return;
+        }
         self.leave(effects);
         self.leave_visual(effects);
         self.list = None;
