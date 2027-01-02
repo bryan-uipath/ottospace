@@ -175,7 +175,7 @@ fn allowed(line: &str, reach: &Reach, sets: &mut usize) -> Result<String, Refuse
             *sets += usize::from(matches!(call, Call::Set { .. }));
             // Its own lock: the user's `config.ts` never waits for a repository's.
             static KEEPS: Mutex<()> = Mutex::new(());
-            store(&KEEPS, reach.data.as_deref().ok_or(Refused::Unavailable)?, call)
+            store(&KEEPS, reach.data.as_deref().ok_or(Refused::Unavailable)?, call, &|| false)
         }
         Ask::RepoFiles => reach.checkout.files(),
         Ask::RepoRead(paths) => reach.checkout.read(&paths),

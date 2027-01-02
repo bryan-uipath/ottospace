@@ -42975,7 +42975,7 @@ fn config_ts_runs_only_the_text_the_user_turned_on() {
     let now = otto.call(json!({"cmd": "state"}))["config_ts"].clone();
     assert_eq!(
         now,
-        json!({"status": "on", "commands": 3, "reloads": true, "current": false, "sections": [], "items": [], "tags": [], "layers": []})
+        json!({"status": "on", "commands": 3, "reloads": true, "current": false, "sections": [], "items": [], "tags": [], "services": [], "layers": []})
     );
     let offer = otto.wait_for("the cards at rest", |o| {
         let toast = o.drawn()["toast"].clone();
@@ -43360,6 +43360,70 @@ status(\"Secret loop\", { ...load, id: \"loop\", item: () => { while (true); } }
         (log().contains("live_start") && log().contains("live_up")).then_some(())
     });
     assert!(!log().contains("Secret") && !log().contains("loop"), "the user's words");
+}
+
+/// A service of `config.ts`, by the app's own bun: it runs once the user turns the file on, sees each task as it is then, and is run
+/// again as it ends; one that a save adds waits for a yes; the file off, its process ends. No word of it is in the state or the log.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn config_ts_keeps_a_service_up_until_it_is_off() {
+    let home = user_folder("config-ts-service", r#"{"restore_layout": false}"#);
+    let (seen, late, file) = (home.join("seen"), home.join("late"), home.join("config.ts"));
+    let text = format!(
+        "import {{ renameSync, writeFileSync }} from \"node:fs\";\nimport {{ service, store, tasks }} from \"taloplex\";\n\
+         service(\"Secret push\", {{ id: \"secret\", run: async () => {{\n  \
+         const run = ((await store.get(\"run\")) as number ?? 0) + 1;\n  await store.set(\"run\", run);\n  \
+         for (let n = 0; run > 1 || n < 3; n++) {{\n    \
+         const all = (await tasks.list()).map((task) => task.title);\n    \
+         writeFileSync(\"{seen}.new\", JSON.stringify({{ run, pid: process.pid, all }}));\n    renameSync(\"{seen}.new\", \"{seen}\");\n    \
+         await Bun.sleep(50);\n  }}\n  throw new Error(\"Secret end\");\n}} }});\n",
+        seen = seen.display()
+    );
+    std::fs::write(&file, &text).unwrap();
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "config_ts")];
+    let otto = Otto::launch_with("config-ts-service", &env);
+    let seen = || -> Value {
+        std::fs::read_to_string(&seen).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+    };
+    let services = || otto.drawn()["config_ts"]["services"].clone();
+    otto.wait_for("the question", |o| {
+        o.user_key("escape");
+        o.user_key("cmd-shift-p c o n f i g . t s enter");
+        (o.call(json!({"cmd": "state"}))["state"]["confirm"]["config_ts"] == true).then_some(())
+    });
+    assert_eq!(seen(), Value::Null, "nothing before the yes");
+    // Reload on save.
+    otto.user_key("cmd-enter");
+    otto.wait_for("its second run", |_| (seen()["run"] == 2).then_some(()));
+    assert_eq!(services(), json!([{ "waits": false, "failed": true, "stopped": false }]));
+    otto.call(json!({"cmd": "task_new", "line": "Made-up one"}));
+    otto.wait_for("the new task", |_| (seen()["all"] == json!(["Made-up one"])).then_some(()));
+    // Saved with another: the first starts anew, the other waits.
+    let runs = |pid: &Value| unsafe { libc::kill(pid.as_i64().expect("its pid") as i32, 0) == 0 };
+    let first = seen()["pid"].clone();
+    let more =
+        format!("service(\"Late\", {{ id: \"late\", run: () => writeFileSync(\"{}\", \"\") }});\n", late.display());
+    std::fs::write(&file, text + &more).unwrap();
+    otto.wait_for("the saved one", |_| (seen()["run"] == 3).then_some(()));
+    assert!(!runs(&first), "the one before ended first");
+    assert_eq!(services()[1], json!({ "waits": true, "failed": false, "stopped": false }));
+    let said = otto.drawn()["config_ts"].to_string() + &std::fs::read_to_string(home.join("log")).unwrap_or_default();
+    assert!(said.contains("service_end") && !said.to_lowercase().contains("secret"), "the user's words: {said}");
+    // The flag off, in Features…: it ends. On again, it is up again.
+    let last = seen()["pid"].clone();
+    assert!(runs(&last));
+    otto.user_key("cmd-shift-p f e a t u r e s enter");
+    otto.user_key("c o n f i g . t s");
+    assert_eq!(otto.user_key("enter")["state"]["features"], json!([]));
+    otto.wait_for("its process ended with the flag", |_| (!runs(&last)).then_some(()));
+    assert_eq!(otto.user_key("enter")["state"]["features"], json!(["config_ts"]));
+    otto.wait_for("it is up again", |_| (seen()["run"] == 4).then_some(()));
+    otto.user_key("escape");
+    let last = seen()["pid"].clone();
+    std::fs::remove_file(&file).unwrap();
+    otto.wait_for("it is off", |_| (services() == json!([])).then_some(()));
+    otto.wait_for("its process ended", |_| (!runs(&last)).then_some(()));
+    assert!(!late.exists(), "nobody let it run");
 }
 
 /// A city layer of `config.ts`: off until the user picks it in the layers menu, then its pins are over the city, one whose

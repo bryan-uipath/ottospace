@@ -9,6 +9,7 @@ import {
   type Pin,
   type Placed,
   type Section,
+  type Service,
   type Status,
   type Tag,
   type Tags,
@@ -26,6 +27,7 @@ import {
   registered,
   repoAt,
   sections,
+  services,
   statuses,
   tagLists,
   workspace,
@@ -38,6 +40,7 @@ type Said =
       statuses: Status[];
       layers: { title: string; heat: boolean; actions: string[]; repo?: string }[];
       tags: Tags[];
+      services: Service[];
       lines: Placed[];
     }
   | { rows: ReturnType<typeof checked> }
@@ -134,4 +137,4 @@ try {
   fail(thrown);
 }
 // JSON leaves out what each runs.
-end({ commands: registered, sections, statuses, layers: layers.map(({ title, heat, actions, repo }) => ({ title, repo, heat: !!heat, actions: Object.keys(actions ?? {}) })), tags: tagLists, lines });
+end({ commands: registered, sections, statuses, layers: layers.map(({ title, heat, actions, repo }) => ({ title, repo, heat: !!heat, actions: Object.keys(actions ?? {}) })), tags: tagLists, services, lines });
