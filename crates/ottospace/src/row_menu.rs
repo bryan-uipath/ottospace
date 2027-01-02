@@ -145,6 +145,16 @@ impl Workspace {
         if let MenuOf::Row(ListRow::RepoHead(path)) = row {
             return Some(format!("repo-fold:{path}"));
         }
+        if let MenuOf::Row(ListRow::Agent(key)) = row {
+            return Some(format!("agent-fold:{key}"));
+        }
+        if let MenuOf::Row(ListRow::RoutineRun(id)) = row {
+            return Some(format!("routine-runrow:{id}"));
+        }
+        // `routine-menu:2` is on `routine-row:2`; scrolled almost away, the row shows and its ⋯ does not.
+        if let MenuOf::Row(ListRow::Routine(_) | ListRow::Applet(_)) = row {
+            return self.menu_control(row).map(|dots| dots.replace("-menu:", "-row:"));
+        }
         if let MenuOf::Row(row) = row {
             return self.note_control(row);
         }
@@ -200,6 +210,17 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.open_menu_in(row, Some(at), false, window, cx);
+    }
+
+    /// A right click on a list's row: the menu its ⋯ opens, at the pointer.
+    pub(crate) fn right_click_menu(
+        row: ListRow,
+        cx: &Context<Self>,
+    ) -> impl Fn(&MouseDownEvent, &mut Window, &mut gpui::App) + 'static {
+        cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+            cx.stop_propagation();
+            this.open_row_menu_at(MenuOf::Row(row.clone()), e.position, window, cx);
+        })
     }
 
     /// Opens `row`'s menu at the pointer `at` (a right click's). Refused, the open menu keeps its

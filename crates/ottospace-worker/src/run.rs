@@ -329,6 +329,8 @@ pub(crate) fn run(home: &Home) -> Result<(), String> {
     w.hello_changed();
     w.recover();
     control::serve(home, tx.clone())?;
+    #[cfg(target_os = "macos")]
+    crate::awake::keep(home);
     let peers: Vec<Key> = lock(&shared).mains.keys().copied().collect();
     for main in peers {
         let (shared, tx) = (shared.clone(), tx.clone());

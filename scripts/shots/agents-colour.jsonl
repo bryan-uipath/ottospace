@@ -1,4 +1,4 @@
-# An agent's ⋯: its colours, its own checked; each agent's colour beside its name.
+# An agent's ⋯, or a right click on its row: its colours, its own checked; each agent's colour beside its name.
 {"write":"home/agents/bob.md","text":"---\nrunner: codex\nmodel: gpt-6-astra\n---\n\nYou are Bob. Review pull requests in depth.\n"}
 {"write":"home/agents/ana.md","text":"---\nrunner: claude\nmodel: opus\n---\n\nYou are Ana. Plan before you build.\n"}
 {"cmd":"split","kind":"empty"}
@@ -14,3 +14,8 @@
 {"until":"row_menu.items.7","exists":true}
 {"settle":200}
 {"shot":"menu"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"settle":300}
+{"click":{"rect":"agents_bar.rows.4.row"},"at":[0.35,0.5],"button":"right"}
+{"settle":300}
+{"shot":"right-click"}

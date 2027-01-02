@@ -4766,7 +4766,6 @@ impl Action {
                 | Action::OpenRepo { .. }
                 | Action::RepoClick { .. }
                 | Action::RepoNewTask { axis: Some(_), .. }
-                | Action::ProjectNewTask { .. }
                 | Action::TaskGo { .. }
                 | Action::FocusList
                 | Action::ListSection { .. }
@@ -8048,6 +8047,7 @@ pub mod threads;
 pub mod tour;
 mod transcribe;
 mod usage;
+pub mod users_keys;
 mod viewer;
 mod vim_edit;
 mod vim_repeat;
@@ -8876,6 +8876,8 @@ pub struct Model {
     /// The action being run is the user's own. False between actions.
     #[serde(skip)]
     pub(crate) by_user: bool,
+    #[serde(skip)]
+    users_keys: users_keys::UsersKeys,
     /// The action being run is the box's ⌘↵: its task starts over the limit (`hold_for_room`).
     #[serde(skip)]
     start_past_limit: bool,
@@ -9459,6 +9461,7 @@ impl Default for Model {
             session_permissions: Vec::new(),
             ending: Vec::new(),
             by_user: false,
+            users_keys: users_keys::UsersKeys::default(),
             start_past_limit: false,
             queued_told: None,
             picked: Vec::new(),
@@ -9899,6 +9902,7 @@ impl Model {
             Action::TalkKeys { on: true } if self.talk.as_ref().is_some_and(|talk| !talk.open) => {
                 Some(rail::DRAWER_USERS)
             }
+            Action::TalkKeys { on: true } if self.talk_asks() && !self.chat_keys() => self.request_refusal(),
             // Only the user starts, pauses, resumes or stops a transcript; only the shell reports
             // what it heard. A client's key, click or label is the client's.
             Action::ListenStart { .. }
@@ -10952,7 +10956,10 @@ impl Model {
         // The open box takes the machine, the repository or the group itself.
         let picks = matches!(
             action,
-            Action::MachineNewTask { .. } | Action::RepoNewTask { axis: None, .. } | Action::GroupNewTask { .. }
+            Action::MachineNewTask { .. }
+                | Action::RepoNewTask { axis: None, .. }
+                | Action::ProjectNewTask { .. }
+                | Action::GroupNewTask { .. }
         );
         let held = held && !(picks && self.composing());
         let opens = matches!(
@@ -11096,8 +11103,7 @@ impl Model {
         action.feature().filter(|feature| !self.features.on(*feature))
     }
 
-    pub fn update(&mut self, sent: impl Into<Envelope>) -> Vec<Effect> {
-        let sent = sent.into();
+    fn update_step(&mut self, sent: Envelope) -> Vec<Effect> {
         // A remote device's action outside its grants, or a remote action from anyone else, is
         // refused before anything reads it.
         if remote::refusal(&sent.action, sent.origin).is_some()
@@ -11129,7 +11135,8 @@ impl Model {
         let listed = self.sidebar().zip(self.list);
         let undo = matches!(sent.action, Action::TaskUndo | Action::ListUndo);
         // Where the keyboard was before the step: a tab change moves it out of the drawer.
-        let drawer_keys = self.talk.as_ref().is_some_and(|talk| talk.open && talk.keys) || self.composing();
+        let drawer_keys =
+            self.talk.as_ref().is_some_and(|talk| talk.open && talk.keys) && self.keys_are_users() || self.composing();
         // Home before the step: what the user makes there is a new workspace's (`settle_home`).
         let home = spaces::HomeStep {
             new_tab: matches!(sent.action, Action::NewTab | Action::NewEmptyTab),
@@ -13523,7 +13530,7 @@ impl Model {
             | Action::PaletteFeatures
             | Action::PaletteThemes
             | Action::PaletteRuns { .. } => {
-                self.palette_over_talk = self.talk.as_ref().is_some_and(|talk| talk.keys);
+                self.palette_over_talk = self.talk.as_ref().is_some_and(|talk| talk.keys) && self.keys_are_users();
                 self.over_card = self.city_card_keys();
                 self.leave(effects);
                 // The live tasks in their order, then the workbooks. Not Home: it holds no tab.
@@ -13727,7 +13734,9 @@ impl Model {
                     (self.keys_known_open, self.compose_sheet) = (false, false);
                     // One overlay at a time, and the overlay needs the keyboard to be dismissed.
                     (self.picker, self.palette, self.quick_look) = (None, None, None);
-                    self.keys_over_talk = self.talk.as_ref().filter(|talk| talk.keys).map(|talk| talk.task.clone());
+                    let users = self.keys_are_users();
+                    let talk = self.talk.as_ref().filter(|talk| talk.keys && users);
+                    self.keys_over_talk = talk.map(|talk| talk.task.clone());
                     self.over_card = self.city_card_keys();
                     self.leave(effects);
                 } else {
@@ -13790,6 +13799,9 @@ impl Model {
                     let own = |t: &Target| matches!(&t.source, Source::Own { id } if crate::sneak::in_compose(id));
                     self.sneak = Sneak::leaving_room(targets.into_iter().filter(own).collect(), false);
                 }
+                if let Some(sneak) = &mut self.sneak {
+                    sneak.others = !self.by_user;
+                }
                 // Two sets of chips from one alphabet would not say which a letter means.
                 if let Some(sneak) = &mut self.sneak {
                     sneak.hid_overlay = std::mem::take(&mut self.ax_overlay);
@@ -13805,10 +13817,15 @@ impl Model {
             }
             Action::SneakType { text } => {
                 let Some(sneak) = &mut self.sneak else { return };
+                sneak.others |= !self.by_user;
+                let mixed = self.by_user && sneak.others;
                 let mut letters = text.chars().map(|c| sneak.type_letter(c.to_ascii_lowercase()));
                 // A letter of no label leaves: the user is not where the labels are.
                 // A spelled label is spent: the mode ends before the control acts.
                 match letters.find(|typed| *typed != Typed::Narrowed) {
+                    // Begun by a client and ended by the user, a label presses nothing: they may be typing for a
+                    // terminal.
+                    Some(Typed::Chosen(_) | Typed::App(_)) if mixed => self.sneak = None,
                     Some(Typed::Chosen(id)) => {
                         self.sneak = None;
                         // None has a label (`leaving_room`): nor would one it had answer.
@@ -13847,6 +13864,7 @@ impl Model {
             }
             Action::SneakBackspace => {
                 if let Some(sneak) = &mut self.sneak {
+                    sneak.others |= !self.by_user;
                     sneak.backspace();
                 }
             }
@@ -14456,6 +14474,8 @@ impl Model {
                         self.move_started(task);
                         self.settings_taken(task);
                     }
+                    // Before a queued reply goes and its state is another.
+                    let rests = subject.task().is_some_and(|id| self.rests_there(id));
                     self.chat_started(&subject, runner.is_none(), effects);
                     // A session's conversation is gone on with: nothing of a task to change.
                     let Some(task) = subject.task() else { return };
@@ -14487,7 +14507,10 @@ impl Model {
                     }
                     // A new session: the task runs, and follows the session if its id is known.
                     if let Some(runner) = runner {
-                        self.tasks.set_state(task, State::Running);
+                        // A machine's job taken up again at rest stays as it was, unless a reply in its queue went.
+                        if !rests || self.chat(&subject).is_some_and(|chat| chat.transcript.turn.is_some()) {
+                            self.tasks.set_state(task, State::Running);
+                        }
                         let id = session.filter(|id| runner.spec().chooses_session() && agents::is_uuid(id));
                         if let Some(id) = id {
                             let link = sessions::Link { runner: runner.name().into(), id, state: Some(State::Running) };
@@ -15320,9 +15343,6 @@ impl Model {
                             &self.saved_agents,
                             task.title.clone(),
                         );
-                        if self.lost_mode(task).is_some() {
-                            return None;
-                        }
                         // Its `$skill` tags, asked for in its first message; a routine's draft names them
                         // for the routine instead (`routines::authoring`), in its instructions.
                         let (skills, body) = (task.skills.clone(), task.body.clone());
@@ -15491,9 +15511,6 @@ impl Model {
                     return Some(format!(
                         "{named} names no runner: its file in ~/.ottospace/agents needs `runner: claude` or `runner: codex`, and no key wrong (`model_pick: best`)"
                     ));
-                }
-                if let Some(mode) = self.lost_mode(task) {
-                    return Some(format!("{name}'s runner has no {} mode now: pick another agent", mode.label()));
                 }
                 task.session.as_ref().is_some_and(|link| {
                     let held = found(&link.runner, &link.id).is_some_and(|s| self.in_use(s));
@@ -15913,6 +15930,7 @@ impl Model {
         let calls = subject.task().is_some_and(|id| self.call_waits(id));
         let keys = self.talk_live(&subject) || start.is_some() || making || calls;
         self.talk = Some(Talk { task: place, open: true, keys });
+        self.may_key_request();
         // Any open ends History's look; `HistoryOpen` sets it again after.
         self.history.open = None;
         self.opened.retain(|seen| *seen != subject);
@@ -16119,6 +16137,9 @@ impl Model {
     /// A session became a task's: its conversation, open or with an agent running, is the
     /// task's from now on, and the shell keeps its terminal under the task (`AgentMoved`).
     fn talk_moves(&mut self, from: Subject, to: Subject, effects: &mut Vec<Effect>) {
+        if self.keys_are_users() {
+            self.keys_stay_users();
+        }
         let runs = self.agent_runs(&from);
         let rename = |subject: &mut Subject| {
             if *subject == from {
@@ -16163,6 +16184,7 @@ impl Model {
     /// Only the same conversation, and not under a transcript shown since (it holds the drawer).
     fn talk_keys_back(&mut self, over: Option<Subject>, effects: &mut Vec<Effect>) {
         if over.is_some() && over.as_ref() == self.talk.as_ref().map(|talk| &talk.task) && !self.listen.shown {
+            self.keys_stay_users();
             self.talk_keys(true, effects);
         }
         self.card_back(effects);
@@ -16171,6 +16193,7 @@ impl Model {
     /// What was over a city's card closed: the card has the keyboard again.
     fn card_back(&mut self, effects: &mut Vec<Effect>) {
         if std::mem::take(&mut self.over_card) && self.palette.is_none() && self.city_card.is_some() {
+            self.keys_stay_users();
             self.city_card_take(effects);
         }
     }
@@ -16178,6 +16201,7 @@ impl Model {
     /// The palette closed: the keyboard goes back into the conversation it was taken from.
     fn palette_closed(&mut self, effects: &mut Vec<Effect>) {
         if std::mem::take(&mut self.palette_over_talk) && self.palette.is_none() {
+            self.keys_stay_users();
             self.talk_keys(true, effects);
         }
         self.card_back(effects);
@@ -16245,9 +16269,12 @@ impl Model {
             card.keys = false;
         }
         let Some(talk) = &self.talk else { return };
+        let talk_keys = talk.keys;
         let on = on && self.talk_writable(&talk.task) && self.annotated().is_none() && self.bug.is_none();
         // A client's ⌘L takes no keys from a name being typed: ⌘↵ would act on the conversation.
         let on = on && self.inline_input.is_none();
+        // Nor does another's step put the keyboard on a request that waits (`users_keys`).
+        let on = on && (self.may_key_request() || talk_keys || !self.talk_asks());
         if on {
             self.code_went();
             self.leave(effects);
@@ -16367,7 +16394,8 @@ impl Model {
             self.compose_to = Some((self.tabs[self.active].id, self.space().clone()));
             self.compose_seed = self.now;
             // Opened from the conversation's keys: Esc gives them back (`keys_back`).
-            self.compose_talked = self.talk.as_ref().is_some_and(|talk| talk.open && talk.keys);
+            self.compose_talked =
+                self.talk.as_ref().is_some_and(|talk| talk.open && talk.keys) && self.keys_are_users();
         }
         self.leave(effects);
         self.compose = Some(Field::lines_of(&text, MAX_PROMPT));
@@ -20798,8 +20826,18 @@ mod tests {
     /// Neither a permission card's label typed by anyone, nor one it should not have, answers it.
     #[test]
     fn no_letters_answer_a_permission_card() {
-        let ids =
-            ["applet-allow:1", "applet-block:1", "applet-later:1", "local-allow:1", "local-block:1", "local-later:1"];
+        let ids = [
+            "applet-allow:1",
+            "applet-block:1",
+            "applet-later:1",
+            "local-allow:1",
+            "local-block:1",
+            "local-later:1",
+            "talk:chat-allow",
+            "talk:chat-deny",
+            "talk:chat-deny-send",
+            "language:on",
+        ];
         let drawn = || ids.iter().chain(&["tab:1"]).enumerate().map(|(n, id)| control(id, n as f64 * 30.)).collect();
         for origin in [Origin::User, Origin::Socket] {
             for start in [Action::Sneak { targets: drawn() }, Action::SneakEnter { targets: drawn() }] {
@@ -21801,7 +21839,7 @@ mod tests {
     }
 
     /// One of each action.
-    fn samples() -> Vec<Action> {
+    pub(super) fn samples() -> Vec<Action> {
         let text = String::new;
         let host = crate::hosts::HostId { provider: "p".into(), id: "h".into() };
         let samples = vec![
@@ -23550,7 +23588,8 @@ mod tests {
         // The box its empty workspace opened put aside.
         m.update(Action::ComposeEscape);
         (m.talk, m.agents) =
-            (Some(talk::Talk { task: Subject::Task(id), open: true, keys: true }), vec![Subject::Task(id)]);
+            (Some(talk::Talk { task: Subject::Task(id), open: true, keys: false }), vec![Subject::Task(id)]);
+        m.update(Action::TalkKeys { on: true });
         assert_eq!(m.mode(), Mode::Talk);
         m.update(Action::PaletteOpen);
         assert_eq!(m.mode(), Mode::Palette);
@@ -25093,8 +25132,13 @@ mod tests {
         assert_eq!(act(&m, AppUse::Read), Ok(task), "a read still is");
         m.live = None;
         let labels = crate::sneak_apps::AppLabels { pane: slack, controls: 1, found: 1 };
-        m.sneak =
-            Some(crate::sneak::Sneak { targets: vec![], typed: String::new(), hid_overlay: false, app: Some(labels) });
+        m.sneak = Some(crate::sneak::Sneak {
+            targets: vec![],
+            typed: String::new(),
+            hid_overlay: false,
+            others: false,
+            app: Some(labels),
+        });
         assert!(act(&m, AppUse::Set).is_err_and(|why| why.contains("sneak labels")));
         m.sneak = None;
         m.update(Action::AgentLevel { pane: Some(slack), level: Level::See });
@@ -29729,7 +29773,7 @@ mod tests {
         assert_eq!(m.compose_choices(), None);
     }
 
-    /// The box's permission mode: the user's pick starts the task in it; Codex has none, a client picks none.
+    /// The box's permission mode: the user's pick starts the task in it, on Codex too; a client picks none.
     #[test]
     fn the_boxs_permission_mode_starts_the_task_in_it() {
         let mut m = composing();
@@ -29758,12 +29802,12 @@ mod tests {
         m.update(Action::FieldEdit { edit: Edit::Insert("theirs".into()) }.sent_by(Origin::Socket));
         m.update(Action::ComposeEnter.sent_by(Origin::Socket));
         assert_eq!(m.tasks.list.last().map(|t| (t.title.as_str(), t.permission)), Some(("theirs", None)));
-        // Picked, then Codex tagged: no picker, and no mode kept for it.
+        // Picked, then Codex tagged: kept.
         let mut m = composing();
         m.update(pick("plan"));
         keys(&mut m, "fix zoom @codex");
-        assert!(!m.compose_pickers().contains(&'?'));
-        assert_eq!(started(m.update(Action::ComposeEnter)).permission, None);
+        assert!(m.compose_pickers().contains(&'?'));
+        assert_eq!(started(m.update(Action::ComposeEnter)).permission, Some(agents::Permission::Plan));
     }
 
     /// The owner: `@claude-opus-5-6@high`, as ottobot's `runner/model@effort`; or the effort's picker
@@ -35051,7 +35095,8 @@ mod tests {
         m.update(Action::SpaceOpen { space: Owner::Task { id } });
         m.update(Action::ComposeEscape);
         (m.talk, m.agents) =
-            (Some(talk::Talk { task: Subject::Task(id), open: true, keys: true }), vec![Subject::Task(id)]);
+            (Some(talk::Talk { task: Subject::Task(id), open: true, keys: false }), vec![Subject::Task(id)]);
+        m.update(Action::TalkKeys { on: true });
         let keys = |m: &Model| m.talk.as_ref().is_some_and(|talk| talk.keys);
         // ⌘/ takes it; ⌘/ again gives it back.
         m.update(Action::ToggleKeys);

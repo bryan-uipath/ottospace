@@ -49,6 +49,8 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   user's clipboard. Pasted images are kept in `<home>/images` (a test names `OTTOSPACE_HOME`).
 - `OTTOSPACE_LISTEN_APPS` (a JSON file of made-up apps) stands for the apps the transcript's picker
   lists, read only under `OTTOSPACE_E2E`; a test run that names none lists none, never the user's.
+- `OTTOSPACE_CAFFEINATE` (a program) stands for `/usr/bin/caffeinate` in a worker's test run, which keeps no Mac awake
+  without it.
 - A machine provider in a test run is a stand-in its `settings.json` names by a full path (`workers.providers`):
   one named by a word alone is never found, so none is the user's. `OTTOSPACE_WORKER_LINUX` stands for the Linux
   worker it installs, `OTTOSPACE_WORKER_WINDOWS` for the Windows one, read only under `OTTOSPACE_E2E`. `OTTOSPACE_E2E_LOAD` (percent) is the CPU and memory a
@@ -410,8 +412,9 @@ By one gate (`control::test_refusal`).
 - State field `local_access`: web pages asking to load from this Mac or the local network (`asks`: `pane`,
   `site`, `target` `this_mac` or `network`) and the panes whose site has an answer kept (`kept`). Null outside a
   test run: a site is the user's data. Controls: `local-allow:<pane>`, `local-block:<pane>`, `local-later:<pane>` (its ×).
-- State field `permission_buttons`: where each button of a permission card is, by id (those, and an app's
-  `applet-allow:<pane>`, `applet-block:<pane>`, `applet-later:<pane>`): none has a sneak label. Null outside a test run.
+- State field `permission_buttons`: where each button that gives a permission is, by id (those, an app's
+  `applet-allow:<pane>`, `applet-block:<pane>`, `applet-later:<pane>`, `talk:chat-allow`, `talk:chat-deny`,
+  `talk:chat-deny-send` and `language:on`): none has a sneak label. Null outside a test run.
 - State field `drawer.page.head.number` (null outside a test run): the number the page's header shows, e.g. `T1`.
 - State field `drawer.page.card_drawn`: whether the page painted the shown conversation's waiting card, so a key
   may answer it. Null outside a test run.
