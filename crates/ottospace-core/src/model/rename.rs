@@ -244,6 +244,10 @@ impl Model {
             if doc.is_some_and(|doc| doc.conflict.is_some()) {
                 return Err(format!("{} changed on disk: answer for it first.", named(&file)));
             }
+            // Written over where it is: one that failed midway would be cut short.
+            if self.program_holds(&file) {
+                return Err(format!("A program waits for {}: finish there first.", named(&file)));
+            }
             let was = of.open.get(&file).map(|(version, text)| (*version, text.as_str()));
             if doc.map(|doc| (doc.buffer.version(), doc.buffer.text())) != was {
                 return Err(format!("{} changed meanwhile: try again.", named(&file)));

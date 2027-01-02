@@ -2245,6 +2245,19 @@ mod tests {
         let (_, ask) = named(&mut m, "swell");
         beside(&mut m);
         refused(m, ask, both());
+        // One a program waits for is written where it is: not by a rename.
+        let mut m = with(&[APP]);
+        m.update(Action::Open { kind: crate::model::Kind::Terminal, axis: Axis::Right, beside: None });
+        let (terminal, program) = (m.focused.unwrap(), Some("git".into()));
+        let wait = crate::model::program_edit::Step::Ask { ticket: 7, terminal, path: FAR.into(), program };
+        m.update(Action::ProgramEdit { wait }.sent_by(Origin::Socket));
+        let pane = m.program_edits[0].pane;
+        let read = Read::Shown { lines: 1 };
+        m.update(Action::ViewerRead { pane, path: FAR.into(), read }.sent_by(Origin::System));
+        read_text(&mut m, pane, FAR, "tide;\n", 2);
+        let (_, ask) = named(&mut m, "swell");
+        assert!(saved(&renamed(&mut m, ask, both())).is_empty());
+        assert_eq!(said(&m), "Nothing was renamed. A program waits for b.ts: finish there first.");
     }
 
     #[test]

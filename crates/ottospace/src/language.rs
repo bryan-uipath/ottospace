@@ -186,7 +186,7 @@ fn read_references(found: Vec<(PathBuf, [Position; 2])>, open: HashMap<String, S
 }
 
 /// Each file a rename's `answer` changes, with its text unless it is one of those `open`. None if one may not be
-/// written, or one not open changed since it was `asked`: the answer may be of its text before.
+/// written, or one changed on disk since it was `asked`: the answer may be of its text before.
 fn read_changed(
     answer: &Value,
     open: &HashSet<String>,
@@ -204,7 +204,7 @@ fn read_changed(
         }
         let text = (!open.contains(&file)).then(|| crate::editing::text_and_stamp(Path::new(&file))).flatten();
         // After it is read: what was read is from before, then.
-        if text.is_some() && crate::editing::changed_since(Path::new(&file), asked) {
+        if crate::editing::changed_since(Path::new(&file), asked) {
             return Err(format!("{} changed meanwhile: try again", file.rsplit('/').next().unwrap_or(&file)));
         }
         Ok(Changed { edits: edits_of(&file, edits, utf16), file, text })
@@ -836,8 +836,10 @@ mod tests {
         let mode = |path: &Path, mode| std::fs::set_permissions(path, PermissionsExt::from_mode(mode)).unwrap();
         let [closed, opened] = said().map(|said| said.unwrap().remove(0).text.is_some());
         assert!(closed && !opened);
-        let late = read_changed(&answer, &none, true, SystemTime::UNIX_EPOCH);
-        assert_eq!(late, Err("a.ts changed meanwhile: try again".into()));
+        for open in [&none, &open] {
+            let late = read_changed(&answer, open, true, SystemTime::UNIX_EPOCH);
+            assert_eq!(late, Err("a.ts changed meanwhile: try again".into()));
+        }
         let unread = "could not be read";
         for (path, shut, back, why) in [
             (&file, 0o444, 0o644, "may not be written"),
