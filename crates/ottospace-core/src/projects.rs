@@ -1921,6 +1921,15 @@ mod tests {
             assert_eq!((plus(&mut m, "app").as_deref(), m.compose_line().map(String::as_str)), (place, Some(left)));
             assert_eq!(m.compose_draft().and_then(|draft| draft.project).as_deref(), Some("app"));
         }
+        // With the box open, as a group's +.
+        let mut m = new();
+        m.update(Action::OpenCompose { text: "fix #bare".into() });
+        assert_eq!((plus(&mut m, "app").as_deref(), m.compose_line().map(String::as_str)), (Some("web"), Some("fix ")));
+        // A line a client wrote is not offered the notes' names: it keeps its project, and its place.
+        let mut m = new();
+        m.update(Action::OpenCompose { text: "fix #bare".into() }.sent_by(crate::Origin::Socket));
+        m.put_compose_aside();
+        assert_eq!((plus(&mut m, "app"), m.compose_line().map(String::as_str)), (None, Some("fix #bare")));
         // The repository one + brought goes with the next.
         let mut m = new();
         plus(&mut m, "app");

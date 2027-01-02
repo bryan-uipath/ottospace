@@ -1233,8 +1233,9 @@ impl Model {
         let users = self.place_chosen();
         let read_for = |m: &Model| (m.compose_repo(), m.compose_line().cloned());
         let (read, paths, line) = (read_for(self), self.known.paths.clone(), self.known_line.clone());
-        let picked = &mut self.compose_picked;
-        if picked.grouped {
+        // A folder taken in it is the user's choice: it keeps its repository.
+        if self.compose_picked.grouped && self.compose_folder().is_none() {
+            let picked = &mut self.compose_picked;
             (picked.repo, picked.branch, picked.no_repo, picked.grouped) = (None, None, false, false);
             (self.known.paths, self.known_line) = (Vec::new(), None);
         }
@@ -1285,11 +1286,13 @@ impl Model {
     /// The project `name` for the box's task, whichever its line had, and `repo` unless the line says where.
     fn pick_project(&mut self, name: &str, repo: Option<String>) {
         // As its picker spells it: a task's `Atlas` stands for the folder `atlas`.
-        let name = name.to_lowercase();
-        let listed = self.project_names().into_iter().map(|row| row.name).find(|n| n.to_lowercase() == name);
-        // Not offered (a client wrote the line): the line's own stays.
-        if listed.is_some() {
-            self.pick_over('#', listed);
+        // `équipe` and `Équipe` are two groups in Tasks: its own spelling first.
+        let names: Vec<String> = self.project_names().into_iter().map(|row| row.name).collect();
+        let own = names.iter().find(|n| n.eq_ignore_ascii_case(name));
+        let listed = own.or_else(|| names.iter().find(|n| n.to_lowercase() == name.to_lowercase())).cloned();
+        // Not offered (a client wrote the line): the line's own stays, and its place.
+        if listed.is_none() || !self.pick_over('#', listed) {
+            return;
         }
         if let Some(repo) = repo.filter(|_| !self.compose_place_said()) {
             self.pick_over('>', Some(repo));
@@ -4633,6 +4636,28 @@ pub(super) mod tests {
             m.update(plus(Some("beta")));
             assert_eq!(of(&m), is("beta", "zed"), "{text} {path:?}");
         }
+    }
+
+    /// Two groups but for an accented capital; and a folder taken in the repository a + brought is the user's.
+    #[test]
+    fn a_groups_plus_takes_its_own_spelling_and_leaves_a_folder_taken() {
+        let plus = |group| group_plus(TasksView::Project, Some(group));
+        let mut m = Model::default();
+        linked(&mut m);
+        for name in ["Équipe", "Équipe", "équipe"] {
+            let id = m.file("a task".into(), 3, crate::tasks::State::Captured);
+            m.tasks.tag(id, Some(name.into()), None);
+        }
+        m.update(plus("équipe"));
+        assert_eq!(m.compose_draft().unwrap().project.as_deref(), Some("équipe"));
+        m.update(plus("alpha"));
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("fix ./src/".into()) });
+        let (typed, place) = ("./src/".into(), "/code/app/src".into());
+        m.compose_folder = Some(super::super::Taken { typed, place, repo: Some("/code/app".into()) });
+        assert_eq!(m.compose_folder(), Some("./src/"));
+        m.update(plus("beta"));
+        let project = m.compose_draft().unwrap().project;
+        assert_eq!((m.compose_folder(), project.as_deref()), (Some("./src/"), Some("beta")));
     }
 
     /// Typed over what a group's + brought, a repository is the user's; a machine's one folder never is.

@@ -4758,7 +4758,6 @@ impl Action {
                 | Action::OpenRepo { .. }
                 | Action::RepoClick { .. }
                 | Action::RepoNewTask { axis: Some(_), .. }
-                | Action::ProjectNewTask { .. }
                 | Action::TaskGo { .. }
                 | Action::FocusList
                 | Action::ListSection { .. }
@@ -10923,7 +10922,10 @@ impl Model {
         // The open box takes the machine, the repository or the group itself.
         let picks = matches!(
             action,
-            Action::MachineNewTask { .. } | Action::RepoNewTask { axis: None, .. } | Action::GroupNewTask { .. }
+            Action::MachineNewTask { .. }
+                | Action::RepoNewTask { axis: None, .. }
+                | Action::ProjectNewTask { .. }
+                | Action::GroupNewTask { .. }
         );
         let held = held && !(picks && self.composing());
         let opens = matches!(
