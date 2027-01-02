@@ -7884,6 +7884,7 @@ pub mod pane_record;
 pub mod problems;
 pub mod rail;
 pub mod rail_commits;
+pub mod rail_history;
 pub mod rail_places;
 pub mod rail_review;
 pub mod rail_rows;

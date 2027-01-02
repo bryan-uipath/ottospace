@@ -46903,6 +46903,66 @@ fn a_comment_on_the_whole_stack_is_posted_to_its_lines_pull_request() {
     assert_eq!(kept(&otto).iter().filter(|c| c["outdated"] == false).count(), 2, "{soon}");
 }
 
+/// With no change to read the code view has the branch's history: where it stands, a commit opened on its message, a
+/// file's diff of it alone, and back by Esc; by keys too.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_code_view_has_the_history_while_there_is_no_change() {
+    let root = support::temp(&format!("ottospace-e2e-history-{}", std::process::id()));
+    let app = root.join("notes");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    let app = app.canonicalize().unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    for text in ["a\n", "b\n", "c\n", "d\n"] {
+        store_commit(&app, text);
+    }
+    git(&app, &["checkout", "-q", "-b", "look", "main~1"]);
+    let env = [
+        ("OTTOSPACE_REPOS", app.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "side_rail"),
+        ("OTTOSPACE_REDUCE_MOTION", "1"),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+    ];
+    let otto = Otto::launch_with("history", &env);
+    let display = json!({"uid": "built-in", "frame": [0, 0, 1512, 982], "scale": 2});
+    otto.call(json!({"cmd": "displays_set", "displays": [display], "main": "built-in"}));
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    let press = |id: &str| {
+        let (_, at) = otto.wait_for(id, |o| o.controls().into_iter().find(|(control, _)| control == id));
+        otto.user_click(centre(&json!(at)));
+    };
+    let until = |what: &str, is: &dyn Fn(&Value) -> bool| {
+        otto.wait_for(what, |o| Some(o.call(json!({"cmd": "state"}))["rail_review"].take()).filter(|s| is(s)))
+    };
+    press("top:code");
+    let stands = json!({"branch": "look", "says": "No changes · 1 behind main"});
+    let listed = |s: &Value| s["history"] == stands && s["commits"] == 3 && s["page"] == "city";
+    until("the history", &listed);
+    press("side-rail:commit-1");
+    until("the commit's message", &|s| s["past"] == true && s["brief"] == true && s["page"] == "map");
+    otto.user_key("] f");
+    let diff = until("its file's diff", &|s| s["diff"]["status"] == "diff" && s["drawn"] == true);
+    assert_eq!((&diff["diff"]["added"], &diff["diff"]["removed"]), (&json!(1), &json!(1)));
+    press("side-rail:commit-2");
+    until("the older one, on its message", &|s| s["past"] == true && s["brief"] == true);
+    otto.user_key("escape");
+    until("the history again", &listed);
+    otto.user_key("k enter");
+    until("the newest by keys", &|s| s["past"] == true && s["brief"] == true);
+    // Its message has the keyboard: down to the first commit, all of it new.
+    otto.user_key("[ k");
+    otto.user_key("[ k");
+    otto.user_key("] f");
+    let first = until("the first commit's diff", &|s| s["diff"]["status"] == "diff" && s["drawn"] == true);
+    assert_eq!((&first["diff"]["added"], &first["diff"]["removed"]), (&json!(1), &json!(0)));
+    press("side-rail:history");
+    until("back by its button", &listed);
+    // A file changed: that is what there is to read.
+    std::fs::write(app.join("src/new.rs"), "one\n").unwrap();
+    until("the change", &|s| s["history"].is_null() && s["uncommitted"] == 1);
+}
+
 /// The whole stack in the code view: each commit under the heading of the lowest pull request that has it, over
 /// them the one not pushed; a heading folds, and `[k` into it opens it.
 #[test]

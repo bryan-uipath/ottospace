@@ -1728,6 +1728,13 @@ says so.
   no place on the pull request now stays a draft, and the question says so.
   `R` (or its button) resolves a thread on GitHub at once, and `R` again reopens it, where GitHub lets you; a draft
   answer in it stays a draft.
+- **History** in the code view (⌃⌘C, `side_rail` flag): while the checkout has no change, committed or not, its
+  files' place has the branch's name, `No changes · 6 behind main` (as of your last fetch, counted again each
+  minute) and its commits, the newest first: title, pull request (from the subject: nothing is asked of GitHub), area,
+  author where there is more than one, files, age. A merge is one row, with what it brought. 50 are read at a time, more as you
+  scroll. A click, or `j` `k` and ↵, opens one on its message, its files listed and lit in the city; each shows what that commit
+  alone changed. Nothing there is ticked. Esc, or **History** over the files, is back to the list. A file changed meanwhile leaves the commit
+  you read open. Not for a task on a machine. Read only.
 - **Review changes** on a Repos row's right click (or **Review Changes**
   in the palette, for the checkout on show): the checkout's change from its base. With the code view on
   (`side_rail`), it opens there (⌃⌘C), its files with the keyboard: on the second display, else in place of the

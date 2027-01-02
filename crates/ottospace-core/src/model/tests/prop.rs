@@ -3760,7 +3760,29 @@ const MAKERS: &[Make] = &[
         let (x, y) =
             (g.rng.pick(&[-1920., -1900., 0., 1., 900., 1727., 1728., 3455., 3000., 9000.]), g.rng.pick(&[0., 500.]));
         let window = Frame::new(g.rng.pick(&[0., -1900., 5000.]), 40., g.rng.pick(&[1., 900., 4000.]), 700.);
-        Action::SideRail(match g.rng.below(33) {
+        Action::SideRail(match g.rng.below(36) {
+            35 => Act::HistoryMore,
+            33 | 34 => {
+                use crate::model::rail_history::{Asked, Found};
+                let head = "1".to_string();
+                let of = g.m.rail_history_asked().or_else(|| g.m.rail_history_recount());
+                let of = of.unwrap_or_else(|| Asked { root: g.checkout(), head, base: None, skip: 0, count: false });
+                let commit = |n: usize| crate::review::Commit {
+                    id: n.to_string().repeat(40),
+                    parent: "0".repeat(40),
+                    subject: "made up".into(),
+                    at: 1,
+                    files: Vec::new(),
+                    cut: false,
+                    pr: None,
+                    by: "someone".into(),
+                    body: "words".into(),
+                };
+                let commits = (0..g.rng.below(4)).map(|n| commit(n + 4)).collect();
+                let named = g.rng.coin().then(|| "origin/main".to_string());
+                let found = Found { commits, more: g.rng.coin(), behind: g.rng.coin().then_some(2), named };
+                Act::History { of, found: (!g.rng.one_in(4)).then_some(found) }
+            }
             32 => {
                 let base = g.rng.coin().then(|| "b".repeat(40));
                 let head = g.rng.pick(&["a", "c", "not one"]).repeat(40);
@@ -3799,6 +3821,8 @@ const MAKERS: &[Make] = &[
                         files,
                         cut: false,
                         pr: g.rng.pick(&[None, Some(1), Some(2)]),
+                        by: String::new(),
+                        body: String::new(),
                     }
                 };
                 let commits = (0..g.rng.below(4)).map(|n| commit(n + 1, g)).collect();
@@ -12841,6 +12865,7 @@ fn code(sent: &Envelope) -> String {
                     | Act::Read { .. }
                     | Act::Local { .. }
                     | Act::Commits { .. }
+                    | Act::History { .. }
                     | Act::Looked { .. }
                     | Act::Linked { .. }
             )
