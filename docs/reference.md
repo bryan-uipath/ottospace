@@ -1616,7 +1616,7 @@ else the first pane there showing a file or page. An agent's several summaries s
   TypeScript searches only the projects it has loaded: another package's uses may be missing, and a library's name (React's `useMemo`)
   is found in this file and the library's types alone.
 - **A word renamed everywhere** (the same flag and server): F2 on it, type its new name over the old, ↵. Every file of its checkout
-  that uses it changes at once, with no question asked; the card says how many places and files. A file open here
+  that uses it changes at once, with no question asked, from an import's name too; the card says how many places and files. Where a file calls it something else (`tide as low`), or has it through another's re-export, the name changes in that file alone. A file open here
   is saved if it had nothing unsaved; one that had stays unsaved, and the card names it. The others are written on disk. ⌘Z
   takes it back in one open file alone: to take it all back, F2 to the old name. Nothing changes if one place is outside the checkout, in `node_modules`, in a
   file with a second name on disk (a hard link), or no longer the name. TypeScript names the places, so uses in a package it has not loaded stay as they were. Not in a diff: F12 goes to the file.
