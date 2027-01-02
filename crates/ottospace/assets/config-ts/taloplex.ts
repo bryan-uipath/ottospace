@@ -16,15 +16,22 @@ import type {
   Files,
   Item,
   ListedRepo,
+  Machine,
+  Machines,
   Model,
   Open,
   Heat,
   Pin,
   Project,
   Projects,
+  Prs,
+  PullRequest,
   Question,
   Repo,
+  RepoPrs,
   Repos,
+  Routine,
+  Routines,
   Row,
   Runner,
   Runners,
@@ -41,7 +48,7 @@ import type {
   Workspaces,
 } from "./api";
 
-export type { Agent, AppWindow, Card, Entry, Fact, Failure, Heat, Item, ListedRepo, Model, Pin, Project, Question, Repo, Row, Runner, Skill, Spot, Tag, Task, TextPart };
+export type { Agent, AppWindow, Card, Entry, Fact, Failure, Heat, Item, ListedRepo, Machine, Model, Pin, Project, PullRequest, Question, Repo, RepoPrs, Routine, Row, Runner, Skill, Spot, Tag, Task, TextPart };
 
 export type Command = { title: string; run: () => unknown; key?: string };
 
@@ -692,5 +699,11 @@ export const repos: Repos = { list: () => ask("repos.list", () => ({ op: "repos"
 export const agents: Agents = { list: () => ask("agents.list", () => ({ op: "agents" })) };
 
 export const cards: Cards = { list: () => ask("cards.list", () => ({ op: "cards" })) };
+
+export const machines: Machines = { list: () => ask("machines.list", () => ({ op: "machines" })) };
+
+export const routines: Routines = { list: () => ask("routines.list", () => ({ op: "routines" })) };
+
+export const prs: Prs = { list: () => ask("prs.list", () => ({ op: "prs" })) };
 
 export const open: Open = { file: (path) => ask("open.file", () => ({ op: "open", path })) };

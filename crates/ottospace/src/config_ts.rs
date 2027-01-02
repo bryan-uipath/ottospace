@@ -424,6 +424,8 @@ pub(crate) struct Answers {
     pub(crate) runners: Vec<agents::Listed>,
     /// Where skills are looked for, if anywhere, and the folder of the workspace the command was run in.
     pub(crate) skills: (Option<Globals>, Option<PathBuf>),
+    /// Where routines are, if anywhere, and the listed repositories, which can have some too.
+    pub(crate) routines: (Option<PathBuf>, Vec<String>),
     /// That folder's repository, by name.
     pub(crate) workspace: Option<String>,
     /// Asks the main loop, which has the model, and waits.
@@ -446,6 +448,7 @@ impl Answers {
             windows: Box::new(Vec::new),
             runners,
             skills: (None, None),
+            routines: (None, Vec::new()),
             workspace: None,
             model: Box::new(|_| Err(Refused::Unavailable)),
             projects: Default::default(),
@@ -478,7 +481,16 @@ impl Answers {
                     let now = named.map(|(name, folder)| serde_json::json!({ "name": name, "folder": folder }));
                     Ok(serde_json::json!(now).to_string())
                 }
-                ask @ (Ask::Tasks | Ask::Repos | Ask::Agents | Ask::Cards) => (self.model)(ask),
+                ask @ (Ask::Tasks | Ask::Repos | Ask::Agents | Ask::Cards | Ask::Machines | Ask::Prs) => {
+                    (self.model)(ask)
+                }
+                // Taloplex reads them only while something shows them: read here, where the run waits for it.
+                Ask::Routines(_) => match &self.routines {
+                    (Some(dir), repos) => {
+                        (self.model)(Ask::Routines(ottospace_routines::read(dir, repos, crate::now_ms()).0))
+                    }
+                    (None, _) => Err(Refused::Unavailable),
+                },
                 // On the main loop, which knows what is not saved, and saves.
                 ask @ Ask::Write { .. } if acts => (self.model)(ask),
                 Ask::Write { .. } => Err(Refused::Unavailable),
@@ -928,10 +940,13 @@ impl Workspace {
                     let unsaved = |path: &str| self.model.note_unsaved(path).is_some();
                     write(&file, &within, &text, was.as_deref(), unsaved).map(|()| "null".into())
                 }
-                ask => self.model.own_list(&ask).ok_or(Refused::Unavailable).map(|mut said| {
-                    hide(&mut said, &self.remote.secret(config::get().home.as_deref()));
-                    said.to_string()
-                }),
+                ask => {
+                    let said = self.model.own_list(&ask, crate::now_ms(), &self.status_usage);
+                    said.ok_or(Refused::Unavailable).map(|mut said| {
+                        hide(&mut said, &self.remote.secret(config::get().home.as_deref()));
+                        said.to_string()
+                    })
+                }
             };
             // A run that gave up has gone.
             let _ = answer.send(said);
@@ -1124,6 +1139,7 @@ impl Workspace {
             model: of_model(self.config_ts.asked.0.clone(), ottospace_mac::wake::post, MODEL_TIMEOUT),
             runners: self.model.models().listed(),
             skills: (config::skills_globals(), folder.map(PathBuf::from)),
+            routines: (config::routine_files(), self.model.repos.iter().map(|repo| repo.path.clone()).collect()),
             projects: (self.model.names_listed(), Arc::default()),
             notes: (config::notes_dir().map(|(dir, _)| dir.to_string_lossy().into_owned()), config::todo_pattern()),
         };
